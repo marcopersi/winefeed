@@ -17,6 +17,7 @@ import datetime
 import glob
 import html
 import json
+import unicodedata
 import math
 import os
 import re
@@ -2290,6 +2291,506 @@ def load_koppe(b, limit):
                 "hammer_price": to_float(lot.get("hammer_price")),
                 "price_basis": "HAMMER", "currency": "EUR",
                 "description": ", ".join(lot.get("format") or []) or None,
+            })
+        n += 1
+        if limit and n >= limit:
+            break
+
+
+# Confirmed real (Koppe historical PDF backfill, 2026-11-26): 44
+# katalog+ergebnis PDF pairs across 2015-2024 (plus 10 confirmed
+# unrecoverable gaps: 8 where only one of the pair exists, documented
+# below) were never loaded by load_koppe at all (JSON-only). The
+# katalog's own layout is the same hard 2-column "marker mid-block"
+# problem that stalled Sothebys (see the plan doc's Phase-1 writeup),
+# but unlike Sothebys the marker here has a fully robust, position-
+# independent signal: it's the sole bold ~10pt digit-only word
+# immediately left of the literal "EUR" on its own data line -- no
+# assumed pixel column at all, so it survives both eras' margin
+# differences. ergebnis is the simple multi-column Lotnummer/Preis
+# table _pdf_lot_price_table already reads for Pandolfini.
+#  Review finding: both regexes used to REQUIRE the literal "l" unit
+# token after the size number. Confirmed real (23052015/lot 85,
+# "Guigal, Etienne Chateauneuf-du-Pape 1999 0,75", no "l" anywhere):
+# up to 125 of 51,132 lots lose their vintage/size entirely this way,
+# falling back to the raw, unparsed title. The unit token is now
+# optional -- it still gets consumed when present, same as before.
+#  Review finding: the size group used to accept ANY digit run
+# ([\d.,]+), including bare integers. Confirmed real (23042016/1378,
+# "Versteigerungswein 2011 1999 0,75 l" -- "2011" is the re-auction
+# year, "1999" the wine's real vintage; 23052015/1706, "Elevation
+# 1147 1997 0,75 l" -- "1147" a cuvee/block code baked into the name,
+# "1997" the real vintage): whenever an extra bare-integer number
+# sits between the name and the real vintage+size pair, the lazy
+# "name" group stopped at that FIRST 4-digit number as "vintage" and
+# then grabbed the NEXT bare integer as "size" -- producing nonsense
+# sizes like 1999 l (19990.0 dl). Every real size in this archive
+# carries a decimal separator (0,75 / 1,0 / 0,375 / 12,0 ...), so
+# requiring one in the size group forces the regex to backtrack past
+# the spurious number and bind to the real vintage+size pair instead
+# (242 lots fixed across all 44 auctions; 0 lots lost a previously-
+# valid size). For a spirit with two number tokens that both look
+# like plausible years (18032017/963, "...Bottled 2004 1988 1,0 l" --
+# e.g. a bottling year next to a distillation year with the label
+# itself not printed), this picks whichever one immediately precedes
+# the real size as "vintage" -- a documented best-effort choice for an
+# inherently ambiguous case, not a verified-correct one; every WINE
+# case checked by hand came out with the actual correct vintage.
+# Confirmed real (18032017/955, "...Uigeadaik The Ultimate Traditional
+# Strength, 54,2 % Vol. ... 0,7 l Schottland"): a cask-strength
+# whisky's ABV is itself a decimal (54,2%, not a round 43%), so it
+# passes the decimal-separator check above too -- distinguished from
+# a real size by the literal "%" immediately following it, which a
+# real size token never has.
+_KOPPE_PDF_TITLE_RE = re.compile(
+    r"^(?P<name>.*?)\s+(?P<vintage>\d{4})\s+(?P<size>\d+[.,]\d+)(?!\s*%)\s*"
+    r"(?:l\b)?\s*(?P<region>.*)$")
+# Confirmed real (same file, lot 507: "Guigal, Etienne Cote Rotie La
+# Mouline 2007", nothing printed after the vintage at all -- no size
+# ever existed to find): tried AFTER the vintage+size regex above, so
+# it only ever fires when that one genuinely found no size number,
+# not whenever "l" happens to be missing. Without this tier, the
+# vintage itself was captured as "size" by the no-vintage regex below.
+_KOPPE_PDF_TITLE_VINTAGE_ONLY_RE = re.compile(
+    r"^(?P<name>.*?)\s+(?P<vintage>\d{4})\s*(?P<region>.*)$")
+# Same decimal-separator requirement (and same ABV-percentage guard)
+# as the vintage+size regex above, for titles with no vintage at all
+# (e.g. "Quinta do Noval Tawny Port 40 Years NV 0,75 l Douro" -- "40"
+# is an age statement, not a size).
+_KOPPE_PDF_TITLE_NO_VINTAGE_RE = re.compile(
+    r"^(?P<name>.*?)\s+(?P<size>\d+[.,]\d+)(?!\s*%)\s*(?:l\b)?\s*(?P<region>.*)$")
+_KOPPE_PDF_EST_RE = re.compile(r"EUR\s+(?P<lo>[\d.,]+)\s*-\s*(?P<hi>[\d.,]+)")
+_KOPPE_PDF_SIZE_TOKEN_RE = re.compile(r"\b[\d.,]+\s*l\b")
+
+# (auction_id, date, katalog relpath, ergebnis relpath) -- date is the
+# ergebnis header's own "Ergebnis <Ort>, DD.MM.YYYY" line (confirmed
+# cross-checked against the katalog's own header date wherever the
+# katalog prints one on its first page at all: 0 conflicts found, the
+# katalog simply omits it more often than not). auction_id is the
+# house's own catalog number where printed on the files themselves
+# (2016 September "357" on, found on the 357_Ergebnis.pdf filename
+# itself even though its katalog.pdf doesn't repeat the number); the
+# older, undated-by-the-house 2015-2019 files use the ergebnis date
+# (DDMMYYYY) instead, since the house gave them no number at all.
+_KOPPE_PDF_AUCTIONS = [
+    ("23052015", "2015-05-23", "Koppe/2015/Auktionskatalog_23052015.pdf",
+     "Koppe/2015/Ergebnis_23052015.pdf"),
+    ("24102015", "2015-10-24", "Koppe/2015/Auktionskatalog_24102015.pdf",
+     "Koppe/2015/Ergebnis_24102015.pdf"),
+    ("05122015", "2015-12-05", "Koppe/2015/Dezember2015/katalog.pdf",
+     "Koppe/2015/Dezember2015/Ergebnis.pdf"),
+    ("27062015", "2015-06-27",
+     "Koppe/2015/Juni2015/AuktionskatalogEndeJuni.pdf",
+     "Koppe/2015/Juni2015/Ergebnis.pdf"),
+    ("23042016", "2016-04-23", "Koppe/2016/April2016/Auktionskatalog.pdf",
+     "Koppe/2016/April2016/Ergebnis.pdf"),
+    ("11062016", "2016-06-11", "Koppe/2016/Juni2016/katalog.pdf",
+     "Koppe/2016/Juni2016/Ergebnis.pdf"),
+    ("19032016", "2016-03-19", "Koppe/2016/März2016/katalog.pdf",
+     "Koppe/2016/März2016/Ergebnis.pdf"),
+    ("22102016", "2016-10-22", "Koppe/2016/Oktober/katalog.pdf",
+     "Koppe/2016/Oktober/ergebnis.pdf"),
+    ("357", "2016-09-10", "Koppe/2016/September/katalog.pdf",
+     "Koppe/2016/September/357_Ergebnis.pdf"),
+    ("29042017", "2017-04-29", "Koppe/2017/April/katalog.pdf",
+     "Koppe/2017/April/ergebnis.pdf"),
+    ("02122017", "2017-12-02", "Koppe/2017/Dezember/katalog.pdf",
+     "Koppe/2017/Dezember/ergebnis.pdf"),
+    ("28012017", "2017-01-28", "Koppe/2017/Januar/katalog.pdf",
+     "Koppe/2017/Januar/Ergebnis.pdf"),
+    ("10062017", "2017-06-10", "Koppe/2017/Juni/katalog.pdf",
+     "Koppe/2017/Juni/Ergebnis.pdf"),
+    ("18032017", "2017-03-18", "Koppe/2017/März/katalog.pdf",
+     "Koppe/2017/März/ergebnis.pdf"),
+    ("21042018", "2018-04-21", "Koppe/2018/April/katalog.pdf",
+     "Koppe/2018/April/ergebnis.pdf"),
+    ("08092018", "2018-09-08", "Koppe/2018/September/katalog.pdf",
+     "Koppe/2018/September/ergebnis.pdf"),
+    ("16032019", "2019-03-16", "Koppe/2019/märz/katalog.pdf",
+     "Koppe/2019/märz/ergebnis.pdf"),
+    ("427", "2020-12-05", "Koppe/2020/Dezember/427_katalog.pdf",
+     "Koppe/2020/Dezember/427_ergebnis.pdf"),
+    ("428", "2020-12-27", "Koppe/2020/Dezember/428_katalog.pdf",
+     "Koppe/2020/Dezember/428_ergebnis.pdf"),
+    ("414", "2020-01-25", "Koppe/2020/Januar/414_katalog.pdf",
+     "Koppe/2020/Januar/414_ergebnis.pdf"),
+    ("421", "2020-07-12", "Koppe/2020/Juli/421_katalog.pdf",
+     "Koppe/2020/Juli/421_ergebnis.pdf"),
+    # Confirmed real: this one ergebnis file's own name has a doubled
+    # ".pdf.pdf" extension in the archive -- not a typo to silently
+    # "fix" by renaming the source, just read it as it exists.
+    ("420", "2020-06-20", "Koppe/2020/Juni/420_katalog.pdf",
+     "Koppe/2020/Juni/420_ergebnis.pdf.pdf"),
+    ("416", "2020-03-07", "Koppe/2020/Maerz/416_katalog.pdf",
+     "Koppe/2020/Maerz/416_ergebnis.pdf"),
+    ("426", "2020-11-08", "Koppe/2020/November/426_katalog.pdf",
+     "Koppe/2020/November/426_ergebnis.pdf"),
+    ("425", "2020-10-17", "Koppe/2020/Oktober/425_katalog.pdf",
+     "Koppe/2020/Oktober/425_ergebnis.pdf"),
+    ("423", "2020-09-05", "Koppe/2020/September/423_katalog.pdf",
+     "Koppe/2020/September/423_ergebnis.pdf"),
+    ("424", "2020-09-27", "Koppe/2020/September/424_katalog.pdf",
+     "Koppe/2020/September/424_ergebnis.pdf"),
+    ("429", "2021-01-24", "Koppe/2021/Januar/429_katalog.pdf",
+     "Koppe/2021/Januar/429_ergebnis.pdf"),
+    ("430", "2021-02-14", "Koppe/2021/Januar/430_katalog.pdf",
+     "Koppe/2021/Januar/430_ergebnis.pdf"),
+    ("431", "2021-03-07", "Koppe/2021/März/431_katalog.pdf",
+     "Koppe/2021/März/431_ergebnis.pdf"),
+    ("446", "2022-01-16", "Koppe/2022/446_katalog.pdf",
+     "Koppe/2022/446_ergebnis.pdf"),
+    ("447", "2022-02-06", "Koppe/2022/447_katalog.pdf",
+     "Koppe/2022/447_ergebnis.pdf"),
+    ("448", "2022-02-27", "Koppe/2022/448_katalog.pdf",
+     "Koppe/2022/448_ergebnis.pdf"),
+    ("449", "2022-03-20", "Koppe/2022/449_katalog.pdf",
+     "Koppe/2022/449_ergebnis.pdf"),
+    ("450", "2022-04-10", "Koppe/2022/450_katalog.pdf",
+     "Koppe/2022/450_ergebnis.pdf"),
+    ("451", "2022-05-01", "Koppe/2022/451_katalog.pdf",
+     "Koppe/2022/451_ergebnis.pdf"),
+    ("452", "2022-05-22", "Koppe/2022/452_katalog.pdf",
+     "Koppe/2022/452_ergebnis.pdf"),
+    ("453", "2022-06-12", "Koppe/2022/453_katalog.pdf",
+     "Koppe/2022/453_ergebnis.pdf"),
+    ("483", "2024-03-03", "Koppe/2024/483_katalog.pdf",
+     "Koppe/2024/483_ergebnis.pdf"),
+    ("484", "2024-03-24", "Koppe/2024/484_katalog.pdf",
+     "Koppe/2024/484_ergebnis.pdf"),
+    ("485", "2024-04-14", "Koppe/2024/485_katalog.pdf",
+     "Koppe/2024/485_ergebnis.pdf"),
+    ("486", "2024-05-05", "Koppe/2024/486_katalog.pdf",
+     "Koppe/2024/486_ergebnis.pdf"),
+    ("487", "2024-05-26", "Koppe/2024/487_katalog.pdf",
+     "Koppe/2024/487_ergebnis.pdf"),
+    ("488", "2024-06-16", "Koppe/2024/488_katalog.pdf",
+     "Koppe/2024/488_ergebnis.pdf"),
+]
+# 10 confirmed, checked gaps -- NOT in the list above, not a parser
+# miss: one side of the pair genuinely doesn't exist in the archive.
+# Katalog only (no ergebnis anywhere): 2015 KatalogSeptember2015.pdf,
+# 2016 Dezember/katalog.pdf, 2016 Februar2016/Auktionskatalog.pdf,
+# 2017 November/katalog.pdf, 2017 september/katalog.pdf, 2018
+# Oktober/katalog.pdf, 2022 454_katalog.pdf. Ergebnis only (no katalog
+# anywhere, so no wine names recoverable at all): 2019
+# september/408_ergebnis.pdf.
+
+
+def _koppe_pdf_is_title_weight(w):
+    """Bold, ~10pt -- the title/marker font weight, as opposed to a
+    larger bold display number (a rating callout) or the plain/italic
+    condition and estimate text."""
+    return "Bold" in w.get("fontname", "") and 9.0 <= w["size"] <= 10.5
+
+
+def _koppe_pdf_marker_candidate(w):
+    return (_koppe_pdf_is_title_weight(w)
+            and re.fullmatch(r"\d{1,4}", w["text"]))
+
+
+def _koppe_pdf_line_groups(words):
+    lines = defaultdict(list)
+    for w in words:
+        lines[round(w["top"], 1)].append(w)
+    return [(top, sorted(lines[top], key=lambda w: w["x0"]))
+            for top in sorted(lines)]
+
+
+def _koppe_pdf_find_markers(lines):
+    """A lot's data line is the one containing the literal word "EUR";
+    its marker is the bold ~10pt digit-only word closest to (left of)
+    EUR on that line -- a fully position-independent signal (confirmed
+    real: an x0-anchor-column approach broke across eras whose column
+    margin shifts with digit count). Two different lots (one per
+    column) can share the exact same rounded line top, merging into
+    one "line" with two "EUR" occurrences -- each needs its own
+    search, bounded to start after the previous EUR match, not the
+    line's start. The closest-not-leftmost choice matters too: a
+    title's own vintage year can land bold on that same merged line,
+    to the marker's left."""
+    markers = []
+    for top, line in lines:
+        texts = [w["text"] for w in line]
+        eur_idxs = [i for i, t in enumerate(texts) if t == "EUR"]
+        prev_idx = 0
+        for eur_idx in eur_idxs:
+            eur_x0 = line[eur_idx]["x0"]
+            candidates = [w for w in line[prev_idx:eur_idx]
+                         if _koppe_pdf_marker_candidate(w)
+                         and w["x0"] < eur_x0]
+            prev_idx = eur_idx + 1
+            if not candidates:
+                continue
+            marker = max(candidates, key=lambda w: w["x0"])
+            markers.append({"top": top, "x0": marker["x0"],
+                           "val": int(marker["text"])})
+    return markers
+
+
+#  Review finding: splitting on the single largest x0 gap unconditionally
+# risked mistaking a digit-count width shift (1-digit vs 2-digit lot
+# numbers in the SAME column) for a real column boundary on a page
+# that is actually single-column. Checked against the real archive:
+# the gap this function actually picks never falls below this
+# threshold anywhere in all 44 auctions (measured range 272-279pt,
+# matching the physical page's real column gutter) -- a digit-width
+# shift is on the order of a few points, nowhere close. Kept as a
+# defensive floor for any future auction file, not because it has
+# ever fired.
+_KOPPE_PDF_MIN_COLUMN_GAP = 100
+
+
+def _koppe_pdf_assign_columns(markers):
+    """Cluster the CONFIRMED markers' x0 into (at most) 2 columns by
+    the single largest gap in sorted x0. The boundary used to split
+    every OTHER word on the page is a small margin inside column 2's
+    own leftmost marker x0, not the midpoint between the two markers
+    (confirmed real: column 1's own wrapped title/condition text
+    legitimately extends past its own marker, right up near column
+    2's)."""
+    xs = sorted(set(m["x0"] for m in markers))
+    if len(xs) <= 1:
+        for m in markers:
+            m["col"] = 0
+        return markers, None
+    gaps = [(xs[i + 1] - xs[i], xs[i + 1]) for i in range(len(xs) - 1)]
+    gap_size, right_col_min_x0 = max(gaps)
+    if gap_size < _KOPPE_PDF_MIN_COLUMN_GAP:
+        for m in markers:
+            m["col"] = 0
+        return markers, None
+    boundary = right_col_min_x0 - 10
+    for m in markers:
+        m["col"] = 0 if m["x0"] < right_col_min_x0 else 1
+    return markers, boundary
+
+
+def _koppe_pdf_parse_block(block_words, lot_no):
+    lines = _koppe_pdf_line_groups(block_words)
+    bold_lines, italic_lines, plain_lines, data_line = [], [], [], None
+    for _, line in lines:
+        texts = [w["text"] for w in line]
+        marker_idx = next(
+            (i for i, w in enumerate(line)
+             if _koppe_pdf_marker_candidate(w) and w["text"] == str(lot_no)
+             and "EUR" in texts),
+            None)
+        if marker_idx is not None:
+            data_line = " ".join(t for i, t in enumerate(texts)
+                                 if i != marker_idx)
+            continue
+        if any(_koppe_pdf_is_title_weight(w) for w in line):
+            bold_lines.append(" ".join(texts))
+        elif any("Italic" in w.get("fontname", "") for w in line):
+            italic_lines.append(" ".join(texts))
+        elif (all(re.fullmatch(r"_+", t) for t in texts)
+              or any(w["size"] > 11 for w in line)):
+            continue  # separator line, or a page header -- not content
+        else:
+            # Confirmed real cross-era format difference: the 2015-era
+            # catalogs print the region on its own PLAIN (not bold)
+            # line right after the bold title, instead of folding it
+            # into the same bold text the 2024-era catalogs use.
+            plain_lines.append(" ".join(texts))
+    title = " ".join(bold_lines)
+    size_tokens = _KOPPE_PDF_SIZE_TOKEN_RE.findall(title)
+    mixed_lot = 1 if len(size_tokens) > 1 else None
+    if mixed_lot:
+        # Confirmed real: a lot bundling several different wines has
+        # no single vintage/size/region of its own -- the title regex
+        # would otherwise grab the FIRST wine's size as "the" size and
+        # dump the SECOND wine's entire title into "region". Keep the
+        # full raw text as the name, leave the structured fields empty
+        # rather than mis-split them.
+        wine = {"name": title or None, "vintage": None, "size": None,
+               "region": None}
+    else:
+        m = _KOPPE_PDF_TITLE_RE.match(title)
+        if not m:
+            m = _KOPPE_PDF_TITLE_VINTAGE_ONLY_RE.match(title)
+        if not m:
+            m = _KOPPE_PDF_TITLE_NO_VINTAGE_RE.match(title)
+        region = (m.group("region").strip() if m else None) or None
+        if not region and plain_lines:
+            region = plain_lines[0].strip() or None
+        wine = {
+            "name": (m.group("name").strip() if m else title) or None,
+            "vintage": m.group("vintage")
+            if (m and "vintage" in m.groupdict()) else None,
+            "size": m.group("size")
+            if (m and "size" in m.groupdict()) else None,
+            "region": region,
+        }
+    condition = " ".join(italic_lines).strip()
+    qty_text = None
+    est_lo = est_hi = None
+    if data_line:
+        est_m = _KOPPE_PDF_EST_RE.search(data_line)
+        if est_m:
+            est_lo, est_hi = est_m.group("lo"), est_m.group("hi")
+            qty_text = data_line[:est_m.start()].strip()
+        else:
+            qty_text = data_line.strip()
+    return {
+        "wine": wine, "condition": condition, "qty_text": qty_text,
+        "est_lo": est_lo, "est_hi": est_hi, "mixed_lot": mixed_lot,
+    }
+
+
+def _koppe_pdf_parse_katalog(path):
+    """Returns {lot_no: parsed_block} across the whole PDF.
+
+    Review finding, confirmed real and traced to a wrong DB row
+    (2015/Auktionskatalog_23052015.pdf, lot 149: a Rayas "Pignan"
+    title sitting at the very bottom of one column/page -- physically
+    printed there because it's the start of the row the NEXT marker's
+    block belongs to -- used to fall after that column's own last
+    marker and get silently discarded, leaving lot 149 named only
+    after a different, unrelated wine from the SAME multi-bottle lot).
+    Every word on a page is assigned a single sortable global key
+    ``(page_index, column, top)`` -- lexicographic tuple order is
+    exactly page-ascending/column-ascending/top-ascending reading
+    order -- and a block is simply every word whose key falls between
+    two consecutive markers' own keys in that SAME global order, so
+    trailing column/page content is never dropped, only ever handed
+    to whichever marker legitimately follows it.
+    """
+    all_words = []  # (global_key, word)
+    all_markers = []  # (global_key, lot_no)
+    with pdfplumber.open(path) as pdf:
+        for pi, page in enumerate(pdf.pages):
+            words = page.extract_words(extra_attrs=["size", "fontname"])
+            lines = _koppe_pdf_line_groups(words)
+            markers, boundary = _koppe_pdf_assign_columns(
+                _koppe_pdf_find_markers(lines))
+            for w in words:
+                if boundary is None:
+                    col = 0
+                else:
+                    col = 0 if w["x0"] < boundary else 1
+                all_words.append(((pi, col, round(w["top"], 1)), w))
+            for m in markers:
+                all_markers.append(
+                    ((pi, m["col"], round(m["top"], 1)), m["val"]))
+    all_words.sort(key=lambda kw: kw[0])
+    all_markers.sort(key=lambda km: km[0])
+
+    lots = {}
+    prev_wine = None
+    prev_key = (-1, -1, -1.0)
+    word_idx = 0
+    n_words = len(all_words)
+    for key, lot_no in all_markers:
+        block = []
+        while word_idx < n_words and all_words[word_idx][0] <= key:
+            if all_words[word_idx][0] > prev_key:
+                block.append(all_words[word_idx][1])
+            word_idx += 1
+        parsed = _koppe_pdf_parse_block(block, lot_no)
+        if not parsed["wine"]["name"] and prev_wine:
+            parsed["wine"] = prev_wine
+        else:
+            prev_wine = parsed["wine"]
+        lots[lot_no] = parsed
+        prev_key = key
+    return lots
+
+
+def _koppe_pdf_resolve(path):
+    """Review finding: several _KOPPE_PDF_AUCTIONS relpaths contain
+    umlauts ("März"/"märz") as literal NFC source strings, which do
+    not byte-match the archive's own on-disk NFD-normalized filenames
+    on a filesystem that doesn't normalize lookups itself (macOS's own
+    HFS+/APFS does, silently papering over this; CI's ext4 would not).
+    Falls back to the NFD form before giving up, so a real path
+    mismatch is confirmed, not assumed, on every platform."""
+    if os.path.exists(path):
+        return path
+    nfd = unicodedata.normalize("NFD", path)
+    if os.path.exists(nfd):
+        return nfd
+    return None
+
+
+def load_koppe_legacy(b, limit):
+    n = 0
+    for aid, date, kat_rel, erg_rel in _KOPPE_PDF_AUCTIONS:
+        kat_path = _koppe_pdf_resolve(os.path.join(ARCHIVE, kat_rel))
+        erg_path = _koppe_pdf_resolve(os.path.join(ARCHIVE, erg_rel))
+        if not (kat_path and erg_path):
+            print(f"WARN koppe-legacy {aid}: katalog or ergebnis file not "
+                  f"found ({kat_rel!r} / {erg_rel!r}) -- skipping")
+            continue
+        prices = _pdf_lot_price_table(erg_path)
+        # Review finding: _pdf_lot_price_table keys are the raw matched
+        # text, not normalized -- a zero-padded lot number in the
+        # ergebnis PDF (e.g. "085") would then never match
+        # prices.get(str(lot_no)) below, which looks up by the
+        # int-normalized form ("85"). Never actually occurs in the real
+        # archive (checked: 0 of 44 files), but costs nothing to guard.
+        prices = {str(int(k)): v for k, v in prices.items()}
+        katalog_lots = _koppe_pdf_parse_katalog(kat_path)
+        price_nums = sorted(int(k) for k in prices)
+        # Per-auction completeness gate: fail loudly (skip the whole
+        # auction) rather than silently add price-only rows for a
+        # format variant this parser hasn't actually been validated
+        # against -- confirmed real risk, only 2 of the 44 auctions
+        # (one per era) were hand-validated this deeply; a real sold
+        # lot missing from the katalog here means the marker-detection
+        # assumptions above don't hold for this specific file, not
+        # that the lot never existed.
+        missing = [x for x in price_nums if x not in katalog_lots]
+        if price_nums and len(missing) / len(price_nums) > 0.02:
+            print(f"WARN koppe-legacy {aid}: {len(missing)}/"
+                  f"{len(price_nums)} ergebnis lots missing from the "
+                  "katalog (>2%) -- skipping this auction, not "
+                  "guessing")
+            continue
+        b.set_source(kat_path)
+        # Review finding: a sold lot's hammer_price/sold come from
+        # erg_path, but set_source above (and relying on it alone)
+        # would record source_file=kat_path for EVERY row regardless --
+        # the same traceability gap load_pandolfini_legacy explicitly
+        # avoids (see its own comment above): a wrong hammer_price
+        # would be impossible to trace back to the file it actually
+        # came from. Pass source_file explicitly per row instead.
+        kat_source = os.path.relpath(kat_path, ARCHIVE)
+        erg_source = os.path.relpath(erg_path, ARCHIVE)
+        a_id = b.add_auction("koppe", f"legacy-{aid}", None, date,
+                             "EUR", "HAMMER")
+        all_nums = sorted(set(price_nums) | set(katalog_lots))
+        for lot_no in all_nums:
+            parsed = katalog_lots.get(lot_no) or {}
+            wine = parsed.get("wine") or {}
+            size = wine.get("size")
+            price = prices.get(str(lot_no))
+            est_lo = parsed.get("est_lo")
+            est_hi = parsed.get("est_hi")
+            b.add_lot(a_id, {
+                "lot_no": str(lot_no),
+                "source_file": erg_source if price else kat_source,
+                "wine": wine.get("name"),
+                "vintage": to_int(wine.get("vintage")),
+                "region": wine.get("region"),
+                # Review finding: to_float(size)*10 mis-fires on
+                # to_float's own thousands-separator heuristic for a
+                # half-bottle size like "0,375" (reads as "375", not
+                # 0.375 -- 1,284 lots across the real archive), writing
+                # 3750.0dl instead of 3.75dl. parse_dl already handles
+                # this (and every other size seen) correctly once the
+                # bare number is turned back into the "N l" shape its
+                # own unit regex expects -- this group never captured
+                # the "l" itself, only the number before it.
+                "bottle_size_dl": (parse_dl(size.replace(",", ".") + " l")
+                                  if size else None),
+                "mixed_lot": parsed.get("mixed_lot"),
+                "quantity": parse_qty_text(parsed.get("qty_text")),
+                "hammer_price": price,
+                "price_basis": "HAMMER", "currency": "EUR",
+                "condition_text": parsed.get("condition") or None,
+                "estimate_low": to_float(est_lo),
+                "estimate_high": to_float(est_hi),
+                "sold": 1 if price else 0,
             })
         n += 1
         if limit and n >= limit:
@@ -5910,6 +6411,7 @@ HOUSES = [
     ("pandolfini", load_pandolfini),
     ("pandolfini-legacy", load_pandolfini_legacy),
     ("koppe", load_koppe),
+    ("koppe-legacy", load_koppe_legacy),
     ("dobiaschofsky", load_dobiaschofsky),
     ("munich-wine-company", load_munich_wine_company),
     ("munich-wine-company-legacy", load_munich_wine_company_legacy),

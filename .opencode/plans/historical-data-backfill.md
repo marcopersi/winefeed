@@ -273,23 +273,142 @@ bestehenden Loader, keine Ersetzung). Jeder Parser landet als eigene
 - [ ] Noch nicht in die echte Master-DB eingespielt — läuft im finalen
   Rebuild am Ende von Phase 1.
 
-### 4. Koppe — ⏸ Umfang viel grösser als geschätzt, noch nicht begonnen
-- [x] Teil A neu vermessen (2026-11-24): nicht nur "2015-2020" — die Katalog/
-  Ergebnis-PDF-Paare reichen durchgehend von **2015 bis 2024** (gezählt:
-  40+ Paare, u.a. `Ergebnis.pdf`/`katalog.pdf` pro Monatsordner 2015-2019,
-  dann durchnummeriert 414-454, 483-488 ab 2020). Format: Ergebnis-PDF ist
-  eine einfache "Lotnr./Preis"-Tabelle (wiederverwendbar mit
-  `_pdf_lot_price_table`, bereits gebaut für Pandolfini), ABER die
-  Katalog-PDF hat dasselbe schwierige 2-spaltige "Marker-mitten-im-Block"-
-  Layout wie Sothebys (Losnummer klein, vor der Mengenangabe, kein grosser
-  Font wie bei Pandolfini) — mit identischem Aufwandsrisiko.
-- [ ] Teil B (3 Auktionen 2026, Wayback): unverändert offen, Fund von
-  gestern — `cat=518/519/520`, altes URL-Schema, Snapshots bis 2019
-  zurück vorhanden, 46 Snapshot-Zeilen für `cat=518` bestätigt.
-- [ ] **Entscheidung: zurückgestellt zusammen mit Sothebys** (Punkt 2) —
-  gleiche Begründung: 2-spaltiges Marker-mitten-im-Block-Katalog-Layout,
-  jetzt für ~40 Auktionen statt einer Handvoll. Nicht jetzt in diese
-  Session gequetscht.
+### 4. Koppe — Teil A ✅ erledigt (44 Auktionen, 2015-2024, 51.136 neue Lots); Teil B offen
+- [x] **Umfang neu vermessen**: nicht nur "2015-2020" — die Katalog/
+  Ergebnis-PDF-Paare reichen durchgehend von **2015 bis 2024** (volle
+  Inventur der ganzen Koppe-Verzeichnisstruktur: **44 vollständige
+  Paare**, plus 10 bestätigte, echte Lücken — 8x nur Katalog ohne
+  Ergebnis irgendwo im Archiv, 1x nur Ergebnis ohne Katalog
+  [September 2019, Weinnamen nicht rekonstruierbar], 1x zunächst
+  fälschlich als Lücke gezählt, dann als echtes Paar erkannt
+  [September 2016: `katalog.pdf` ohne Nummer im Dateinamen + separates
+  `357_Ergebnis.pdf` — beide über den Header-Datumsabgleich
+  "Ergebnis Düsseldorf, 10.09.2016" bestätigt zusammengehörig]).
+  Format: Ergebnis-PDF ist eine einfache "Lotnr./Preis"-Tabelle
+  (wiederverwendbar mit `_pdf_lot_price_table`, bereits gebaut für
+  Pandolfini) — Katalog-PDF hat dasselbe 2-spaltige "Marker-mitten-im-
+  Block"-Layout wie Sothebys, aber mit einem robusten, positions-
+  unabhängigen Erkennungsmerkmal (siehe unten), das bei Sothebys fehlte.
+- [x] **Löser-Signal gefunden**: die Losnummer ist das einzige fette
+  ~10pt-Wort unmittelbar links vom wörtlichen "EUR" auf seiner eigenen
+  Datenzeile — unabhängig von jeder angenommenen Spalten-x-Position
+  (bricht deshalb NICHT wie ein x0-Anker-Ansatz über die beiden
+  Katalog-Ären hinweg, die unterschiedlich breite Ziffern-Einrückungen
+  haben).
+- [x] **6 echte, beim Validieren gefundene und gefixte Bugs** (alle
+  gegen das echte Archiv nachverifiziert, nicht nur angenommen):
+  Ziffern-Einrückung verschiebt sich zwischen den Ären (1-stellige vs.
+  2-stellige Losnummern); zwei Lose (je eines pro Spalte) können auf
+  exakt dieselbe gerundete Zeilen-Höhe fallen, wodurch "EUR" zweimal
+  auf einer zusammengeführten "Zeile" auftaucht; eine Jahrgangszahl im
+  Titel kann fälschlich als Losnummer gelesen werden, wenn sie auf
+  derselben zusammengeführten Zeile wie die echte Losnummer landet
+  (gelöst: immer das EUR-nächste, nie das am weitesten linke Kandidat);
+  die Spaltengrenze für die Textzuordnung darf nicht in der Mitte
+  zwischen den beiden Markern liegen (Spalte 1's eigener umgebrochener
+  Text reicht weiter nach rechts als ihr eigener Marker); Weinidentität
+  eines "mehrere identische Flaschen als getrennte Lose"-Laufs kann von
+  Spalte 0 direkt in Spalte 1 derselben Seite ODER über einen
+  Seitenumbruch weiterlaufen (nicht nur innerhalb einer Spalte); ein
+  Lot mit mehreren verschiedenen Weinen ("Mixed Lot") hätte sonst den
+  ZWEITEN Weinnamen fälschlich als "Region" des ERSTEN gespeichert.
+- [x] **Senior-Review Runde 1 fand 1 weiteren echten, gravierenden
+  Befund**: Titel-Text, der physisch am UNTEREN Rand einer Spalte/Seite
+  steht (weil er zum NÄCHSTEN Marker gehört, der erst in der nächsten
+  Spalte/Seite folgt), fiel nach dem alten Pro-Spalte/Pro-Seite-
+  Block-Schnitt einfach heraus (galt als "Rest nach dem letzten
+  Marker", wurde nie irgendeinem Block zugeordnet) — konkret
+  nachgewiesen an Los 149 (23.05.2015): ein Chateau-Rayas-"Pignan"-
+  Titel ging verloren, das Lot wurde fälschlich als reines "Prieure
+  Saint Jean de Bebian" statt als korrektes Mixed Lot gespeichert.
+  **Komplett neu gelöst**: jedes Wort bekommt einen global sortierbaren
+  Schlüssel `(Seite, Spalte, Zeilen-Höhe)`; ein Block ist einfach jedes
+  Wort, dessen Schlüssel zwischen zwei aufeinanderfolgenden Markern in
+  dieser GLOBALEN Reihenfolge liegt — Lese-Reihenfolge und Block-
+  Zuordnung sind jetzt dieselbe einzige Operation, kein Spalten-/Seiten-
+  Reset mehr. 3 weitere, kleinere Review-Befunde (stiller Datei-Pfad-
+  Skip bei Unicode-Normalisierungs-Unterschieden auf anderen
+  Dateisystemen, Code-Duplikat, redundante Guard-Klauseln) ebenfalls
+  gefixt.
+- [x] **Senior-Review Runde 2 fand 2 weitere echte Befunde, beide mit
+  echten Zahlen belegt:** (1) `to_float("0,375") * 10` liest das Komma
+  als TAUSENDER-Trennzeichen (`to_float`s eigene Heuristik für eine
+  3-stellige Zifferngruppe nach dem Komma), liefert 3750.0 statt 3.75
+  — betraf 1.284 Halbflaschen-Lose. Gefixt über `parse_dl(size.replace(
+  ",", ".") + " l")` statt `to_float(size) * 10`. (2) Beide Titel-
+  Regexe verlangten zwingend das Einheiten-Token "l" nach der
+  Grössenzahl — bei bis zu 125 von 51.132 Losen fehlt "l" im Titel
+  ganz (z.B. 23052015/Los 85: "Guigal, Etienne Chateauneuf-du-Pape
+  1999 0,75" ohne jedes "l"), wodurch Jahrgang UND Grösse komplett
+  verloren gingen. Gefixt durch `(?:l\b)?` (optional). **Beim Fixen
+  selbst eine Regression gefunden und ebenfalls gefixt**: ein Titel
+  mit Jahrgang aber GAR keiner Grösse (Los 507, "...2007" ohne
+  jede Zahl danach) wurde jetzt vom "kein-Jahrgang"-Regex-Tier
+  fälschlich VOR dem "nur-Jahrgang"-Tier probiert und der Jahrgang
+  selbst als "Grösse" gelesen — gelöst über eine dritte Regex-Stufe
+  (`_KOPPE_PDF_TITLE_VINTAGE_ONLY_RE`), die zwischen den beiden
+  bestehenden Stufen probiert wird.
+- [x] **Nach Runde 2 selbst gefunden, bei einer gezielten Sanity-Sweep
+  über `bottle_size_dl` (Schwelle >60dl, dann >300dl verschärft):** zwei
+  weitere, bis dahin unentdeckte Titel-Varianten lieferten unmögliche
+  Flaschengrössen (248 betroffene Lose über alle 44 Auktionen, Werte
+  bis 20170.0dl). (1) **Namens-eigener Zahlencode vor dem echten
+  Jahrgang** (23052015/Lose 1706-1709, "Arthur, David Cabernet
+  Sauvignon Elevation **1147** 1997 0,75 l"; auch bei Weingut Egon
+  Müller "Versteigerungswein **2011** 1999 0,75 l" und Lagavulin-Whisky
+  "Bottled **2004** 1988 1,0 l", wo die erste Zahl ein Cuvée-/Block-
+  Code bzw. ein Versteigerungs-/Abfüll-Jahr ist, nicht der Jahrgang):
+  der ungierige "Name"-Teil des Regex stoppte bei der ERSTEN 4-stelligen
+  Zahl als "Jahrgang" und griff die NÄCHSTE Zahl (selbst eine
+  Ganzzahl ohne Komma) als "Grösse". (2) **Cask-Strength-Whisky-
+  Alkoholgehalt** (18032017/Los 955, "...Uigeadaik The Ultimate
+  Traditional Strength, 54,2 % Vol. ... 0,7 l Schottland" — der
+  Alkoholgehalt ist selbst eine Dezimalzahl, 54,2%, nicht rund). **Ein
+  einziger, gut belegter Fix für beide**: jede echte Grösse in diesem
+  Archiv hat IMMER ein Komma/Punkt (0,75 / 1,0 / 0,375 / 12,0 ...),
+  während jede fehlerhaft gegriffene Zahl eine Ganzzahl ohne
+  Dezimaltrennzeichen war (1988, 46, 40, 163, 325 ...) ODER direkt von
+  "%" gefolgt wird — beides jetzt im Grössen-Regex-Pattern ausge-
+  schlossen (`\d+[.,]\d+` statt `[\d.,]+`, plus negativer Lookahead
+  `(?!\s*%)`), was den Regex-Mechanismus selbst zur richtigen Zahl
+  zurück-backtracken lässt. Nach dem Fix: **0 von 51.132 Losen** mit
+  `bottle_size_dl > 300` (vorher 248), Gesamt-Lot-Zahl unverändert, alle
+  14 Unit-Tests grün (2 neue Regressionstests für diese beiden Fälle).
+- [x] **Pro-Auktion-Gate**: wenn mehr als 2% der Ergebnis-Lose keinen
+  Katalog-Treffer finden, wird die GANZE Auktion mit lauter WARN-
+  Meldung übersprungen statt stillschweigend unvollständige Preis-
+  Zeilen einzuspielen — bei allen 44 Auktionen nie ausgelöst.
+- [x] **Sanity-Check** (isoliert gegen das echte Archiv, alle 44
+  Auktionen zusammen, NACH allen oben genannten Fixes): **51.136 neue
+  Lots** (51.132 aus dem Katalog-Parser + 4 Lose, die nur im Ergebnis,
+  nicht im Katalog auftauchen — über alle 44 Auktionen verteilt, je
+  1, weit unter dem 2%-Gate pro Auktion), `PRAGMA integrity_check` ok,
+  0 Lot-Nummer-Duplikate innerhalb einer Auktion, 7 Lose mit Zuschlag
+  unter der unteren Schätzung (0,014% von 51.132 — geprüft, betrifft
+  die von der Titel-Regex unabhängige EUR-Datenzeile, nicht vom
+  heutigen Fix verursacht, plausibel echte Reserve-nicht-erreicht-
+  Fälle). Weinname fehlt bei nur 4 von 51.136 Losen (99,99%). 3.525
+  Lose korrekt als `mixed_lot=1` erkannt. Ein Ad-hoc-Check "Grösse ↔
+  Mengen-Text" (z.B. "3,0" sollte "Doppelmagnum" im Mengen-Text
+  ergeben) schlägt bei 295 Losen fehl — geprüft und als Fehlalarm der
+  Prüfung selbst bestätigt: das Haus schreibt im Mengen-Feld immer
+  schlicht "1 Flasche", unabhängig vom tatsächlichen Format, kein
+  Parser-Fehler. Stichproben (Los 1-14 der Auktion 483 UND der
+  Auktion 429, Los 149 der Auktion vom 23.05.2015, plus alle oben
+  namentlich genannten Bug-Lose einzeln nachverifiziert) Zeile für
+  Zeile exakt gegen den Rohtext verifiziert.
+- [x] **Auktions-ID-Schema**: `legacy-<Hausnummer-oder-Ergebnisdatum>`
+  unter dem bestehenden `koppe`-Provider (nicht als eigener Provider —
+  Review-Befund: ein eigener Provider hätte `PROVIDER_LOCATIONS`/
+  Premium-Policy für dieses Haus nicht mehr automatisch mit-geerbt).
+  0 Kollisionsrisiko mit den bestehenden kleinen Ganzzahl-IDs (1-15,
+  2026er Live-Loader).
+- [ ] **Teil B (3 Auktionen 2026, Wayback)**: noch offen. Echtes
+  URL-Schema inzwischen gefunden (`?site=auktiondetail&section=
+  artikel&cat=<Los>&auid=<Auktion>&aid=<Seite>`) — "cat" ist pro LOS,
+  nicht pro Auktion, die ursprüngliche Notiz "cat=518/519/520" muss
+  also nochmal gegen die echten `auid`-Werte der 3 fehlenden Auktionen
+  geprüft werden, bevor hier weitergemacht wird.
 
 ### 5. Steinfels — ✅ erledigt (63 Auktionen, 2004-2020, 96.855 neue Lots)
 - [x] **Umfang deutlich grösser als beide ursprünglichen Schätzungen**

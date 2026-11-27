@@ -2,12 +2,34 @@
 
 ## Wichtige Pfade
 
-- **Master-DB (Samsung):** `/Volumes/samsung/winefeed-data/wine_auction_prices.sqlite`
-- **Archiv (Rohdaten je Haus):** `/Volumes/samsung/winefeed-data/WeinAuktionspreise/`
-- **Achtung:** Der `ARCHIVE_PATH`-Default in `data/build_db.py` und
-  `data/run_ingest.py` (Google Drive `…/Meine Ablage/Wein/WeinAuktionspreise`)
-  ist **veraltet** — das Archiv liegt auf der Samsung-Disk. Immer
-  `ARCHIVE_PATH=/Volumes/samsung/winefeed-data/WeinAuktionspreise/` setzen.
+- **Kanonischer Speicherort (Samsung, "cold storage"):**
+  `/Volumes/samsung/winefeed-data/wine_auction_prices.sqlite` (Master-DB) +
+  `/Volumes/samsung/winefeed-data/WeinAuktionspreise/` (Archiv Rohdaten je Haus).
+- **Lokale Arbeitskopie (seit 2026-11-27, Standard für aktive Arbeit):**
+  `/Users/marcopersi/development/winefeed-local-data/wine_auction_prices.sqlite`
+  + `.../WeinAuktionspreise/`. **Immer `ARCHIVE_PATH=/Users/marcopersi/development/winefeed-local-data/WeinAuktionspreise/`
+  setzen** (nicht den veralteten Google-Drive-Default in `data/build_db.py` /
+  `data/run_ingest.py`, und nicht mehr direkt gegen `/Volumes/samsung/...`
+  arbeiten).
+- **Grund für den Wechsel:** die Samsung-SSD wurde wiederholt unkontrolliert
+  unmounted (Disk unterwegs getrennt, während sie stundenlang für einen
+  Ingest-Lauf gemounted war) und verlor dadurch die primäre GPT-Partitions-
+  tabelle (Backup-GPT war zum Glück intakt, per TestDisk wiederhergestellt —
+  kein Datenverlust, aber knapp). Workflow jetzt: Disk nur kurz mounten zum
+  Sync, nicht während der eigentlichen Arbeit.
+- **Sync-Workflow:**
+  1. Vor einer Arbeitssession (falls die Samsung-Disk neue Daten hat, die
+     lokal fehlen): `rsync -a /Volumes/samsung/winefeed-data/WeinAuktionspreise/
+     ~/development/winefeed-local-data/WeinAuktionspreise/` und ebenso die
+     `.sqlite`-Datei.
+  2. Während der Arbeit (Parser-Entwicklung, `build_db.py`-Läufe, Verifikation):
+     ausschließlich gegen die lokale Kopie, Samsung kann ausgesteckt sein.
+  3. Nach Abschluss: Ergebnis (neue/aktualisierte `.sqlite`, neue Archiv-
+     Dateien) per `rsync -a` zurück auf `/Volumes/samsung/winefeed-data/...`
+     synchronisieren, danach Disk sauber auswerfen (nicht einfach abziehen).
+  4. Lokale Kopie ist bewusst **kein** dauerhaftes Backup — Samsung bleibt die
+     kanonische Quelle; die lokale Kopie ist nur Arbeitskopie für die Dauer
+     einer Session.
 
 ## Manuelle Ingest-Schritte
 
