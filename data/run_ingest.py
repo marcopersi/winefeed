@@ -80,6 +80,11 @@ PROVIDERS = [
     # Pregiati" department -- see ingest/fetchers/astebolaffi.py. No bot
     # protection observed in manual testing (plain curl_cffi, no login).
     "astebolaffi",
+    # Brentwood Wine (auctions.brentwoodwine.com): white-label Auction
+    # Mobility platform, but the public auction pages embed the full
+    # result (incl. realized sold_price) server-side with no login needed
+    # -- plain curl_cffi, no camoufox. See ingest/fetchers/brentwoodwine.py.
+    "brentwoodwine",
 ]
 # christies IS in PROVIDERS now (Nov 2026) -- see the comment on its entry
 # above. run_christies_backfill.py remains for occasional re-backfills; it

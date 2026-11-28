@@ -874,3 +874,93 @@ widerlegt, nicht einfach verworfen.
 
 - Sync-Race-Condition-Fix (Build nur bei nachweislich ruhigem Archiv starten) — bereits als Lektion in [[feedback_zero_data_loss_systematic_verification]] festgehalten, nicht nochmal hier.
 - Ampersand-Fetcher (neues Haus) — bewusst zurückgestellt, bis dieser Plan (Phase 1 + 2) vollständig abgeschlossen ist.
+- **Neue Haus-Kandidaten (2026-11-28, vom Nutzer vorgeschlagen)**:
+  - `ackerwines.com/wine-auctions/` — **kein neuer Kandidat**, bereits vollständig
+    abgedeckt (`load_ackerwines` in `build_db.py`, läuft in CI über
+    `api.ackerwines.com`; die `/wine-auctions/`-Seite ist nur die
+    Marketing-Seite derselben Domain).
+  - `auctions.brentwoodwine.com` (Brentwood Wine) — neu, klar weinfokussiert,
+    läuft auf der White-Label-Plattform **Auction Mobility** (Footer
+    bestätigt "Powered by Auction Mobility"). **Technisch geklärt
+    (2026-11-28), vielversprechend:**
+    - Die echte Backend-API (`production4-server.auctionmobility.com`,
+      REST `/v1/auction/...`) verlangt einen `access_token`/
+      `client_password` (401 bei direktem anonymem Call) — **aber** die
+      normalen Website-Seiten (`auctions.brentwoodwine.com/...`) rendern
+      serverseitig und betten das komplette API-Ergebnis als JSON direkt
+      ins HTML ein, inkl. `"sold_price":"110.00"` pro Los — **öffentlich,
+      ohne Login, kein Auth-Bypass nötig** (verifiziert durch einen
+      anonymen `curl` auf eine konkrete Auktionsseite, Preis stimmte
+      exakt mit dem im eingeloggten Browser des Nutzers angezeigten
+      "SOLD $110" überein).
+    - `/auctions/past` listet **926 vergangene Auktionen total**
+      (`"total_num_results":926`), paginiert öffentlich über
+      `?o=<offset>&n=20` (20 pro Seite, ~47 Seiten) — Scraping-Strategie:
+      Seiten 1..~47 der `/auctions/past`-Liste abrufen → `detail_url`/Slug
+      je Auktion sammeln → jede Auktionsseite einzeln abrufen → Lots mit
+      `sold_price` aus dem eingebetteten JSON parsen (gleiches Muster wie
+      bei den bestehenden HTML-Legacy-Loadern, z.B. Koppe/Steinfels).
+    - **Fetcher + Loader implementiert, reviewed, getestet (2026-11-28)**:
+      `ingest/fetchers/brentwoodwine.py` (`discover`/`discover_backfill`
+      über `/auctions/past?page=N`, Cutoff 60 Tage für den monatlichen
+      CI-Lauf; `fetch` paginiert `?page=N` innerhalb einer Auktion anhand
+      des Server-eigenen `total_num_results`, nicht anhand "keine neuen
+      row_ids" — letzteres war ein Senior-Review-Fund, siehe unten),
+      `load_brentwoodwine` in `build_db.py`, Registrierung in
+      `ingest/fetchers/__init__.py`, `data/orchestrate.py` (`ARCHIVE_DIRS`)
+      und `data/run_ingest.py` (monatlicher CI-Lauf). Bottle-Size kommt
+      NICHT aus dem Freitext-`title` (genau das Koppe-Kollisions-Risiko
+      wurde hier bewusst vermieden), sondern aus dem Plattform-eigenen
+      strukturierten `dimensions`-Feld ("750ml", "1.5L", US-Zoll-Einheiten
+      wie "23/32 quart"/"1 pint"/"26 2/3 oz" für Importe ohne metrisches
+      Label); Vintage kommt aus dem strukturierten `<b>Vintage</b>:`-Label
+      in `truncated_description` (Whisky/Spirituosen haben dort kein
+      Vintage-Label, Fallback auf `<b>Distilled year</b>:`) — niemals aus
+      dem Titel. Die Plattform nutzt selbst **1001** als NV-Sentinel
+      (gemappt auf `None`). Kein Buyer's-Premium-Rate strukturiert
+      verfügbar (nur Marketing-Freitext "20% Buyer's Premium") → bewusst
+      nicht geschätzt, `hammer_price` = Plattform-eigenes `sold_price`
+      (bestätigt identisch mit `timed_auction_bid.amount`, also der reine
+      Zuschlag ohne Aufgeld).
+    - **Senior-Review (5 Funde, alle gefixt)**: (1) `cl`/`L` teilten sich
+      eine Regex mit derselben ×10-Umrechnung — "75cl" wurde als 750.0dl
+      statt 7.5dl archiviert (100x-Fehler), jetzt getrennte Patterns; (2)
+      das "noch nicht geschlossen"-Gate prüfte nur, wenn `effective_end_
+      time` vorhanden UND in der Zukunft war — ein fehlendes/unparsebares
+      Datum fiel "offen" durch statt sicher zu scheitern (analog
+      ackerwines' eigenem `endDate`-Gate), jetzt `raise` bei `None`; (3)
+      `bottle_size_raw` (für Formate wie "Magnum", die der Fetcher nicht
+      direkt parst) wurde vom Loader nie gelesen → permanenter
+      Datenverlust ohne Fallback, jetzt zweite Chance über `parse_dl()`
+      (gleiches Muster wie `load_ackerwines`); (4) `run_brentwoodwine_
+      backfill.py`s `ARCHIVE`-Default zeigte direkt auf die gemountete
+      Samsung-Disk, im Widerspruch zum neuen Workflow in `AGENTS.md` (der
+      genau wegen des GPT-Vorfalls existiert) — auf den lokalen
+      Staging-Pfad korrigiert; (5) Lot-Pagination stoppte, wenn eine Seite
+      "keine neuen row_ids" lieferte — wären `row_id` auf mehreren Seiten
+      leer gewesen, hätte das echte Lose fälschlich als Duplikate
+      verworfen; jetzt ist `total_num_results` (wie bei ackerwines) das
+      primäre Stop-Signal, row_id-Dedup nur noch defensiv außerhalb der
+      Schleife. 32/32 Tests grün (`ingest/tests/test_brentwoodwine.py`,
+      `data/tests/test_brentwoodwine_load.py`), volle Suiten (231 + 670
+      Tests) ohne Regression.
+    - **Live-Verifikation gegen die echte Seite**: pro Stichprobe stimmt
+      die Summe der extrahierten `hammer_price`-Werte exakt mit der
+      Plattform-eigenen `total_hammer_price` je Auktion überein (u.a.
+      4-NUTUHF: 29.105,00 USD exakt, 4-NUUFH7 Spirituosen-Auktion:
+      58.795,00 USD exakt) — über 11 Stichproben verteilt über die ganze
+      7-Jahres-Historie (8/2019 bis 11/2026), durchweg 0 extreme
+      Bottle-Sizes, 0 unplausible Vintages.
+    - **Noch offen**: der eigentliche volle Backfill-Lauf
+      (`data/run_brentwoodwine_backfill.py`, ~926 Auktionen) wurde noch
+      NICHT ausgeführt — das ist der nächste Schritt, über die lokale
+      Staging-Kopie (siehe `AGENTS.md`-Workflow), danach `build_db.py`-
+      Neubau + SQL-Sanity-Check + Sync zurück auf Samsung + Commit.
+  - `unicornauctions.com` (Unicorn Auctions) — neu, aber überwiegend
+    **Spirituosen** (Bourbon/Scotch/Whisky), Wein nur Randkategorie —
+    fraglich ob der Aufwand sich für ein Weinauktions-Projekt lohnt.
+    Vermutlich dieselbe Auction-Mobility-Plattform (nur indirekt über
+    App-Store-IDs erkennbar, nicht bestätigt wie bei Brentwood) — falls
+    ja, könnte ein für Brentwood gebauter Loader mit Anpassungen auch
+    Unicorn abdecken, aber Wein-Anteil vorher klären. Noch nicht
+    begonnen.

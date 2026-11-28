@@ -5,6 +5,7 @@ from .astebolaffi import AsteBolaffiFetcher
 from .baghera import BagheraFetcher
 from .beschcannes import BeschCannesFetcher
 from .bestwineauctions import BestwineauctionsFetcher
+from .brentwoodwine import BrentwoodwineFetcher
 from .christies import (ChristiesFetcher, MalformedResponse, MetaInvalid,
                         ReconciliationMismatch)
 from .denzauktionen import DenzauktionenFetcher
@@ -82,6 +83,11 @@ FETCHERS = {
     # ingest/fetchers/astebolaffi.py) -- bespoke Laravel app, own
     # contiguous auction-id block, no bot protection.
     "astebolaffi": AsteBolaffiFetcher(),
+    # Brentwood Wine (see ingest/fetchers/brentwoodwine.py): white-label
+    # "Auction Mobility" platform, but the public website pages embed the
+    # full result (incl. realized sold_price) server-side with no login
+    # needed -- plain curl_cffi, no camoufox.
+    "brentwoodwine": BrentwoodwineFetcher(),
 }
 
 

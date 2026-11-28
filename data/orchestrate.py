@@ -73,6 +73,10 @@ ARCHIVE_DIRS = {
     # cross-department auction-id block) -- see
     # ingest/fetchers/astebolaffi.py.
     "astebolaffi": "AsteBolaffi",
+    # Brentwood Wine: own fetcher (white-label Auction Mobility platform,
+    # server-rendered JSON embedded in the public page, no login) -- see
+    # ingest/fetchers/brentwoodwine.py.
+    "brentwoodwine": "BrentwoodWine",
 }
 
 

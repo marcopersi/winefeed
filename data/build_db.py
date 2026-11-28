@@ -1044,6 +1044,52 @@ def load_ackerwines(b, limit):
             return
 
 
+def load_brentwoodwine(b, limit):
+    n = 0
+    for f in _json_files("BrentwoodWine"):
+        d = load_json(f)
+        b.set_source(f)
+        a = d.get("auction", {})
+        aid = str(a.get("id"))
+        a_id = b.add_auction(
+            "brentwoodwine", aid, a.get("name"), a.get("date"),
+            a.get("currency"), "HAMMER", location=a.get("location"))
+        for lot in d.get("lots", []):
+            # Senior-review finding: the fetcher only resolves
+            # bottle_size_dl from a metric/US-customs "dimensions" string
+            # ("750ml", "23/32 quart", ...) -- a named format it can't
+            # parse (e.g. "Magnum", "Jeroboam") was silently lost with no
+            # fallback. Same second-chance pattern as load_ackerwines:
+            # re-parse the raw text through parse_dl()'s keyword handling
+            # (magnum/jeroboam/half/...) before giving up.
+            bottle_size_dl = (lot.get("bottle_size_dl")
+                              or parse_dl(lot.get("bottle_size_raw")))
+            b.add_lot(a_id, {
+                "lot_no": lot.get("lot_no"),
+                "source_lot_key": lot.get("source_lot_key"),
+                "wine": lot.get("wine"),
+                "producer": lot.get("producer"),
+                "vintage": lot.get("vintage"),
+                "region": lot.get("region"),
+                "quantity": lot.get("quantity"),
+                "bottle_size_dl": bottle_size_dl,
+                "estimate_low": lot.get("estimate_low"),
+                "estimate_high": lot.get("estimate_high"),
+                "hammer_price": lot.get("hammer_price"),
+                "realised_price": lot.get("realised_price"),
+                "total_price": lot.get("total_price"),
+                "price_basis": lot.get("price_basis") or "UNKNOWN",
+                "currency": lot.get("currency"),
+                "sold": lot.get("sold"),
+                "mixed_lot": lot.get("mixed_lot"),
+                "description": lot.get("description"),
+                "source_url": lot.get("source_url"),
+            })
+        n += 1
+        if limit and n >= limit:
+            return
+
+
 def load_hdh(b, limit):
     n = 0
     for f in _dedupe_auction_files(
@@ -6398,6 +6444,7 @@ HOUSES = [
     ("baghera", load_baghera),
     ("bestwineauctions", load_bestwineauctions),
     ("ackerwines", load_ackerwines),
+    ("brentwoodwine", load_brentwoodwine),
     ("hdh", load_hdh),
     ("winefields", load_winefields),
     ("besch-cannes", load_beschcannes),
