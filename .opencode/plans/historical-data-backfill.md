@@ -951,11 +951,23 @@ widerlegt, nicht einfach verworfen.
       58.795,00 USD exakt) — über 11 Stichproben verteilt über die ganze
       7-Jahres-Historie (8/2019 bis 11/2026), durchweg 0 extreme
       Bottle-Sizes, 0 unplausible Vintages.
-    - **Noch offen**: der eigentliche volle Backfill-Lauf
-      (`data/run_brentwoodwine_backfill.py`, ~926 Auktionen) wurde noch
-      NICHT ausgeführt — das ist der nächste Schritt, über die lokale
-      Staging-Kopie (siehe `AGENTS.md`-Workflow), danach `build_db.py`-
-      Neubau + SQL-Sanity-Check + Sync zurück auf Samsung + Commit.
+    - **Backfill ausgeführt (2026-11-29)**: `data/run_brentwoodwine_backfill.py`
+      lief über die lokale Staging-Kopie — 926/926 Auktionen erfolgreich,
+      0 Skips, 787.160 Lose archiviert. `build_db.py`-Neubau bestätigt
+      exakte Übereinstimmung mit dem Archiv: 926 Auktionen, 787.160 Lose,
+      150.381 verkauft, Hammer-Summe $28.309.928,00 (exakt gegen Archiv-
+      Summe). `PRAGMA integrity_check` ok, keine `vintage=1001`-NV-
+      Sentinel-Leaks, keine doppelten `source_lot_key`, Vintage-Range
+      1590–2025, `bottle_size_dl`-Range 1.0–180.0 (NULL nur 1.409/787.160
+      = 0,18%). Mixed-Lot-Anteil 0 (Feld existiert und ist echt boolesch,
+      geprüft live — die Plattform nutzt offenbar schlicht keine Mixed
+      Lots). Datumsbereich 2019-08-08 bis 2026-11-27. Ergebnis per rsync
+      zurück auf Samsung synchronisiert (Archiv-Diff 0, DB-Backup unter
+      `wine_auction_prices.sqlite.bak-pre-brentwood-backfill` angelegt vor
+      dem Überschreiben), Samsung-Kopie nach dem Sync erneut
+      integrity-geprüft (ok, 787.160 Brentwood-Lose). Ingest-Code bereits
+      als `754fd0c` committet und gepusht; die Daten selbst sind wie
+      üblich nicht im Git-Repo (nur Samsung/lokale Kopie).
   - `unicornauctions.com` (Unicorn Auctions) — neu, aber überwiegend
     **Spirituosen** (Bourbon/Scotch/Whisky), Wein nur Randkategorie —
     fraglich ob der Aufwand sich für ein Weinauktions-Projekt lohnt.
