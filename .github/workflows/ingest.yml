@@ -128,10 +128,58 @@ jobs:
           sha256sum -c repair_archive.tar.gz.sha256
           mkdir -p "$ARCHIVE_PATH"
           tar -xzf repair_archive.tar.gz -C "$ARCHIVE_PATH"
+          # Review finding (run 47426997898, 2026-12-04): actions/upload-artifact
+          # hard-rejects any path containing " * : < > ? | or a CR/LF (one real
+          # file hit this -- a browser "save as" PDF under Sothebys/ whose name
+          # was literally the page title, pipes and all; that run's "Upload
+          # archive" step failed outright, after both "Repair archive" and the
+          # ~50-minute "Fetch new auctions" had already succeeded). Sanitizing
+          # here, not in the already-uploaded release payload, keeps the local
+          # canonical archive's real filename untouched -- only this CI copy's
+          # mirror of it is renamed.
+          echo "Sanitizing filenames forbidden by actions/upload-artifact..."
+          python3 - "$ARCHIVE_PATH" <<'PYEOF'
+          import os
+          import re
+          import sys
+
+          root = sys.argv[1]
+          forbidden = re.compile(r'["*:<>?|\r\n]')
+          renamed = 0
+          for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+              for name in filenames + dirnames:
+                  if not forbidden.search(name):
+                      continue
+                  new_name = forbidden.sub("_", name)
+                  src = os.path.join(dirpath, name)
+                  dst = os.path.join(dirpath, new_name)
+                  if src == dst:
+                      continue
+                  if os.path.exists(dst):
+                      sys.exit(f"collision after sanitizing: {src} -> {dst}")
+                  os.rename(src, dst)
+                  renamed += 1
+                  print(f"renamed: {src} -> {dst}")
+          print(f"Sanitized {renamed} path(s).")
+
+          bad = []
+          for dirpath, dirnames, filenames in os.walk(root):
+              for name in dirnames + filenames:
+                  if forbidden.search(name):
+                      bad.append(os.path.join(dirpath, name))
+          if bad:
+              print("Forbidden characters remain in:")
+              for b in bad:
+                  print(f"  {b}")
+              sys.exit(1)
+          print("OK: no forbidden characters remain.")
+          PYEOF
           echo "Repaired archive now has:"
           find "$ARCHIVE_PATH" -mindepth 1 -maxdepth 1 -type d | sort
+          echo "Total files: $(find "$ARCHIVE_PATH" -type f | wc -l)"
 
       - name: Fetch new auctions
+        if: inputs.repair_archive != true
         env:
           ARCHIVE_PATH: ${{ runner.temp }}/archive
           MANIFEST_PATH: ${{ github.workspace }}/data/ingest_manifest.json
@@ -158,7 +206,7 @@ jobs:
         # of being suppressed by if-no-files-found -- silently replacing
         # the full multi-month cumulative archive for every OTHER house
         # with just that one run's idealwine delta.
-        if: always() && steps.download_archive.outcome != 'failure'
+        if: always() && steps.download_archive.outcome != 'failure' && inputs.repair_archive != true
         # Confirmed real: without this, a failed step still fails the whole
         # JOB (and so the workflow run's own conclusion), even though
         # Upload archive/Commit manifest below already run regardless via
