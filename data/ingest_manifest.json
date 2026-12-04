@@ -101682,25 +101682,595 @@
     "__last_run_at__": "2026-12-01T01:09:59.506701+00:00"
   },
   "winefields": {
+    "1-1D6ZEV": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:37.175628+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1D6ZEV/sg22-fine-wines-spirits"
+    },
+    "1-1G72C1": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:34.430670+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1G72C1/sg22-fine-wines-spirits-aftersale"
+    },
+    "1-1GZFJ6": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:32.586271+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1GZFJ6/wf50-fine-wines-spirits-vintage-port"
+    },
+    "1-1J56IS": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:29.317620+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1J56IS/wf50-fine-wines-spirits-vintage-port-part-ii"
+    },
+    "1-1LEL85": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:26.677269+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1LEL85/sg23-fine-wines-spirits-part-ii"
+    },
+    "1-1NHXT8": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:25.321338+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1NHXT8/wf51-fine-wines-spirits-vintage-port"
+    },
+    "1-1O4Y7F": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:19.951136+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1O4Y7F/wmu1-exceptional-superb-wines-wijnmakelaarsunie-museum-collection-part-1"
+    },
+    "1-1Q2V67": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:21.754539+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1Q2V67/wf-51-fine-wines-spirits-vintage-port-part-ii"
+    },
+    "1-1VU61A": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:17.023706+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1VU61A/sg24-wmu-part-2-fine-wines-spirits-aftersale"
+    },
+    "1-1WO0LI": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:15.381169+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-1WO0LI/wf52-fine-and-rare-wines"
+    },
+    "1-20KWSR": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:13.040066+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-20KWSR/wf52-fine-rare-wines-part-ii-after-sale"
+    },
+    "1-24EO5B": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:10.733855+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-24EO5B/sg25-fine-wines-spirits-part-ii-after-sale"
+    },
+    "1-25JHVQ": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:09.307299+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-25JHVQ/wf53-fine-rare-wines"
+    },
+    "1-29T98T": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:06.658234+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-29T98T/wf53-fine-rare-wines-part-ii-aftersale"
+    },
+    "1-2AHO54": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:04.771403+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2AHO54/sg26-fine-rare-wines"
+    },
+    "1-2ELGSO": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:02.186081+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2ELGSO/sg26-fine-rare-wines-part-ii-aftersales"
+    },
+    "1-2FYR70": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:44:00.605442+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2FYR70/wf54-fine-rare-wines-part-i"
+    },
+    "1-2HGURW": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:58.015265+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2HGURW/wf54-fine-rare-spirits-execution-sale-on-behalf-of-bailiffs-office-buik-and-van-der-horst-bv"
+    },
+    "1-2JX7LP": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:55.953308+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2JX7LP/wf54-fine-rare-wines-part-ii"
+    },
+    "1-2K1MV3": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:56.946067+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2K1MV3/wf54-fine-rare-wines-spirits-execution-sale-on-behalf-of-bailiffs-office-buik-and-van-der-horst-bv-part-ii"
+    },
+    "1-2KF682": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:54.068385+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2KF682/sg27-fine-rare-wines-part-i"
+    },
+    "1-2O90UX": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:51.703208+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2O90UX/sg27-fine-rare-wines-part-ii"
+    },
+    "1-2P1FS2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:50.742312+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2P1FS2/wf56-fine-rare-wines-part-i"
+    },
+    "1-2S8IW2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:47.866853+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2S8IW2/wf56-fine-rare-wines-part-ii"
+    },
+    "1-2T1E23": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:46.195331+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2T1E23/sg28-fine-rare-wines-part-i"
+    },
+    "1-2WJWD4": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:44.277583+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2WJWD4/sg28-fine-rare-wines-part-ii"
+    },
+    "1-2YV91W": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:43.087055+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-2YV91W/wf57-fine-rare-wines-part-i-wijnvoorhoreca"
+    },
+    "1-30ZDA2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:40.555710+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-30ZDA2/wf57-fine-rare-wines-part-ii"
+    },
+    "1-33ZP1S": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:38.111874+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-33ZP1S/sg29-fine-rare-wines-part-i"
+    },
+    "1-3ASG2G": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:36.226661+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3ASG2G/sg29-fine-rare-wines-part-ii"
+    },
+    "1-3C8ME5": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:35.222641+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3C8ME5/wf58-fine-rare-wines-part-i"
+    },
+    "1-3FYVM2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:32.450733+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3FYVM2/wf58-weingut-keller-the-complete-collection-part-ii"
+    },
+    "1-3KRPQ2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:31.213184+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3KRPQ2/wf58-fine-rare-wines-part-iii"
+    },
+    "1-3LVF5J": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:28.812213+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3LVF5J/sg30-fine-rare-wines-part-i"
+    },
+    "1-3LVFN0": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:25.663127+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3LVFN0/wf59-fine-rare-wines-part-i"
+    },
+    "1-3SF6QM": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:26.945750+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3SF6QM/sg30-fine-rare-wines-part-ii"
+    },
+    "1-3ZSDBK": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:23.230805+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-3ZSDBK/wf59-fine-rare-wines-part-ii"
+    },
+    "1-40X6T0": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:21.032428+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-40X6T0/sg31-fine-rare-wines-part-i"
+    },
+    "1-45NG35": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:19.185613+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-45NG35/flash-sale-sg31-fine-rare-wines-part-ii"
+    },
+    "1-45T562": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:18.213144+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-45T562/wf60-fine-rare-wines-part-i"
+    },
+    "1-4BGFMC": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:15.591207+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4BGFMC/wf60-fine-rare-wines-part-ii"
+    },
+    "1-4E0656": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:12.326882+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4E0656/sg32-fine-rare-wines-part-i"
+    },
+    "1-4KOWSF": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:10.099775+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4KOWSF/flash-sale-sg32-fine-rare-wines-part-ii"
+    },
+    "1-4LDV9C": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:09.102644+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4LDV9C/wf61-fine-rare-wines-part-i"
+    },
+    "1-4PSVS6": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:02.797033+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4PSVS6/wf62-the-henri-jayer-collection-of-dr-peter-klosse"
+    },
+    "1-4QJX7K": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:07.000067+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4QJX7K/wf61-fine-rare-wines-part-ii"
+    },
+    "1-4VLMME": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:03.721363+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4VLMME/nederlandse-wijnwereld-helpt-de-ahr-dutch-wine-trade-helps-ahr-valley"
+    },
+    "1-4VOBRP": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:43:01.436154+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4VOBRP/wf62-fine-rare-wines-part-ii"
+    },
+    "1-4W5RCJ": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:58.068157+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4W5RCJ/wa01-the-world-of-finest-rarest-port"
+    },
+    "1-4Y3UM3": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:59.526608+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-4Y3UM3/wf62-fine-rare-wines-part-iii"
+    },
+    "1-515Y89": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:56.389924+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-515Y89/sg34-fine-rare-wines-part-i"
+    },
+    "1-52L0EH": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:53.567955+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-52L0EH/wf63-fine-rare-wines-part-i"
+    },
+    "1-575N0A": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:54.555122+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-575N0A/sg34-fine-rare-wines-part-ii-flash-sale"
+    },
+    "1-5C41UM": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:51.467195+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5C41UM/wf63-fine-rare-wines-part-ii"
+    },
+    "1-5CY9AZ": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:49.268513+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5CY9AZ/sg35-fine-rare-wines-part-i-cny-auction"
+    },
+    "1-5GARY2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:47.106076+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5GARY2/sg35-fine-rare-wines-part-ii"
+    },
+    "1-5HBUAC": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:45.922692+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5HBUAC/wf64-fine-rare-wines-part-i"
+    },
+    "1-5MXZX5": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:43.194722+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5MXZX5/wf64-fine-rare-wines-part-ii"
+    },
+    "1-5O0UQ4": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:40.802086+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5O0UQ4/sg36-fine-rare-wines-part-i"
+    },
+    "1-5VLI74": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:38.563616+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5VLI74/sg36-fine-rare-wines-part-ii"
+    },
+    "1-5WT0E3": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:36.088517+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5WT0E3/wf65-fine-rare-wines-part-i"
+    },
+    "1-5ZHMBI": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:37.425232+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-5ZHMBI/wa02-online-only-summer-sale"
+    },
+    "1-63HR9M": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:33.641246+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-63HR9M/wf65-fine-rare-wines-part-ii"
+    },
+    "1-64LDNH": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:31.133817+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-64LDNH/wa03-online-only-summer-sale-part-ii"
+    },
+    "1-64LEHX": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:29.363611+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-64LEHX/sg37-fine-rare-wines-part-i"
+    },
+    "1-6A4U3Y": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:27.136298+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6A4U3Y/sg37-fine-rare-wines-part-ii"
+    },
+    "1-6B86M3": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:25.891617+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6B86M3/wf66-fine-rare-wines-part-i"
+    },
+    "1-6FFV5E": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:20.630405+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6FFV5E/wa04-fine-rare-whisky-online-only"
+    },
+    "1-6FUIG2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:23.480390+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6FUIG2/wf66-fine-rare-wines-part-ii"
+    },
+    "1-6IVFX2": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:19.804269+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6IVFX2/sg38-fine-rare-wines-part-i"
+    },
+    "1-6PHYLS": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:17.596811+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6PHYLS/sg38-fine-rare-wines-part-ii"
+    },
+    "1-6QCT71": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:15.106100+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6QCT71/wf67-fine-rare-wines-part-i"
+    },
+    "1-6TE1CM": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:12.486491+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6TE1CM/wf67-fine-rare-wines-part-ii"
+    },
+    "1-6W5TNU": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:10.049799+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-6W5TNU/sg39-fine-rare-wines-part-i"
+    },
+    "1-7376TB": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:07.519952+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7376TB/sg39-fine-rare-wines-part-ii"
+    },
+    "1-738B6E": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:05.849490+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-738B6E/wf68-fine-rare-wines-17th-anniversary-auction-part-i"
+    },
+    "1-77QTL4": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:03.670234+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-77QTL4/wf68-fine-rare-wines-17th-anniversary-auction-part-ii"
+    },
     "1-79YM6Y": {
       "etag": "",
       "fetched_at": "2026-10-11T13:41:19.609593+00:00",
       "url": "https://auctions.winefields.com/auctions/1-79YM6Y/sg40-fine-rare-wines-part-i"
+    },
+    "1-7HW5XO": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:42:00.503535+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7HW5XO/sg40-fine-rare-wines-part-ii"
+    },
+    "1-7J2LVZ": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:58.419320+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7J2LVZ/wf69-fine-rare-wines-part-i"
+    },
+    "1-7MDE8B": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:55.390687+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7MDE8B/wf69-fine-rare-wines-part-ii"
+    },
+    "1-7NU9YG": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:52.650311+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7NU9YG/wa05-fine-rare-whisky-online-only"
+    },
+    "1-7O0JP3": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:51.705533+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7O0JP3/sg41-fine-rare-wines-part-i"
+    },
+    "1-7TWK1I": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:49.590042+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7TWK1I/sg41-fine-rare-wines-part-ii"
+    },
+    "1-7TWMCZ": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:47.709918+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7TWMCZ/wa06-online-summer-sale"
+    },
+    "1-7UAMKT": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:45.639379+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7UAMKT/wa07-whisky-other-spirits-online-only"
+    },
+    "1-7VZUGD": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:38.992903+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7VZUGD/wa08-fine-rare-port-and-other-fortified-wines-online-only"
+    },
+    "1-7YHG2E": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:44.819274+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-7YHG2E/wf70-fine-rare-wines-part-i"
+    },
+    "1-80XUP3": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:41.963861+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-80XUP3/wf70-fine-rare-wines-part-ii"
+    },
+    "1-83IA29": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:37.349373+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-83IA29/sg42-fine-rare-wines-part-i"
+    },
+    "1-88Y8ET": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:35.281907+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-88Y8ET/sg42-fine-rare-wines-part-ii"
+    },
+    "1-8C2RST": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:33.987005+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8C2RST/wf71-fine-rare-wines-part-i"
+    },
+    "1-8GI6RY": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:31.381649+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8GI6RY/wf71-fine-rare-wines-part-ii"
+    },
+    "1-8HQ33T": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:28.109156+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8HQ33T/sg43-fine-rare-wines-part-i"
+    },
+    "1-8N33I8": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:25.693276+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8N33I8/sg43-fine-rare-wines-part-ii"
+    },
+    "1-8O2FHA": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:23.915514+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8O2FHA/wf72-fine-rare-wines-part-i"
+    },
+    "1-8SK7HT": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:21.430010+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8SK7HT/wf72-fine-rare-wines-part-ii"
+    },
+    "1-8TQSVK": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:16.479311+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8TQSVK/sg44-fine-rare-wines-part-i"
+    },
+    "1-8XWKNR": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:18.785756+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-8XWKNR/wa09-fine-rare-wines-spring-sale-auction-online-only"
+    },
+    "1-916OVQ": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:14.048573+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-916OVQ/sg44-fine-rare-wines-part-ii"
     },
     "1-928NAD": {
       "etag": "",
       "fetched_at": "2026-10-11T13:41:22.705083+00:00",
       "url": "https://auctions.winefields.com/auctions/1-928NAD/wf73-fine-rare-wines-part-i"
     },
+    "1-991L3D": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:12.199494+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-991L3D/wf73-fine-rare-wines-part-ii"
+    },
     "1-9AY9J7": {
       "etag": "",
       "fetched_at": "2026-10-11T13:41:17.936757+00:00",
       "url": "https://auctions.winefields.com/auctions/1-9AY9J7/sg45-fine-rare-wines-part-i"
     },
+    "1-9BB9T5": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:08.912967+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9BB9T5/wa10-fine-rare-port-online-only"
+    },
+    "1-9FICCS": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:07.756561+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9FICCS/sg45-fine-rare-wines-part-ii"
+    },
+    "1-9HQY3L": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:05.995855+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9HQY3L/wf74-fine-rare-wines-part-i"
+    },
+    "1-9M1HEW": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:03.874608+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9M1HEW/wf74-fine-rare-wines-part-ii"
+    },
+    "1-9NB5WV": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:00.315725+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9NB5WV/sg46-fine-rare-wines-part-i"
+    },
+    "1-9PGI8L": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:41:01.144844+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9PGI8L/wa11-whisky-other-spirits-online-only"
+    },
+    "1-9TT3UN": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:58.199037+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9TT3UN/sg46-fine-rare-wines-part-ii"
+    },
+    "1-9UQ75F": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:56.680429+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9UQ75F/wf75-fine-rare-wines-part-i"
+    },
+    "1-9WAXXI": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:54.138174+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9WAXXI/wf75-fine-rare-wines-part-ii"
+    },
+    "1-9ZVSO5": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:49.634277+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-9ZVSO5/sg47-fine-rare-wines-part-i"
+    },
+    "1-A2MRBJ": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:51.814554+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-A2MRBJ/wa12-fine-rare-wines-wintersale"
+    },
+    "1-A5CMX5": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:47.743017+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-A5CMX5/sg47-fine-rare-wines-part-ii"
+    },
     "1-A7HKIB": {
       "etag": "",
       "fetched_at": "2026-10-11T13:41:23.908543+00:00",
       "url": "https://auctions.winefields.com/auctions/1-A7HKIB/wf76-fine-rare-wines-online-only"
+    },
+    "1-A92DWX": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:45.833509+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-A92DWX/wa13-fine-rare-port-online-only"
+    },
+    "1-ADIWCL": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:44.707884+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-ADIWCL/wf76-fine-rare-wines-part-ii"
     },
     "1-AF4IX0": {
       "etag": "",
@@ -101712,6 +102282,141 @@
       "fetched_at": "2026-10-11T13:41:25.606062+00:00",
       "url": "https://auctions.winefields.com/auctions/1-AO56VE/wf77-fine-rare-wines-part-i"
     },
-    "__last_run_at__": "2026-12-01T00:50:18.694857+00:00"
+    "1-AQQ5YF": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:41.768250+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-AQQ5YF/wf77-fine-rare-wines-part-ii"
+    },
+    "1-ARVH7U": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:36.861706+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-ARVH7U/sg49-fine-rare-wines-part-i"
+    },
+    "1-AX2NOG": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:39.159558+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-AX2NOG/wa14-fine-rare-wines-summer-sale"
+    },
+    "1-B2UN1J": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:34.518944+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-B2UN1J/sg49-fine-rare-wines-part-ii"
+    },
+    "1-B48PLY": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:32.445564+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-B48PLY/wf78-fine-rare-wines-part-i"
+    },
+    "1-BAU5Z9": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:29.194945+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-BAU5Z9/wf78-fine-rare-wines-part-ii"
+    },
+    "1-BC6KT9": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:26.984945+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-BC6KT9/sg50-fine-rare-wines-part-i"
+    },
+    "1-BJ4YTD": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:24.122671+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-BJ4YTD/sg50-fine-rare-wines-part-ii"
+    },
+    "1-BK3NN5": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:22.602448+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-BK3NN5/wf79-fine-rare-wines-part-i"
+    },
+    "1-BNJ4AD": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:19.338509+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-BNJ4AD/wf79-fine-rare-wines-part-ii"
+    },
+    "1-BP6SXV": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:16.729930+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-BP6SXV/sg51-fine-and-rare-wines-part-i"
+    },
+    "1-C0C0WF": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:14.173969+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-C0C0WF/sg51-fine-rare-wines-part-ii"
+    },
+    "1-C1XUZS": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:11.686909+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-C1XUZS/wf80-fine-rare-wines-part-i-20th-anniversary-jubilee-auction"
+    },
+    "1-C579V6": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:08.210847+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-C579V6/wf80-fine-rare-wines-part-ii"
+    },
+    "1-C7J835": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:03.293902+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-C7J835/sg52-fine-and-rare-wines-part-i"
+    },
+    "1-CE3AIG": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:05.579006+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-CE3AIG/wa15-fine-rare-wines-spring-sale"
+    },
+    "1-CHLG4E": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:58.260211+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-CHLG4E/wf81-fine-rare-wines-part-i"
+    },
+    "1-CM9ZSO": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:40:00.548343+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-CM9ZSO/sg52-fine-rare-wines-part-ii"
+    },
+    "1-CS3S9N": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:55.622687+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-CS3S9N/wf81-fine-rare-wines-part-ii"
+    },
+    "1-CYLI14": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:51.538517+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-CYLI14/sg53-fine-and-rare-wines-part-i"
+    },
+    "1-CYLLYU": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:48.920733+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-CYLLYU/sg53-fine-rare-wines-part-ii"
+    },
+    "1-D2RBKG": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:53.003238+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-D2RBKG/wa16-fine-rare-wines-summer-sale"
+    },
+    "1-DAJMA9": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:47.172781+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-DAJMA9/wf82-fine-rare-wines-part-i"
+    },
+    "1-DDNEOO": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:44.115264+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-DDNEOO/wf82-fine-rare-wines-part-ii"
+    },
+    "1-DEVD7G": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:41.560472+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-DEVD7G/wf83-finest-rarest-wines-the-domaine-de-la-romane-conti-collection"
+    },
+    "1-DIFY44": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:40.428985+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-DIFY44/sg54-fine-and-rare-wines-part-i"
+    },
+    "1-DN7P00": {
+      "etag": "",
+      "fetched_at": "2026-12-04T08:39:38.111363+00:00",
+      "url": "https://auctions.winefields.com/auctions/1-DN7P00/sg54-fine-rare-wines-flash-part-ii-"
+    },
+    "__last_run_at__": "2026-11-24T09:29:55.341919+00:00"
   }
 }

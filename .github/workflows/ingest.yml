@@ -22,6 +22,18 @@ on:
   schedule:
     - cron: "0 0 1 * *"
   workflow_dispatch:
+    inputs:
+      repair_archive:
+        description: >-
+          One-time repair: merge the "archive-repair-2026-12-04" GitHub
+          release payload into the downloaded archive before the regular
+          fetch step runs, then let the normal "Upload archive" step
+          re-publish the combined result as the new auction-archive
+          artifact. See the "Repair archive" step below for why this
+          exists; remove both once run successfully (confirmed via the
+          process.yml DB build afterward).
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -57,8 +69,117 @@ jobs:
           name: auction-archive
           path: ${{ runner.temp }}/archive
           if_no_artifact_found: warn
+          # Review finding (2026-12-04): this action's own default,
+          # workflow_conclusion: success, means a run whose OVERALL
+          # conclusion is "failure" -- which happens whenever even one
+          # unrelated provider in run_ingest.py's --only list raises
+          # (confirmed real: 3 of the last 9 completed runs, including a
+          # regular scheduled cron), even though "Upload archive"/"Commit
+          # manifest" below both still ran correctly via their own
+          # if: always() gating -- gets silently skipped by the NEXT
+          # run's download, falling back to an older artifact as if the
+          # good upload never happened. search_artifacts walks runs
+          # newest-first until it finds one that actually HAS the named
+          # artifact, so this fetches the true latest upload regardless
+          # of unrelated step failures in that same run.
+          workflow_conclusion: ""
+          search_artifacts: true
+
+      - name: Repair archive
+        # One-off fix (2026-12-04): the "auction-archive" artifact had
+        # drifted far behind the local/canonical archive for virtually
+        # every house -- confirmed live (gh run download + diff against
+        # the local copy): winefields still had the pre-fix corrupted
+        # title/date on all 6 of its archived auctions (dedup() would skip
+        # them forever, see winefields.py's own module docstring),
+        # brentwoodwine's full 926-auction backfill was entirely absent
+        # (no BrentwoodWine/ dir at all), and most other houses were short
+        # by hundreds to thousands of files -- every one-time local
+        # backfill script (run_winefields_backfill.py,
+        # run_brentwoodwine_backfill.py, koppe-legacy, christies) writes
+        # only to the local staging copy per AGENTS.md, never to this
+        # artifact, since none of them run in CI. This step merges that
+        # gap closed exactly once: the release payload already IS a
+        # (previous CI archive + local canonical, local wins on conflict)
+        # merge, built and verified locally -- see the PR for the full
+        # per-house file-count diff and the exact merge logic.
+        #
+        # Steinfels/steinfels and Weinboerse/weinboerse are genuinely two
+        # separate directories on this case-sensitive Linux runner (two
+        # distinct build_db.py loaders -- a frozen legacy "Resultfile*"
+        # dump under the capitalized name, this house's own CI-fetched
+        # per-auction files under the lowercase one) that macOS's
+        # case-insensitive filesystem collapsed into one while building
+        # the payload locally -- the tarball itself keeps them apart via
+        # tar's own case-sensitive paths, re-extracted correctly here.
+        if: inputs.repair_archive == true
+        env:
+          ARCHIVE_PATH: ${{ runner.temp }}/archive
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/repair"
+          cd "$RUNNER_TEMP/repair"
+          gh release download archive-repair-2026-12-04 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "repair_archive.part_*" \
+            --pattern "repair_archive.tar.gz.sha256"
+          cat repair_archive.part_* > repair_archive.tar.gz
+          sha256sum -c repair_archive.tar.gz.sha256
+          mkdir -p "$ARCHIVE_PATH"
+          tar -xzf repair_archive.tar.gz -C "$ARCHIVE_PATH"
+          # Review finding (run 47426997898, 2026-12-04): actions/upload-artifact
+          # hard-rejects any path containing " * : < > ? | or a CR/LF (one real
+          # file hit this -- a browser "save as" PDF under Sothebys/ whose name
+          # was literally the page title, pipes and all; that run's "Upload
+          # archive" step failed outright, after both "Repair archive" and the
+          # ~50-minute "Fetch new auctions" had already succeeded). Sanitizing
+          # here, not in the already-uploaded release payload, keeps the local
+          # canonical archive's real filename untouched -- only this CI copy's
+          # mirror of it is renamed.
+          echo "Sanitizing filenames forbidden by actions/upload-artifact..."
+          python3 - "$ARCHIVE_PATH" <<'PYEOF'
+          import os
+          import re
+          import sys
+
+          root = sys.argv[1]
+          forbidden = re.compile(r'["*:<>?|\r\n]')
+          renamed = 0
+          for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+              for name in filenames + dirnames:
+                  if not forbidden.search(name):
+                      continue
+                  new_name = forbidden.sub("_", name)
+                  src = os.path.join(dirpath, name)
+                  dst = os.path.join(dirpath, new_name)
+                  if src == dst:
+                      continue
+                  if os.path.exists(dst):
+                      sys.exit(f"collision after sanitizing: {src} -> {dst}")
+                  os.rename(src, dst)
+                  renamed += 1
+                  print(f"renamed: {src} -> {dst}")
+          print(f"Sanitized {renamed} path(s).")
+
+          bad = []
+          for dirpath, dirnames, filenames in os.walk(root):
+              for name in dirnames + filenames:
+                  if forbidden.search(name):
+                      bad.append(os.path.join(dirpath, name))
+          if bad:
+              print("Forbidden characters remain in:")
+              for b in bad:
+                  print(f"  {b}")
+              sys.exit(1)
+          print("OK: no forbidden characters remain.")
+          PYEOF
+          echo "Repaired archive now has:"
+          find "$ARCHIVE_PATH" -mindepth 1 -maxdepth 1 -type d | sort
+          echo "Total files: $(find "$ARCHIVE_PATH" -type f | wc -l)"
 
       - name: Fetch new auctions
+        if: inputs.repair_archive != true
         env:
           ARCHIVE_PATH: ${{ runner.temp }}/archive
           MANIFEST_PATH: ${{ github.workspace }}/data/ingest_manifest.json
@@ -66,7 +187,7 @@ jobs:
           PANDOLFINI_PWD: ${{ secrets.PANDOLFINI_PWD }}
           FINARTE_USER: ${{ secrets.FINARTE_USER }}
           FINARTE_PWD: ${{ secrets.FINARTE_PWD }}
-        run: python data/run_ingest.py --only steinfels,weinboerse,weinauktionator,hdh,koppe,langtons,winefields,dorotheum,pandolfini,finarte,besch-cannes,dobiaschofsky,winebarrel,denzauktionen,munich-wine-company,franzwermuth,baghera,bestwineauctions,ackerwines,christies,whiskyauction,crait-muller,vasari-auction,maisons-laffitte,art-richelieu,aguttes,astebolaffi
+        run: python data/run_ingest.py --only steinfels,weinboerse,weinauktionator,hdh,koppe,langtons,winefields,dorotheum,pandolfini,finarte,besch-cannes,dobiaschofsky,winebarrel,denzauktionen,munich-wine-company,franzwermuth,baghera,bestwineauctions,ackerwines,christies,whiskyauction,crait-muller,vasari-auction,maisons-laffitte,art-richelieu,aguttes,astebolaffi,brentwoodwine
 
       - name: Fetch iDealwine cote delta
         # if: always() -- see "Upload archive"/"Commit manifest" below.
@@ -85,7 +206,7 @@ jobs:
         # of being suppressed by if-no-files-found -- silently replacing
         # the full multi-month cumulative archive for every OTHER house
         # with just that one run's idealwine delta.
-        if: always() && steps.download_archive.outcome != 'failure'
+        if: always() && steps.download_archive.outcome != 'failure' && inputs.repair_archive != true
         # Confirmed real: without this, a failed step still fails the whole
         # JOB (and so the workflow run's own conclusion), even though
         # Upload archive/Commit manifest below already run regardless via

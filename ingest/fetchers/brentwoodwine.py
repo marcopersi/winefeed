@@ -67,9 +67,11 @@ fetched ``sold_price`` matched exactly what a logged-in browser displayed as
   archived as ``hammer_price`` with ``price_basis="HAMMER"``.
 """
 import datetime
-import json
 import re
 
+from ._auction_mobility import extract_viewvars as _extract_viewvars
+from ._auction_mobility import parse_dt as _parse_dt
+from ._auction_mobility import total_num_results as _total_num_results
 from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://auctions.brentwoodwine.com"
@@ -180,8 +182,7 @@ class BrentwoodwineFetcher:
                 break
             lots_raw.extend(page_lots)
             if total is None:
-                total = (lots_block.get("query_info") or {}).get(
-                    "total_num_results")
+                total = _total_num_results(lots_block)
             # Review finding: ``total_num_results`` (the server's own
             # declared lot count, same completion signal ackerwines.py
             # uses for its own pagination) is the primary stop condition,
@@ -238,33 +239,6 @@ class BrentwoodwineFetcher:
                 },
                 "lots": rows,
             })
-
-
-def _extract_viewvars(html):
-    """The platform's whole AngularJS bootstrap state is one JSON object
-    assigned to the global ``viewVars`` -- too irregular in nesting/field
-    order (e.g. ``truncated_description`` varies wildly in length) for
-    regex to safely bound, so this parses it properly with ``json``'s own
-    balanced-object decoder instead of pattern-matching substrings."""
-    idx = html.find("viewVars = {")
-    if idx == -1:
-        return None
-    start = idx + len("viewVars = ")
-    try:
-        obj, _ = json.JSONDecoder().raw_decode(html, start)
-    except ValueError:
-        return None
-    return obj
-
-
-def _parse_dt(text):
-    if not text:
-        return None
-    try:
-        return datetime.datetime.strptime(
-            text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-    except ValueError:
-        return None
 
 
 def _desc_fields(html):
