@@ -10,14 +10,38 @@ POST_HTML = (
     '<a href="https://auctions.winefields.com/auctions/1-AO56VE/'
     'wf77-fine-rare-wines-part-i">y</a>')
 
-LOT_PAGE = (
+PAST_PAGE_1 = (
+    'viewVars = {"auctions":{"result_page":['
+    '{"row_id":"1-AO56VE","title":"WF83 Finest & Rarest Wines",'
+    '"time_start":"2026-09-22T16:00:00Z",'
+    '"_detail_url":"/auctions/1-AO56VE/wf83-finest-rarest-wines"}],'
+    '"query_info":{"total_num_results":1,"next_page":null}}}')
+
+PAST_PAGE_EMPTY = 'viewVars = {"auctions":{"result_page":[],'\
+    '"query_info":{"total_num_results":1,"next_page":null}}}'
+
+# Review finding, confirmed real on the live site (2026-12-04): a detail
+# page embeds MORE than one "title"/"time_start"-looking pair -- here a
+# distractor ("related auctions" style block) appears in the raw JSON
+# BEFORE the real ``auction`` object, so a naive first-match regex grabs
+# the wrong auction's title/date entirely (not merely a missing value).
+# This fixture reproduces that shape to pin the fix: the real "auction"
+# key must be read specifically, not a first regex match anywhere on
+# the page.
+DETAIL_PAGE = (
+    'viewVars = {"someOtherWidget":{"relatedAuctions":[{'
+    '"title":"WF84 - Fine & Rare Wines - Part I",'
+    '"time_start":"2026-11-24T16:55:00Z"}]},'
+    '"auction":{"row_id":"1-AO56VE","title":"WF83 Finest & Rarest Wines",'
+    '"time_start":"2026-09-22T16:00:00Z",'
+    '"effective_end_time":"2026-09-22T19:00:00Z",'
+    '"location_name":"Winefield\'s Amsterdam","currency_code":"EUR",'
+    '"default_buyers_premium":null},'
     '"lots":{"result_page":[{"lot_number":1,"title":"Marsannay Rouge",'
     '"status":"sold","sold_price":"200.00","currency_code":"EUR",'
     '"quantity":6,"estimate_low":"160.00","estimate_high":"220.00",'
-    '"is_mixed_lot":false,"condition":"Excellent"}]},'
-    '"title":"WF83 Finest & Rarest Wines","time_start":"2026-09-22T16:00:00Z",'
-    '"location_name":"Winefield\'s Amsterdam","percentage_bidding":false,'
-    '"default_buyers_premium":null,"currency_code":"EUR"')
+    '"is_mixed_lot":false,"condition":"Excellent"}],'
+    '"query_info":{"total_num_results":1}}}')
 
 
 class FakeResponse:
@@ -33,7 +57,7 @@ class FakeSession:
     def __init__(self, pages):
         self._pages = pages
 
-    def get(self, url):
+    def get(self, url, timeout=None):
         for key, text in self._pages.items():
             if key in url:
                 return FakeResponse(text)
@@ -50,13 +74,26 @@ class TestWinefields(unittest.TestCase):
         refs = f.discover(session)
         self.assertEqual([r.auction_id for r in refs], ["1-AO56VE"])
 
+    def test_discover_backfill_paginates_past_until_empty(self):
+        f = WinefieldsFetcher()
+        session = FakeSession({
+            "auctions/past?page=2": PAST_PAGE_EMPTY,
+            "auctions/past": PAST_PAGE_1,
+        })
+        refs = f.discover_backfill(session)
+        self.assertEqual([r.auction_id for r in refs], ["1-AO56VE"])
+        self.assertEqual(
+            refs[0].url,
+            "https://auctions.winefields.com/auctions/1-AO56VE/"
+            "wf83-finest-rarest-wines")
+
     def test_fetch_extracts_lots_and_meta(self):
         f = WinefieldsFetcher()
         from ingest.models import AuctionRef
         ref = AuctionRef(
             "winefields", "1-AO56VE",
             url="https://auctions.winefields.com/auctions/1-AO56VE/wf77")
-        result = f.fetch(FakeSession({"auctions": LOT_PAGE}), ref)
+        result = f.fetch(FakeSession({"auctions": DETAIL_PAGE}), ref)
         self.assertEqual(len(result.data["lots"]), 1)
         lot = result.data["lots"][0]
         self.assertEqual(lot["lot_no"], 1)
@@ -65,10 +102,76 @@ class TestWinefields(unittest.TestCase):
         self.assertEqual(lot["is_mixed_lot"], False)
         self.assertEqual(lot["condition"], "Excellent")
         self.assertEqual(result.data["auction"]["auction_id"], "1-AO56VE")
+        # Must come from the "auction" object specifically, not whichever
+        # title/time_start pair happens to appear first in the raw page.
         self.assertEqual(result.data["auction"]["title"],
                          "WF83 Finest & Rarest Wines")
         self.assertEqual(result.data["auction"]["time_start"],
                          "2026-09-22T16:00:00Z")
+
+    def test_fetch_raises_if_no_auction_block(self):
+        f = WinefieldsFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef(
+            "winefields", "1-AO56VE",
+            url="https://auctions.winefields.com/auctions/1-AO56VE/wf77")
+        with self.assertRaises(RuntimeError):
+            f.fetch(FakeSession({"auctions": 'viewVars = {"lots":{}}'}), ref)
+
+    def test_fetch_raises_on_retired_header_only_lots(self):
+        """Confirmed real (2026-12-04): some historical auctions still
+        report a real nonzero lot_count/sold_lot_count/total_hammer_price
+        at the summary level, but the platform no longer serves any
+        individual lot rows (publication_status "header_only") -- must
+        raise, not silently archive as a real 0-lot auction."""
+        f = WinefieldsFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef(
+            "winefields", "1-4VB3RI",
+            url="https://auctions.winefields.com/auctions/1-4VB3RI/x")
+        page = (
+            'viewVars = {"auction":{"row_id":"1-4VB3RI",'
+            '"title":"SG33 - Fine & Rare Wines - Part II",'
+            '"time_start":"2021-08-03T10:00:00Z",'
+            '"effective_end_time":"2021-08-03T18:00:00Z","lot_count":127,'
+            '"sold_lot_count":28,"total_hammer_price":"16710.00",'
+            '"publication_status":"header_only"},'
+            '"lots":{"result_page":[],"query_info":{"total_num_results":0}}}')
+        with self.assertRaisesRegex(RuntimeError, "no lots"):
+            f.fetch(FakeSession({"auctions": page}), ref)
+
+    def test_fetch_raises_if_not_closed_yet(self):
+        """Review finding: discover()'s regular path follows whatever
+        WordPress highlight post is currently live, with no guarantee it
+        only promotes already-closed sales -- an in-progress auction's lot
+        statuses/sold_price aren't final, and once archived the auction_id
+        would never be re-fetched (registry.py's dedup() is keyed on
+        auction_id alone). Same effective_end_time gate as
+        brentwoodwine.py's fetch()."""
+        f = WinefieldsFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef(
+            "winefields", "1-ZZZZZZ",
+            url="https://auctions.winefields.com/auctions/1-ZZZZZZ/x")
+        page = (
+            'viewVars = {"auction":{"row_id":"1-ZZZZZZ","title":"Future",'
+            '"time_start":"2099-01-01T10:00:00Z",'
+            '"effective_end_time":"2099-01-01T18:00:00Z"},'
+            '"lots":{"result_page":[{"lot_number":1,"title":"x",'
+            '"status":"open"}],"query_info":{"total_num_results":1}}}')
+        with self.assertRaisesRegex(RuntimeError, "not closed yet"):
+            f.fetch(FakeSession({"auctions": page}), ref)
+
+    def test_fetch_raises_if_effective_end_time_missing(self):
+        f = WinefieldsFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef(
+            "winefields", "1-AO56VE",
+            url="https://auctions.winefields.com/auctions/1-AO56VE/x")
+        page = ('viewVars = {"auction":{"row_id":"1-AO56VE","title":"x"},'
+                '"lots":{"result_page":[]}}')
+        with self.assertRaisesRegex(RuntimeError, "effective_end_time"):
+            f.fetch(FakeSession({"auctions": page}), ref)
 
 
 if __name__ == "__main__":
