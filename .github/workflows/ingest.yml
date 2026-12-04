@@ -22,6 +22,18 @@ on:
   schedule:
     - cron: "0 0 1 * *"
   workflow_dispatch:
+    inputs:
+      repair_archive:
+        description: >-
+          One-time repair: merge the "archive-repair-2026-12-04" GitHub
+          release payload into the downloaded archive before the regular
+          fetch step runs, then let the normal "Upload archive" step
+          re-publish the combined result as the new auction-archive
+          artifact. See the "Repair archive" step below for why this
+          exists; remove both once run successfully (confirmed via the
+          process.yml DB build afterward).
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -57,6 +69,52 @@ jobs:
           name: auction-archive
           path: ${{ runner.temp }}/archive
           if_no_artifact_found: warn
+
+      - name: Repair archive
+        # One-off fix (2026-12-04): the "auction-archive" artifact had
+        # drifted far behind the local/canonical archive for virtually
+        # every house -- confirmed live (gh run download + diff against
+        # the local copy): winefields still had the pre-fix corrupted
+        # title/date on all 6 of its archived auctions (dedup() would skip
+        # them forever, see winefields.py's own module docstring),
+        # brentwoodwine's full 926-auction backfill was entirely absent
+        # (no BrentwoodWine/ dir at all), and most other houses were short
+        # by hundreds to thousands of files -- every one-time local
+        # backfill script (run_winefields_backfill.py,
+        # run_brentwoodwine_backfill.py, koppe-legacy, christies) writes
+        # only to the local staging copy per AGENTS.md, never to this
+        # artifact, since none of them run in CI. This step merges that
+        # gap closed exactly once: the release payload already IS a
+        # (previous CI archive + local canonical, local wins on conflict)
+        # merge, built and verified locally -- see the PR for the full
+        # per-house file-count diff and the exact merge logic.
+        #
+        # Steinfels/steinfels and Weinboerse/weinboerse are genuinely two
+        # separate directories on this case-sensitive Linux runner (two
+        # distinct build_db.py loaders -- a frozen legacy "Resultfile*"
+        # dump under the capitalized name, this house's own CI-fetched
+        # per-auction files under the lowercase one) that macOS's
+        # case-insensitive filesystem collapsed into one while building
+        # the payload locally -- the tarball itself keeps them apart via
+        # tar's own case-sensitive paths, re-extracted correctly here.
+        if: inputs.repair_archive == true
+        env:
+          ARCHIVE_PATH: ${{ runner.temp }}/archive
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/repair"
+          cd "$RUNNER_TEMP/repair"
+          gh release download archive-repair-2026-12-04 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "repair_archive.part_*" \
+            --pattern "repair_archive.tar.gz.sha256"
+          cat repair_archive.part_* > repair_archive.tar.gz
+          sha256sum -c repair_archive.tar.gz.sha256
+          mkdir -p "$ARCHIVE_PATH"
+          tar -xzf repair_archive.tar.gz -C "$ARCHIVE_PATH"
+          echo "Repaired archive now has:"
+          find "$ARCHIVE_PATH" -mindepth 1 -maxdepth 1 -type d | sort
 
       - name: Fetch new auctions
         env:
