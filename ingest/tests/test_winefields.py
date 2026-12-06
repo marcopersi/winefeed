@@ -57,7 +57,7 @@ class FakeSession:
     def __init__(self, pages):
         self._pages = pages
 
-    def get(self, url, timeout=None):
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
         for key, text in self._pages.items():
             if key in url:
                 return FakeResponse(text)
