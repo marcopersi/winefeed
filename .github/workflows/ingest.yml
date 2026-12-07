@@ -57,6 +57,21 @@ jobs:
           name: auction-archive
           path: ${{ runner.temp }}/archive
           if_no_artifact_found: warn
+          # Review finding (2026-12-04): this action's own default,
+          # workflow_conclusion: success, means a run whose OVERALL
+          # conclusion is "failure" -- which happens whenever even one
+          # unrelated provider in run_ingest.py's --only list raises
+          # (confirmed real: 3 of the last 9 completed runs, including a
+          # regular scheduled cron), even though "Upload archive"/"Commit
+          # manifest" below both still ran correctly via their own
+          # if: always() gating -- gets silently skipped by the NEXT
+          # run's download, falling back to an older artifact as if the
+          # good upload never happened. search_artifacts walks runs
+          # newest-first until it finds one that actually HAS the named
+          # artifact, so this fetches the true latest upload regardless
+          # of unrelated step failures in that same run.
+          workflow_conclusion: ""
+          search_artifacts: true
 
       - name: Fetch new auctions
         env:
@@ -66,7 +81,7 @@ jobs:
           PANDOLFINI_PWD: ${{ secrets.PANDOLFINI_PWD }}
           FINARTE_USER: ${{ secrets.FINARTE_USER }}
           FINARTE_PWD: ${{ secrets.FINARTE_PWD }}
-        run: python data/run_ingest.py --only steinfels,weinboerse,weinauktionator,hdh,koppe,langtons,winefields,dorotheum,pandolfini,finarte,besch-cannes,dobiaschofsky,winebarrel,denzauktionen,munich-wine-company,franzwermuth,baghera,bestwineauctions,ackerwines,christies,whiskyauction,crait-muller,vasari-auction,maisons-laffitte,art-richelieu,aguttes,astebolaffi
+        run: python data/run_ingest.py --only steinfels,weinboerse,weinauktionator,hdh,koppe,langtons,winefields,dorotheum,pandolfini,finarte,besch-cannes,dobiaschofsky,winebarrel,denzauktionen,munich-wine-company,franzwermuth,baghera,bestwineauctions,ackerwines,christies,whiskyauction,crait-muller,vasari-auction,maisons-laffitte,art-richelieu,aguttes,astebolaffi,brentwoodwine
 
       - name: Fetch iDealwine cote delta
         # if: always() -- see "Upload archive"/"Commit manifest" below.
