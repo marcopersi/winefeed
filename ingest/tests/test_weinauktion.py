@@ -1,3 +1,4 @@
+import datetime
 import unittest
 
 from ingest.fetchers.weinauktion import WeinauktionFetcher
@@ -16,7 +17,8 @@ AUCTIONS = [
 LOTS_PAGE = {
     "@related": {
         "auctions": [{"id": 617, "title": "eAuktion 116",
-                      "currency": "CHF"}],
+                      "currency": "CHF",
+                      "endDate": "2020-01-01T00:00:00+00:00"}],
         "catalogs": [{"id": 627}],
     },
     "$page": 1,
@@ -83,6 +85,61 @@ class TestWeinauktion(unittest.TestCase):
         self.assertIn("$page=1", lot_urls[0])
         self.assertIn("$page=2", lot_urls[1])
 
+
+    def test_fetch_raises_if_not_closed_yet(self):
+        """Review finding: no closed-auction gate existed at all, unlike
+        winefields.py/brentwoodwine.py -- confirmed real (2026-12-07) that
+        at least 3 archived auctions were recorded 0% sold despite the
+        live API now serving complete results, because registry.py's
+        dedup() is keyed on auction_id alone and would never re-fetch
+        them once archived."""
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        page = dict(LOTS_PAGE)
+        page["@related"] = {
+            "auctions": [{"id": 617, "title": "eAuktion 116",
+                          "currency": "CHF",
+                          "endDate": "2099-01-01T00:00:00+00:00"}],
+            "catalogs": [{"id": 627}],
+        }
+        page["$totalPages"] = 1
+        session = FakeSession([page])
+        with self.assertRaisesRegex(RuntimeError, "not closed yet"):
+            f.fetch(session, AuctionRef("steinfels", "627"))
+
+    def test_fetch_raises_if_closed_same_day(self):
+        """Confirmed real (2026-12-07, live steinfels/weinboerse): endDate
+        is always midnight-exact, a calendar date rather than a real
+        timestamp -- so an auction whose endDate is today's date must
+        still raise, since the real close could be hours away yet."""
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        today_midnight = datetime.datetime.now(datetime.timezone.utc).replace(
+            hour=0, minute=0, second=0, microsecond=0)
+        page = dict(LOTS_PAGE)
+        page["@related"] = {
+            "auctions": [{"id": 617, "title": "eAuktion 116",
+                          "currency": "CHF",
+                          "endDate": today_midnight.isoformat()}],
+            "catalogs": [{"id": 627}],
+        }
+        page["$totalPages"] = 1
+        session = FakeSession([page])
+        with self.assertRaisesRegex(RuntimeError, "not closed yet"):
+            f.fetch(session, AuctionRef("steinfels", "627"))
+
+    def test_fetch_raises_if_end_date_missing(self):
+        """Fails closed, not open: a missing endDate must not be treated
+        as "already closed"."""
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        page = dict(LOTS_PAGE)
+        page["@related"] = {
+            "auctions": [{"id": 617, "title": "eAuktion 116",
+                          "currency": "CHF"}],
+            "catalogs": [{"id": 627}],
+        }
+        page["$totalPages"] = 1
+        session = FakeSession([page])
+        with self.assertRaisesRegex(RuntimeError, "endDate"):
+            f.fetch(session, AuctionRef("steinfels", "627"))
 
     def test_map_lot_preserves_raw_description(self):
         """The flattened 'wine' text loses structure a fuller re-parse

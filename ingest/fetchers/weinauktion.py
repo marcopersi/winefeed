@@ -6,7 +6,18 @@ Both houses run the same auction software:
   catalogs whose ``id`` is the ``cat_id`` used to page through lots.
 - fetch: ``GET /api/lots?cat_id={id}&...&$page={i}&$maxpagesize=50``, paginated
   until ``$totalPages`` is reached.
+
+Review finding (2026-12-07): ``fetch()`` had no closed-auction gate at all
+-- unlike winefields.py/brentwoodwine.py, which both raise if the auction
+hasn't reached its ``effective_end_time`` yet. Confirmed real: at least 3
+archived auctions (steinfels 840/873, weinboerse 303) were recorded with
+0% sold even though the live API now serves real, complete results for
+them -- and since ``registry.py``'s ``dedup()`` is keyed on auction_id
+alone, they would never be re-fetched once archived. ``_meta()`` already
+extracted the auction's own ``endDate``; it just wasn't checked before
+archiving. Gated the same way as the other two fetchers now.
 """
+import datetime
 import re
 
 from ..models import AuctionRef, FetchResult
@@ -64,6 +75,25 @@ class WeinauktionFetcher:
                 meta = self._meta(body)
             page += 1
 
+        end_dt = _parse_dt(meta.get("endDate"))
+        if end_dt is None:
+            raise RuntimeError(
+                f"{self.provider}/{ref.auction_id}: endDate missing or "
+                "unparseable, cannot confirm closed")
+        # Confirmed real (2026-12-07, live steinfels/weinboerse): endDate is
+        # always midnight-exact ("...T00:00:00+00:00") on every auction
+        # sampled -- a calendar DATE of closing, not a real timestamp, so an
+        # auction's actual close could be any time later that same day. A
+        # bare "> now" comparison would pass as soon as midnight UTC ticks
+        # over on the closing date itself, which is also exactly when the
+        # monthly cron runs (0 0 1 * *) -- requiring a full day past
+        # endDate avoids archiving a same-day auction that may still be
+        # live for hours yet.
+        if end_dt + datetime.timedelta(days=1) > datetime.datetime.now(
+                datetime.timezone.utc):
+            raise RuntimeError(
+                f"{self.provider}/{ref.auction_id}: not closed yet")
+
         currency = meta.get("currency")
         return FetchResult(
             provider=self.provider,
@@ -117,6 +147,23 @@ class WeinauktionFetcher:
             # so the raw HTML is kept rather than discarded at this layer.
             "description": lot.get("description"),
         }
+
+
+def _parse_dt(text):
+    """ISO-8601 timestamp as returned by this platform's API -- observed
+    both with a numeric offset (``"2026-01-31T00:00:00+00:00"``) and with
+    a bare ``Z`` suffix. Not the same platform/format as
+    ``_auction_mobility.parse_dt`` (winefields/brentwoodwine) -- a
+    different backend, own parser."""
+    if not text:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
 
 
 def _strip_html(text):
