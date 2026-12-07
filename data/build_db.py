@@ -1953,9 +1953,38 @@ def load_zacky_html(b, limit):
 
 def load_finarte(b, limit):
     n = 0
+    # Review finding (2026-12-07, ingest/fetchers/finarte.py): every file
+    # archived before the auction_id fix used a day-of-month id, so many
+    # real wine auctions were never fetched at all, and several files
+    # already here turned out to be a completely different department
+    # (art, photographs, comics...) that happened to grab a day-of-month
+    # slot first. The fix re-fetches every real auction tagged with the
+    # confirmed department marker ("dipartimento": "DPT_Vini") -- filtering
+    # on that tag BEFORE _dedupe_auction_files (not after) makes every
+    # untagged old file inert here, including the non-wine ones, without
+    # needing to also edit the already-uploaded CI archive artifact. Must
+    # filter first, not after: on an equal lot count _dedupe_auction_files
+    # keeps whichever file sorts first, which could be the stale untagged
+    # one.
+    all_files = _json_files("Finarte")
+    files = [f for f in all_files
+             if load_json(f).get("auction", {}).get("dipartimento")
+             == "DPT_Vini"]
+    # Review finding: the CI archive artifact is only updated by a
+    # successful finarte ingest run, not by this code change landing --
+    # between merge and that next successful run, the shared archive
+    # holds ONLY untagged (pre-fix) files. Loading zero of them silently
+    # would publish a DB with finarte quietly removed instead of failing
+    # the build and keeping the previous good DB (see main()'s tmp_path/
+    # os.replace). A directory with no files at all (e.g. a fresh test
+    # environment) is a different, legitimate case and must not raise.
+    if not files and all_files:
+        raise RuntimeError(
+            f"load_finarte: {len(all_files)} file(s) under Finarte/, "
+            "none tagged dipartimento=DPT_Vini -- archive not yet "
+            "migrated by a successful finarte ingest run")
     for f in _dedupe_auction_files(
-            _json_files("Finarte"),
-            lambda d: str(d.get("auction", {}).get("slug"))):
+            files, lambda d: str(d.get("auction", {}).get("slug"))):
         d = load_json(f)
         b.set_source(f)
         a = d.get("auction", {})
@@ -2134,6 +2163,16 @@ def _pandolfini_catalog_lots(path, col_bounds=(0, 150, 320, 1000),
                             _pandolfini_catalog_store(lots, block, path)
                         block = {"lot_no": texts[0].rstrip("*"), "lines": []}
                     elif block:
+                        # pylint's type inference doesn't narrow `block`
+                        # past "truthy" here, so it still considers None
+                        # (block's initial value) a possible type for
+                        # the subscript below -- a false positive,
+                        # confirmed flaky in CI (passed on master's last
+                        # run, failed on an unrelated PR with this exact,
+                        # unchanged line): `elif block:` can only be
+                        # reached once block holds the dict assigned
+                        # above, never None.
+                        # pylint: disable-next=unsubscriptable-object
                         block["lines"].append(" ".join(texts))
                 if block:
                     _pandolfini_catalog_store(lots, block, path)
@@ -2258,8 +2297,9 @@ def load_pandolfini_legacy(b, limit):
             # both silently mangle "Estimate"/"Price realized" into an
             # unparseable "\x80"/"�", which earlier made euro_int()
             # fail silently and return None for every single lot.
-            html = open(f, encoding="cp1252").read()
-            soup = BeautifulSoup(html, "html.parser")
+            with open(f, encoding="cp1252") as fh:
+                page_html = fh.read()
+            soup = BeautifulSoup(page_html, "html.parser")
             for p in soup.select("p.lotItemTiles"):
                 num = p.select_one("span.numberLot")
                 title = p.select_one("span.title")
@@ -3984,8 +4024,9 @@ def _mwc_legacy_page_lots(path):
     parsing artifact) -- these have no real, addressable lot number at
     all and are dropped by the caller.
     """
-    html = open(path, encoding="cp1252", errors="replace").read()
-    soup = BeautifulSoup(html, "html.parser")
+    with open(path, encoding="cp1252", errors="replace") as fh:
+        page_html = fh.read()
+    soup = BeautifulSoup(page_html, "html.parser")
     text = soup.get_text("\n")
     lines = [l.strip() for l in text.split("\n") if l.strip()]
 
@@ -4128,8 +4169,9 @@ def load_munich_wine_company_legacy(b, limit):
         title = ""
         date_m = None
         for f in files:
-            html = open(f, encoding="cp1252", errors="replace").read()
-            m = _MWC_TITLE_RE.search(html)
+            with open(f, encoding="cp1252", errors="replace") as fh:
+                page_html = fh.read()
+            m = _MWC_TITLE_RE.search(page_html)
             if not m:
                 continue
             # Keep looking past a file whose title has no date (an
@@ -4483,8 +4525,8 @@ def load_sylvies_html(b, limit):
             for name in zf.namelist():
                 if not name.endswith(".html"):
                     continue
-                html = zf.read(name).decode("utf-8", errors="replace")
-                soup = BeautifulSoup(html, "html.parser")
+                page_html = zf.read(name).decode("utf-8", errors="replace")
+                soup = BeautifulSoup(page_html, "html.parser")
                 for it in soup.find_all("div", class_="auction_item"):
                     row = _sylvies_parse_html_item(it)
                     if row:
