@@ -7,6 +7,15 @@ on:
   workflow_run:
     workflows: ["Ingest"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      ingest_run_id:
+        description: >-
+          Ingest workflow run id to build from (manual re-verification,
+          e.g. re-checking a past/repaired archive without waiting for a
+          new Ingest run).
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -15,7 +24,9 @@ permissions:
 jobs:
   process:
     name: Build DB + resolve wines
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -45,7 +56,7 @@ jobs:
           name: auction-archive
           path: ${{ runner.temp }}/archive
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ inputs.ingest_run_id || github.event.workflow_run.id }}
 
       - name: Build DB
         env:
