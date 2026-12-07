@@ -2163,6 +2163,16 @@ def _pandolfini_catalog_lots(path, col_bounds=(0, 150, 320, 1000),
                             _pandolfini_catalog_store(lots, block, path)
                         block = {"lot_no": texts[0].rstrip("*"), "lines": []}
                     elif block:
+                        # pylint's type inference doesn't narrow `block`
+                        # past "truthy" here, so it still considers None
+                        # (block's initial value) a possible type for
+                        # the subscript below -- a false positive,
+                        # confirmed flaky in CI (passed on master's last
+                        # run, failed on an unrelated PR with this exact,
+                        # unchanged line): `elif block:` can only be
+                        # reached once block holds the dict assigned
+                        # above, never None.
+                        # pylint: disable-next=unsubscriptable-object
                         block["lines"].append(" ".join(texts))
                 if block:
                     _pandolfini_catalog_store(lots, block, path)
