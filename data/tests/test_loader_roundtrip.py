@@ -793,16 +793,134 @@ class TestLoaderRoundtrip(unittest.TestCase):
         self.assertEqual((count, hammer, wine), (1, 1, 1))
 
     def test_finarte(self):
+        # "Friday 27 November 2026" is the real card-date format
+        # (weekday-prefixed, full month name) -- pins parse_date's
+        # ability to read it directly, not just an already-ISO string.
         data = {"auction": {"slug": "fine-wines-16", "name": None,
-                            "date": None},
+                            "date": "Friday 27 November 2026",
+                            "dipartimento": "DPT_Vini"},
                 "lots": [{"lot_nr": "1", "name": "Gaja (1 BT)",
-                          "region": "Barbaresco", "vintage": "1981",
+                          "region": "Piemonte - Barbaresco",
+                          "vintage": "1981",
                           "estimate_min": "180", "estimate_max": "220",
                           "hammer_price": 221.4, "sold": 1,
-                          "currency": "EUR", "vat_regime": "RF15"}]}
-        count, hammer, wine = _run_loader(
-            "Finarte", "16.json", data, "load_finarte")
+                          "currency": "EUR",
+                          "vat_regime": "Lot subjected to VAT (if due) "
+                                        "or sold as in-bond"}]}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "Finarte"), exist_ok=True)
+            with open(os.path.join(d, "Finarte", "fine-wines-16.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(data, fh)
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                build_db.load_finarte(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+            conn.commit()
+            row = conn.execute(
+                "SELECT auction_date FROM auctions").fetchone()
+            count, hammer, wine = conn.execute(
+                "SELECT COUNT(*), "
+                "SUM(hammer_price IS NOT NULL), SUM(wine IS NOT NULL) "
+                "FROM lots").fetchone()
+            conn.close()
+        self.assertEqual(row[0], "2026-11-27")
         self.assertEqual((count, hammer, wine), (1, 1, 1))
+
+    def test_finarte_raises_if_no_file_is_tagged(self):
+        """Review finding (2026-12-07): every file archived before the
+        auction_id fix lacks "dipartimento" -- several turned out to be a
+        completely different department (art, photographs...) that
+        happened to grab a now-fixed day-of-month id first. A file
+        missing the tag must never load -- but an archive holding ONLY
+        untagged files (the CI archive's exact state between this fix
+        landing and the next successful finarte ingest run) must raise,
+        not silently build a DB with finarte quietly removed."""
+        data = {"auction": {"slug": "modern-contemporary-art-milan-x",
+                            "name": "Some Art Sale", "date": None},
+                "lots": [{"lot_nr": "1", "name": "Giorgio Morandi",
+                          "hammer_price": 100.0, "sold": 1,
+                          "currency": "EUR"}]}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "Finarte"), exist_ok=True)
+            with open(os.path.join(d, "Finarte",
+                                   "modern-contemporary-art-milan-x.json"),
+                      "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                with self.assertRaisesRegex(RuntimeError, "not yet migrated"):
+                    build_db.load_finarte(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+
+    def test_finarte_loads_nothing_quietly_when_directory_is_empty(self):
+        """A fresh environment with no Finarte archive at all is a
+        different, legitimate case -- must not raise."""
+        with tempfile.TemporaryDirectory() as d:
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                build_db.load_finarte(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+            count = conn.execute(
+                "SELECT COUNT(*) FROM lots").fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_finarte_tagged_file_wins_over_untagged_same_slug_same_count(self):
+        """Review finding: _dedupe_auction_files keeps whichever file
+        sorts first on an equal lot count -- an untagged stale file must
+        never win that tie against its own re-fetched, tagged
+        replacement, so the department filter has to run BEFORE dedup,
+        not rely on it."""
+        with tempfile.TemporaryDirectory() as d:
+            house_dir = os.path.join(d, "Finarte")
+            os.makedirs(house_dir, exist_ok=True)
+            untagged = {"auction": {"slug": "fine-wines-rome-2025-11-27",
+                                    "name": None, "date": None},
+                        "lots": [{"lot_nr": "1", "hammer_price": 1.0,
+                                  "sold": 1, "currency": "EUR"}]}
+            tagged = {"auction": {"slug": "fine-wines-rome-2025-11-27",
+                                  "name": "Fine Wines", "date": "27",
+                                  "dipartimento": "DPT_Vini"},
+                      "lots": [{"lot_nr": "1", "hammer_price": 2.0,
+                                "sold": 1, "currency": "EUR"}]}
+            # "27.json" sorts before "fine-wines-rome-2025-11-27.json" --
+            # on an untagged _dedupe_auction_files tie, the stale file
+            # would win; the department filter must exclude it first.
+            with open(os.path.join(house_dir, "27.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(untagged, fh)
+            with open(os.path.join(house_dir, "fine-wines-rome-2025-11-27.json"),
+                      "w", encoding="utf-8") as fh:
+                json.dump(tagged, fh)
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                build_db.load_finarte(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+            conn.commit()
+            rows = conn.execute(
+                "SELECT COUNT(*), SUM(hammer_price) FROM lots").fetchone()
+            conn.close()
+        self.assertEqual(rows, (1, 2.0))
 
     def test_beschcannes(self):
         data = {"auction": {"id": "408", "slug": "408-x", "date": None,

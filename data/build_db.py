@@ -1953,9 +1953,38 @@ def load_zacky_html(b, limit):
 
 def load_finarte(b, limit):
     n = 0
+    # Review finding (2026-12-07, ingest/fetchers/finarte.py): every file
+    # archived before the auction_id fix used a day-of-month id, so many
+    # real wine auctions were never fetched at all, and several files
+    # already here turned out to be a completely different department
+    # (art, photographs, comics...) that happened to grab a day-of-month
+    # slot first. The fix re-fetches every real auction tagged with the
+    # confirmed department marker ("dipartimento": "DPT_Vini") -- filtering
+    # on that tag BEFORE _dedupe_auction_files (not after) makes every
+    # untagged old file inert here, including the non-wine ones, without
+    # needing to also edit the already-uploaded CI archive artifact. Must
+    # filter first, not after: on an equal lot count _dedupe_auction_files
+    # keeps whichever file sorts first, which could be the stale untagged
+    # one.
+    all_files = _json_files("Finarte")
+    files = [f for f in all_files
+             if load_json(f).get("auction", {}).get("dipartimento")
+             == "DPT_Vini"]
+    # Review finding: the CI archive artifact is only updated by a
+    # successful finarte ingest run, not by this code change landing --
+    # between merge and that next successful run, the shared archive
+    # holds ONLY untagged (pre-fix) files. Loading zero of them silently
+    # would publish a DB with finarte quietly removed instead of failing
+    # the build and keeping the previous good DB (see main()'s tmp_path/
+    # os.replace). A directory with no files at all (e.g. a fresh test
+    # environment) is a different, legitimate case and must not raise.
+    if not files and all_files:
+        raise RuntimeError(
+            f"load_finarte: {len(all_files)} file(s) under Finarte/, "
+            "none tagged dipartimento=DPT_Vini -- archive not yet "
+            "migrated by a successful finarte ingest run")
     for f in _dedupe_auction_files(
-            _json_files("Finarte"),
-            lambda d: str(d.get("auction", {}).get("slug"))):
+            files, lambda d: str(d.get("auction", {}).get("slug"))):
         d = load_json(f)
         b.set_source(f)
         a = d.get("auction", {})
