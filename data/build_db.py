@@ -2297,8 +2297,9 @@ def load_pandolfini_legacy(b, limit):
             # both silently mangle "Estimate"/"Price realized" into an
             # unparseable "\x80"/"�", which earlier made euro_int()
             # fail silently and return None for every single lot.
-            html = open(f, encoding="cp1252").read()
-            soup = BeautifulSoup(html, "html.parser")
+            with open(f, encoding="cp1252") as fh:
+                page_html = fh.read()
+            soup = BeautifulSoup(page_html, "html.parser")
             for p in soup.select("p.lotItemTiles"):
                 num = p.select_one("span.numberLot")
                 title = p.select_one("span.title")
@@ -4023,8 +4024,9 @@ def _mwc_legacy_page_lots(path):
     parsing artifact) -- these have no real, addressable lot number at
     all and are dropped by the caller.
     """
-    html = open(path, encoding="cp1252", errors="replace").read()
-    soup = BeautifulSoup(html, "html.parser")
+    with open(path, encoding="cp1252", errors="replace") as fh:
+        page_html = fh.read()
+    soup = BeautifulSoup(page_html, "html.parser")
     text = soup.get_text("\n")
     lines = [l.strip() for l in text.split("\n") if l.strip()]
 
@@ -4167,8 +4169,9 @@ def load_munich_wine_company_legacy(b, limit):
         title = ""
         date_m = None
         for f in files:
-            html = open(f, encoding="cp1252", errors="replace").read()
-            m = _MWC_TITLE_RE.search(html)
+            with open(f, encoding="cp1252", errors="replace") as fh:
+                page_html = fh.read()
+            m = _MWC_TITLE_RE.search(page_html)
             if not m:
                 continue
             # Keep looking past a file whose title has no date (an
@@ -4522,8 +4525,8 @@ def load_sylvies_html(b, limit):
             for name in zf.namelist():
                 if not name.endswith(".html"):
                     continue
-                html = zf.read(name).decode("utf-8", errors="replace")
-                soup = BeautifulSoup(html, "html.parser")
+                page_html = zf.read(name).decode("utf-8", errors="replace")
+                soup = BeautifulSoup(page_html, "html.parser")
                 for it in soup.find_all("div", class_="auction_item"):
                     row = _sylvies_parse_html_item(it)
                     if row:
