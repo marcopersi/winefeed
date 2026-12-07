@@ -130,14 +130,28 @@ class FinarteFetcher:
         )
         return '"success":true' in resp.text
 
+    def _page_body(self, session, page):
+        url = f"{self.base_url}{LIST_URL}" + (
+            f"&pg={page}" if page > 1 else "")
+        resp = session.get(url, timeout=30)
+        # Review finding (same gap logged for denzauktionen.py, same fix
+        # pattern as franzwermuth.py's fetch()): with no status check, a
+        # transient 503 or a block page on some later page would just
+        # look like a card-less page -- indistinguishable from genuinely
+        # reaching the end of pagination -- silently truncating the
+        # result to whatever had already been found.
+        status = getattr(resp, "status_code", 200)
+        if status != 200:
+            raise RuntimeError(
+                f"finarte: HTTP {status} for page {page} ({url})")
+        return resp.text
+
     def discover(self, session):
         refs = []
         seen = set()
         page = 1
         while page <= _MAX_PAGES:
-            url = f"{self.base_url}{LIST_URL}" + (
-                f"&pg={page}" if page > 1 else "")
-            body = session.get(url, timeout=30).text
+            body = self._page_body(session, page)
             cards = list(_CARD_RE.finditer(body))
             if not cards:
                 if page == 1:

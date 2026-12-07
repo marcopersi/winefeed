@@ -75,19 +75,24 @@ LIVE_LOT = ('{"numero_lotto":"4","stringa_filtro_autore_lotto":"x",'
 
 
 class FakeResponse:
-    def __init__(self, text):
+    def __init__(self, text, status_code=200):
         self.text = text
         self.content = b""
+        self.status_code = status_code
 
     def raise_for_status(self):
         return None
 
 
 class FakeSession:
-    def __init__(self, pages):
+    def __init__(self, pages, statuses=None):
         self._pages = pages
+        self._statuses = statuses or {}
 
     def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        for key, status in self._statuses.items():
+            if key in url:
+                return FakeResponse("", status_code=status)
         for key, text in self._pages.items():
             if key in url:
                 return FakeResponse(text)
@@ -136,6 +141,17 @@ class TestFinarte(unittest.TestCase):
         })
         refs = f.discover(session)
         self.assertEqual(len(refs), 2)
+
+    def test_discover_raises_on_non_200_page(self):
+        """Review finding (same gap logged for denzauktionen.py): without
+        a status check, a transient 503 or a block page on some later
+        page would look exactly like genuinely reaching the end of
+        pagination, silently truncating the result instead of raising."""
+        f = FinarteFetcher()
+        session = FakeSession(
+            {"past-auctions": LIST_HTML}, statuses={"pg=2": 503})
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            f.discover(session)
 
     def test_discover_raises_if_vini_card_has_no_href(self):
         """Fail loud, not silently drop a real wine auction the same way
