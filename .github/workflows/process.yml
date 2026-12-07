@@ -26,6 +26,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install system dependencies
+        # load_denz_wermuth's _wermuth_pdf_text (data/build_db.py) shells out
+        # to pdftotext (poppler-utils) -- not preinstalled on ubuntu-latest
+        # and never installed here, so this step was never exercised in CI
+        # (the archive had 0 matching Denz PDFs until the 2026-12-04 repair
+        # merged in the local canonical archive's real ones) until it broke
+        # the build outright with FileNotFoundError: 'pdftotext' (run
+        # 47439622629, 2026-12-04).
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
       - name: Install dependencies
         run: pip install -r data/requirements.txt
 
