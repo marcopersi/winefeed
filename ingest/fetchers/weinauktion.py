@@ -150,11 +150,12 @@ class WeinauktionFetcher:
 
 
 def _parse_dt(text):
-    """ISO-8601 timestamp as returned by this platform's API -- observed
-    both with a numeric offset (``"2026-01-31T00:00:00+00:00"``) and with
-    a bare ``Z`` suffix. Not the same platform/format as
-    ``_auction_mobility.parse_dt`` (winefields/brentwoodwine) -- a
-    different backend, own parser."""
+    """ISO-8601 timestamp as returned by this platform's API -- confirmed
+    live (2026-12-07) with a numeric offset (``"2026-01-31T00:00:00+00:00"``);
+    a bare ``Z`` suffix is handled defensively too (the ISO-8601 standard
+    allows it) even though only the offset form has actually been observed.
+    Not the same platform/format as ``_auction_mobility.parse_dt``
+    (winefields/brentwoodwine) -- a different backend, own parser."""
     if not text:
         return None
     try:
