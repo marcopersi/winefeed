@@ -6062,6 +6062,276 @@ def _wermuth_parse_result_pdf(text):
         }
 
 
+# --- Denz/Wermuth result-PDF robust parser (v2) ----------------------------
+#
+# Confirmed real, severe data-loss bug in _wermuth_parse_result_pdf above:
+# across most of WZ-256..297 (and much of 223..250), one of several
+# per-file quirks -- a reversed currency/number order ("<range> <hammer>
+# CHF" instead of "CHF <hammer>"), a bare "Fr."/"Fr" label instead of
+# "SFr."/"CHF", or a per-lot "<wz> " line prefix that the lot-number
+# regex above either fails to match at all or mis-swallows as the lot
+# number itself -- collapses hundreds of real lots into 1-3 DB rows per
+# auction (confirmed directly against the production DB: WZ-297 stored
+# 1 lot of 870+ real priced ones). `pdftotext -raw`
+# (unlike the `-layout` mode the rest of this file uses) also keeps
+# each lot's own line intact instead of interleaving wrapped columns
+# from adjacent lots -- confirmed the single biggest win, independent
+# of all the quirks above. Used only as one candidate parse that
+# load_denz_wermuth compares against the original above and keeps
+# whichever recovers more distinct priced lots -- never the only
+# attempt, so a file this can't improve on still loads exactly as it
+# does today. Scoped to the ~2012+ self-contained result-PDF path
+# only; _wermuth_pdf_text/_wermuth_parse_tail/the catalog+HTML path
+# below are untouched.
+#
+# Known residual gaps, deliberately not chased further (verified
+# against the xlsx/CSV digitizations and the master-branch lot-level
+# diff -- hammer prices match in ~99.9%+ of cross-checked shared
+# lots):
+#  - A composite lot mixing two bottle formats in one line ("Total 7
+#    Flaschen & 2 Magnumflaschen pro Lot") stores only the FIRST
+#    format's quantity/bottle_size -- confirmed rare (~0.4% of lots),
+#    pre-existing grammar limit, not something this pass's qty/vintage
+#    rewrite introduced.
+#  - A lot listing more than one vintage ("2005, 2006 pro Lot") stores
+#    vintage=NULL rather than guessing one of them.
+#  - WZ-260's "Resultate-Nachverkauf" addendum is correctly recognised
+#    as the same auction already covered by the xlsx import (13032017,
+#    98.9% (lot_no, hammer) overlap) and skipped whole -- but 6 of its
+#    553 lots sold in the POST-sale window the xlsx's own digitization
+#    doesn't reflect (it has them as unsold). Those 6 real late-sale
+#    prices aren't stored anywhere; recovering them needs a lot-level
+#    merge into an already-loaded auction, not attempted here.
+# The currency label can precede the hammer value, trail it, or (most
+# often) do neither -- all three confirmed real, so both sides are
+# optional here.
+_WERMUTH_RAW_HAMMER_TAIL_RE = re.compile(
+    r"(?:CHF|S?Fr\.?)?\s*([\d'’.,]+\.\d{2})\s*(?:CHF|S?Fr\.?)?\s*$",
+    re.IGNORECASE)
+_WERMUTH_RAW_UNSOLD_TAIL_RE = re.compile(
+    r"(?:CHF|S?Fr\.?)?\s*[-‐–]\s*(?:CHF|S?Fr\.?)?\s*$", re.IGNORECASE)
+# The currency label before the estimate range is sometimes entirely
+# absent -- a single trailing "CHF" after the hammer price then covers
+# both the estimate and hammer columns (confirmed real on multiple
+# files; some of those also drop the "pro <unit>" marker, so that
+# can't be relied on as a substitute anchor either). Left unlabelled,
+# it's just "<low>-<high>" wherever it falls in the tail.
+_WERMUTH_RAW_ESTIMATE_RE = re.compile(
+    r"(?:CHF|S?Fr\.?)?\s*([\d'’.,]+)\s*[-‐–]\s*([\d'’.,]+)\s*$", re.IGNORECASE)
+# Counts complete decimal prices ("1'234.00", never used elsewhere in
+# this tail -- a vintage is a bare 4-digit year, a "Niv." note has only
+# one decimal) anywhere in the block, unanchored, to tell a clean
+# one-lot block from one that silently swallowed a whole extra lot (a
+# missed start inside it): a real lot has at most one (zero if
+# unsold).
+_WERMUTH_RAW_PRICE_COUNT_RE = re.compile(r"[\d'’.,]*\d\.\d{2}\b")
+_WERMUTH_RAW_UNIT_WORD_RE = re.compile(
+    r"^\d+\s*(?:\d+/\d+[\s-])?(Flasche|Flaschen|Magnum|Magnumflasche|"
+    r"Doppelmagnum|Dutzend|Imperial|et)\b", re.IGNORECASE)
+_WERMUTH_RAW_PAGE_HEADER_RE = re.compile(
+    r"Bezeichnung.*Sch.tzung|Resultate Denz Auktion"
+    r"|Ergebnisse\s+Weinauktion", re.IGNORECASE)
+# An orphaned ordinal suffix ("er"/"ème"/"e") left at the very start of
+# a block's description -- confirmed real on WZ-265 lots 257-261: the
+# PDF wraps "1er grand cru classé" as "1er" at the end of the PREVIOUS
+# physical line and "grand cru classé" at the start of the NEXT, but
+# occasionally only the suffix survives there with the leading digit
+# lost entirely. _WERMUTH_CLASSIFICATION_WORD's own "^\d+e?r?\b"
+# alternative requires that digit, so it misses this -- and without
+# a real wine name, _wermuth_split_wine_desc would otherwise store
+# "er grand cru classé" itself as the wine.
+_WERMUTH_RAW_ORPHAN_SUFFIX_RE = re.compile(r"^(?:er|ère|ème|e)\b")
+# "N Dutzend x/y Flaschen" (a dozen of a fractional bottle size, e.g.
+# half-bottles) is its own composite notation, confirmed real --
+# _WERMUTH_QTY_UNIT_RE's single optional fraction group can't express
+# BOTH the dozen multiplier AND the fraction at once.
+_WERMUTH_RAW_DUTZEND_FRACTION_RE = re.compile(
+    r"(\d+)\s+Dutzend\s+(\d+)/(\d+)[\s-]*Flaschen", re.IGNORECASE)
+# Same quantity+unit grammar as _WERMUTH_QTY_UNIT_RE, but unanchored --
+# see _wermuth_parse_raw_tail for why.
+_WERMUTH_RAW_QTY_UNIT_RE = re.compile(
+    r"(\d+)\s*(?:(\d+)/(\d+)[\s-])?(" + _WERMUTH_UNIT_PAT + r")\b",
+    re.IGNORECASE)
+_WERMUTH_RAW_VINTAGE_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
+_WERMUTH_RAW_OHK_RE = re.compile(r"\b(OHK|OC|MS)\b", re.IGNORECASE)
+
+
+def _wermuth_pdf_text_raw(pdf_path):
+    out = subprocess.run(
+        ["pdftotext", "-raw", "-enc", "UTF-8", pdf_path, "-"],
+        capture_output=True, encoding="utf-8", check=True)
+    # A page break is an inline form-feed character here, not its own
+    # line -- left alone, the next page's repeating column header ends
+    # up glued onto the end of whatever lot's price happened to fall
+    # right before the page boundary.
+    return out.stdout.replace("\x0c", "\n")
+
+
+def _wermuth_raw_lot_blocks(text, wz):
+    """Segment a -raw-mode result PDF into (lot_no, block_text) pairs.
+    Real lot numbers are confirmed strictly consecutive bar occasional
+    withdrawn lots -- tracking the expected next number and tolerating
+    small forward gaps is what lets this reject wrapped continuation
+    lines (quantities, descriptions) that also start with a digit."""
+    lines = text.split("\n")
+    prefix_re = re.compile(rf"^#?{re.escape(wz)}\s+")
+    # Whether every lot line repeats the auction number as a literal
+    # line prefix is a per-FILE convention, not per-line -- deciding it
+    # line-by-line let a line whose real lot number happens to equal
+    # the auction number itself (e.g. lot 287 in auction 287) be
+    # misread as a prefixed line and swallowed.
+    uses_prefix = any(
+        re.match(rf"^#?{re.escape(wz)}\s+1(?:\s+\S|\s*$)", l.strip())
+        for l in lines[:40])
+    starts = []  # (line_idx, lot_no, first_line_rest)
+    expected = 1
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if (not line or _WERMUTH_SKIP_LINE.search(line)
+                or _WERMUTH_RAW_PAGE_HEADER_RE.search(line)):
+            continue
+        candidate = prefix_re.sub("", line, count=1) if uses_prefix else line
+        # Not "\s+\S": a lot that repeats the exact same wine as the
+        # one above it sometimes prints with NO wine name at all on its
+        # own line ("265 257" alone, the name resuming on the next
+        # physical line) -- a real "ditto" row, not a miss.
+        m = re.match(r"^(\d+)(?:\s+(\S.*)|\s*$)", candidate)
+        if not m:
+            continue
+        if not uses_prefix and _WERMUTH_RAW_UNIT_WORD_RE.match(candidate):
+            continue
+        lot_no = int(m.group(1))
+        if 0 <= lot_no - expected <= 20:
+            # The lot number (and, for a prefixed file, the "<wz> "
+            # ahead of it) must come off the first line here, not just
+            # at detection time above -- otherwise it ends up baked
+            # into the wine description text downstream.
+            starts.append((i, lot_no, m.group(2) or ""))
+            expected = lot_no + 1
+    blocks = []
+    for idx, (line_idx, lot_no, first_rest) in enumerate(starts):
+        end_idx = starts[idx + 1][0] if idx + 1 < len(starts) else len(lines)
+        rest_lines = [
+            l.strip() for l in lines[line_idx + 1:end_idx] if l.strip()
+            and not _WERMUTH_SKIP_LINE.search(l.strip())
+            and not _WERMUTH_RAW_PAGE_HEADER_RE.search(l.strip())]
+        block = " ".join([first_rest] + rest_lines) if first_rest else (
+            " ".join(rest_lines))
+        blocks.append((str(lot_no), block))
+    return blocks
+
+
+def _wermuth_parse_raw_tail(text):
+    """Like _wermuth_parse_tail, but for -raw-mode result-PDF text: the
+    hammer price's currency label can precede OR trail it ("CHF 480.00"
+    and "480.00 CHF" both confirmed real), the label is sometimes a
+    bare "Fr."/"Fr" instead of "SFr."/"CHF", and the estimate range's
+    hyphen is sometimes a non-ASCII dash. Hammer/estimate/"pro <unit>"
+    strip right to left as in _wermuth_parse_tail; quantity/vintage/OHK
+    do NOT -- confirmed real (WZ-279 and others) that a trailing note
+    after the vintage or OHK ("(Parker 99+)", "Niv. 5.5cm", a
+    multi-vintage list) breaks _wermuth_parse_tail's own end-anchored
+    OHK/vintage regexes, which then makes the qty match fail too and
+    drops the whole lot. Finding the quantity+unit UNANCHORED and
+    reading vintage/OHK from whatever follows it tolerates any such
+    trailing note instead of requiring it to be absent."""
+    m = _WERMUTH_RAW_HAMMER_TAIL_RE.search(text)
+    hammer = None
+    is_unsold = False
+    if m:
+        hammer = _wermuth_money(m.group(1))
+        text = text[:m.start()].strip()
+    else:
+        m = _WERMUTH_RAW_UNSOLD_TAIL_RE.search(text)
+        if m:
+            is_unsold = True
+            text = text[:m.start()].strip()
+    m = _WERMUTH_RAW_ESTIMATE_RE.search(text)
+    est_low = est_high = None
+    if m:
+        est_low = _wermuth_money(m.group(1))
+        est_high = _wermuth_money(m.group(2))
+        text = text[:m.start()].strip()
+        if est_low is not None and est_high is not None and est_high < est_low:
+            est_low = est_high = None
+    m = _WERMUTH_PRO_UNIT_RE.search(text)
+    if m:
+        text = text[:m.start()].strip()
+    quantity = bottle_size_dl = vintage = None
+    is_ohk = False
+    desc = text
+    after = ""
+    m = _WERMUTH_RAW_DUTZEND_FRACTION_RE.search(text)
+    if m:
+        quantity = int(m.group(1)) * 12
+        bottle_size_dl = (int(m.group(2)) / int(m.group(3))) * 10
+        desc, after = text[:m.start()], text[m.end():]
+    else:
+        m = _WERMUTH_RAW_QTY_UNIT_RE.search(text)
+        if m:
+            quantity = int(m.group(1))
+            if m.group(2):
+                bottle_size_dl = (int(m.group(2)) / int(m.group(3))) * 10
+            else:
+                unit = m.group(4).lower()
+                if "dutzend" in unit:
+                    quantity *= 12
+                    bottle_size_dl = 7.5
+                else:
+                    bottle_size_dl = _WERMUTH_UNIT_DL.get(unit)
+            desc, after = text[:m.start()], text[m.end():]
+    if quantity is not None:
+        vintages = {int(y) for y in _WERMUTH_RAW_VINTAGE_RE.findall(after)}
+        if len(vintages) == 1:
+            vintage = vintages.pop()
+        om = _WERMUTH_RAW_OHK_RE.search(after)
+        if om:
+            is_ohk = om.group(1).upper() in ("OHK", "OC")
+    return (desc.strip().rstrip(","), quantity, bottle_size_dl, vintage,
+            is_ohk, est_low, est_high, hammer, is_unsold)
+
+
+def _wermuth_parse_result_pdf_v2(text, wz):
+    """Robust -raw-mode replacement for _wermuth_parse_result_pdf -- see
+    the module comment above for why. A block whose own wine name is
+    blank, or reduces to nothing but a trailing classification
+    fragment ("grand cru classé", a bare ordinal rank), is NOT
+    necessarily the same wine as the lot above -- confirmed real on
+    WZ-265: lot 257's own estimate (2140-2700) doesn't match lot 255's
+    Climens estimate (540-720) at all, it's a different wine whose
+    name is lost to a DIFFERENT layout quirk. Safer to drop such a lot
+    than guess wrong -- it stays residue, not a silently wrong price."""
+    for lot_no, block in _wermuth_raw_lot_blocks(text, wz):
+        if len(_WERMUTH_RAW_PRICE_COUNT_RE.findall(block)) > 1:
+            # More than one complete decimal price in this block means
+            # a lot start was missed somewhere inside it -- the tail
+            # this would extract could easily belong to the WRONG lot.
+            # Safer to drop the whole block than guess.
+            continue
+        (desc, qty, dl, vintage, is_ohk, est_low, est_high, hammer,
+         is_unsold) = _wermuth_parse_raw_tail(block)
+        if qty is None or (hammer is None and not is_unsold):
+            continue
+        if (not desc or _WERMUTH_CLASSIFICATION_WORD.match(desc)
+                or _WERMUTH_RAW_ORPHAN_SUFFIX_RE.match(desc)):
+            continue
+        wine, producer, region, classification = (
+            _wermuth_split_wine_desc(desc))
+        if not wine:
+            continue
+        if hammer is None:
+            continue  # unsold -- dropped by design, same as v1 above
+        yield {
+            "lot_no": lot_no, "wine": wine, "producer": producer,
+            "region": region, "classification": classification,
+            "quantity": qty, "bottle_size_dl": dl, "vintage": vintage,
+            "is_ohk": is_ohk, "estimate_low": est_low,
+            "estimate_high": est_high, "hammer_price": hammer,
+            "mixed_lot": (1 if wine and _WERMUTH_MIXLOT_PREFIX.match(wine)
+                          else None),
+        }
+
+
 def _wermuth_parse_results_html(html_text):
     """Early-era results table: Lot | Preis | Menge | Total -> {lot_no:
     hammer_price}, keyed off the lot-level Total (not the per-unit
@@ -6131,8 +6401,44 @@ def _wermuth_pdf_text(pdf_path):
     return out.stdout
 
 
+def _wermuth_existing_lots_by_auction(conn):
+    """{auction_id: {(lot_no, hammer_price), ...}} for every wermuth-sa
+    auction loaded so far (the xlsx import and the validated CSVs, both
+    of which run before load_denz_wermuth in HOUSES). A same-date match
+    against _wermuth_xlsx_dates misses a sale resolved to the WRONG or
+    a NULL date (confirmed real for several Denz result PDFs): this is
+    the independent check that catches those by content instead --
+    comparing a candidate's own (lot_no, hammer) pairs against each
+    existing auction's, regardless of what date either one carries.
+    """
+    out = defaultdict(set)
+    rows = conn.execute(
+        "SELECT a.id, l.lot_no, l.hammer_price FROM lots l"
+        " JOIN auctions a ON l.auction_id = a.id"
+        " JOIN providers p ON a.provider_id = p.id"
+        " WHERE p.name = 'wermuth-sa' AND l.hammer_price IS NOT NULL")
+    for auction_id, lot_no, hammer in rows:
+        out[auction_id].add((lot_no, hammer))
+    return out
+
+
+def _wermuth_is_already_loaded(lots, existing_by_auction):
+    """True if `lots`' own (lot_no, hammer) pairs substantially overlap
+    an auction already in the DB -- see
+    _wermuth_existing_lots_by_auction for why this check exists
+    alongside (not instead of) the date-based one."""
+    pairs = {(lot["lot_no"], lot["hammer_price"]) for lot in lots}
+    if not pairs:
+        return False
+    best = max(
+        (len(pairs & existing) for existing in existing_by_auction.values()),
+        default=0)
+    return best / len(pairs) >= 0.3
+
+
 def load_denz_wermuth(b, limit):
     covered_dates = _wermuth_xlsx_dates(b.conn)  # all wermuth-sa dates so far
+    existing_by_auction = _wermuth_existing_lots_by_auction(b.conn)
     base = os.path.join(ARCHIVE, "Denz")
     seen_hashes = set()
     processed_wz = set()
@@ -6178,39 +6484,54 @@ def load_denz_wermuth(b, limit):
                     return d
             return None
 
-        # ~2012+: self-contained result PDFs.
+        # ~2012+: self-contained result PDFs. Decades of ad-hoc
+        # re-exports mean the SAME auction often exists under 2-3
+        # differently-named files (e.g. "WZ-265_05052018_Resultate.pdf"
+        # and the separately re-published "265_Resultate Web.pdf"), and
+        # occasionally under a short post-sale addendum alongside the
+        # full one ("280_Nachverkaufsliste.pdf" next to its own
+        # "280_Resultate.pdf") -- not caught by the exact-bytes hash
+        # dedup below since the files genuinely aren't byte-identical.
+        # Grouping by catalog number and trying every candidate file
+        # with BOTH parsers (the original above and the more robust
+        # -raw one, see its own module comment), keeping whichever
+        # (file, parser) combination recovers the most distinct priced
+        # lots, replaces the old "first file alphabetically wins" rule
+        # -- which, for 280, meant the 19-lot addendum sorted first and
+        # silently ate the whole auction.
+        result_by_wz = {}
         for f in result_pdfs:
-            with open(f, "rb") as fh:
-                raw = fh.read()
-            digest = hashlib.sha256(raw).hexdigest()
-            if digest in seen_hashes:
-                continue
-            seen_hashes.add(digest)
             wz = _wermuth_catalog_number(f) or os.path.basename(f)
+            result_by_wz.setdefault(wz, []).append(f)
+        for wz, candidates in sorted(result_by_wz.items()):
             if wz in processed_wz:
-                # Decades of ad-hoc re-exports mean the SAME auction
-                # often exists under 2-3 differently-named files (e.g.
-                # "WZ-265_05052018_Resultate.pdf" and the separately
-                # re-published "265_Resultate Web.pdf") -- not caught by
-                # the exact-bytes hash dedup above since the files
-                # genuinely aren't byte-identical. First file for a
-                # given catalog number wins; later ones are skipped
-                # outright rather than loaded under the same auction_id
-                # a second time (which would just double every lot).
                 continue
-            text = _wermuth_pdf_text(f)
-            lots = list(_wermuth_parse_result_pdf(text))
-            if not lots:
+            best_lots = best_file = best_digest = None
+            for f in candidates:
+                with open(f, "rb") as fh:
+                    digest = hashlib.sha256(fh.read()).hexdigest()
+                for lots in (
+                        list(_wermuth_parse_result_pdf(_wermuth_pdf_text(f))),
+                        list(_wermuth_parse_result_pdf_v2(
+                            _wermuth_pdf_text_raw(f), wz))):
+                    n_priced = len({lot["lot_no"] for lot in lots})
+                    if best_lots is None or n_priced > len(
+                            {lot["lot_no"] for lot in best_lots}):
+                        best_lots, best_file, best_digest = lots, f, digest
+            if not best_lots or best_digest in seen_hashes:
                 continue
+            seen_hashes.add(best_digest)
             date = _resolve_date(wz)
             if date and date in covered_dates:
                 continue
+            if _wermuth_is_already_loaded(best_lots, existing_by_auction):
+                continue
             processed_wz.add(wz)
-            b.set_source(f)
+            b.set_source(best_file)
             a_id = b.add_auction("wermuth-sa", f"denz-{wz}", f"WZ-{wz}",
                                  date, "CHF", "HAMMER")
             seen_lots = set()
-            for lot in lots:
+            for lot in best_lots:
                 if lot["lot_no"] in seen_lots:
                     continue
                 seen_lots.add(lot["lot_no"])

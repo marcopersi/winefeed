@@ -262,5 +262,207 @@ class WermuthDateAndCatalogNumberTest(unittest.TestCase):
             "2003-03-01")
 
 
+class WermuthRawLotBlocksTest(unittest.TestCase):
+    """_wermuth_raw_lot_blocks: segmenting a -raw-mode result PDF into
+    one block per lot. Each example is a real layout quirk confirmed
+    across the archive, not invented."""
+
+    def test_trailing_currency_after_hammer(self):
+        text = ("297 1 Château Lafite, AC/MC, Pauillac, 1er grand cru "
+                "classé 1 Dutzend Flaschen, 1988, OHK pro Dz. CHF "
+                "4800-6000 4'400.00 CHF\n"
+                "297 2 Château Latour, AC/MC, Pauillac, 1er grand cru "
+                "classé 1 Dutzend Flaschen, 1988, OHK pro Dz. CHF "
+                "4200-5400 4'000.00 CHF")
+        blocks = build_db._wermuth_raw_lot_blocks(text, "297")
+        self.assertEqual([lot_no for lot_no, _ in blocks], ["1", "2"])
+
+    def test_leading_currency_label_on_both_sides(self):
+        """"CHF <low>-<high> CHF <hammer>" -- confirmed real on WZ-279,
+        unlike the trailing-only convention above."""
+        text = ("279 1 Château d'Issan, AC/MC, Margaux, 4eme grand cru "
+                "classé 6 Flaschen, 2009, OHK pro Lot CHF 420-540 CHF "
+                "360.00")
+        blocks = build_db._wermuth_raw_lot_blocks(text, "279")
+        self.assertEqual(len(blocks), 1)
+        (desc, qty, _dl, _vintage, is_ohk, lo, hi, hammer, unsold) = (
+            build_db._wermuth_parse_raw_tail(blocks[0][1]))
+        self.assertEqual((lo, hi, hammer, unsold), (420.0, 540.0, 360.0, False))
+        self.assertTrue(is_ohk)
+        self.assertEqual(qty, 6)
+
+    def test_blank_name_lot_is_dropped_not_guessed(self):
+        """Confirmed real on WZ-265: a lot whose own line carries no
+        wine name (just the number, the name "resuming" on the next
+        physical line as a bare classification fragment) is NOT
+        reliably the same wine as the lot above it -- lot 257's own
+        estimate here doesn't match lot 1's Climens estimate at all.
+        Must be dropped as residue, never guessed via inheritance."""
+        text = ("265 1 Château Climens, AC/MC, Barsac, 1er\n"
+                "grand cru classé 1 Dutzend Flaschen, 1998, OHK pro Dz. "
+                "CHF 720-960 780.00 CHF\n"
+                "265 2\n"
+                "grand cru classé 6 Flaschen, 1990 pro Lot "
+                "CHF 2140-2700 1'980.00 CHF")
+        lots = list(build_db._wermuth_parse_result_pdf_v2(text, "265"))
+        self.assertEqual([lot["lot_no"] for lot in lots], ["1"])
+
+    def test_catalog_number_as_a_real_lot_number_is_not_self_collided(self):
+        """Confirmed real on WZ-287: an unprefixed file's lot-start
+        detection must be decided once for the whole file (uses_prefix
+        checked only on lot 1), not line by line -- otherwise the lot
+        whose own number happens to equal the auction number (lot 287
+        of auction 287) looks like a prefix-stripped line and gets
+        swallowed, stalling the scan dead at that exact lot."""
+        text = "\n".join(f"{n} Barolo lot {n} 1" for n in range(1, 289))
+        blocks = build_db._wermuth_raw_lot_blocks(text, "287")
+        self.assertEqual([lot_no for lot_no, _ in blocks],
+                         [str(n) for n in range(1, 289)])
+
+    def test_withdrawn_lot_leaves_a_gap_without_stalling_the_scan(self):
+        """Confirmed real on WZ-270 (lot 653 missing) and WZ-256 (lot
+        341 missing): an occasional single withdrawn lot is a real gap
+        in the source, not a parse miss -- the scan must tolerate it
+        and keep going, not stop dead."""
+        text = "1 Wine one 1\n3 Wine three 1"
+        blocks = build_db._wermuth_raw_lot_blocks(text, "1")
+        self.assertEqual([lot_no for lot_no, _ in blocks], ["1", "3"])
+
+    def test_page_header_line_is_not_glued_onto_the_previous_price(self):
+        """A page break is an inline form-feed, not its own line --
+        _wermuth_pdf_text_raw turns it into one, but the repeating
+        column header that follows must still be filtered out of the
+        block, or it corrupts the end-anchored tail match (confirmed
+        real on WZ-287)."""
+        text = ("1 Wine one 1 Flasche, 2000, OHK pro Lot CHF 100-200 "
+                "150.00 CHF\n"
+                "Lot * Bezeichnung Anzahl/Gebinde Einheit CHF Schätzung "
+                "Gebot\n"
+                "2 Wine two 1 Flasche, 2001, OHK pro Lot CHF 100-200 "
+                "150.00 CHF")
+        lots = list(build_db._wermuth_parse_result_pdf_v2(text, "1"))
+        self.assertEqual([lot["lot_no"] for lot in lots], ["1", "2"])
+
+    def test_swallowed_start_is_dropped_not_misattributed(self):
+        """Two complete prices in one block means a lot start inside it
+        was missed -- the block must be dropped rather than risk
+        handing lot 1 lot 2's hammer price."""
+        text = ("1 Wine one 1 Flasche, 2000, OHK pro Lot CHF 100-200 "
+                "150.00 CHF 2 Wine two 1 Flasche, 2001, OHK pro Lot CHF "
+                "100-200 160.00 CHF\n"
+                "3 Wine three 1 Flasche, 2002, OHK pro Lot CHF 100-200 "
+                "170.00 CHF")
+        lots = list(build_db._wermuth_parse_result_pdf_v2(text, "1"))
+        # Lot 2's own start line never matched (it's glued mid-line
+        # onto lot 1's block here), so only lots 1 and 3 are even
+        # candidate blocks -- lot 1's block is dropped for carrying two
+        # prices, lot 3 parses cleanly.
+        self.assertEqual([lot["lot_no"] for lot in lots], ["3"])
+
+
+class WermuthParseRawTailTest(unittest.TestCase):
+    def test_bare_fr_label(self):
+        """Confirmed real on several 2016-era files: a bare "Fr."/"Fr"
+        label where most of the archive uses "SFr."/"CHF"."""
+        (_desc, qty, _dl, _vintage, _ohk, lo, hi, hammer, unsold) = (
+            build_db._wermuth_parse_raw_tail(
+                "Wine 1 Flasche, 2000 pro Lot Fr. 100-150 Fr. 120.00"))
+        self.assertEqual((lo, hi, hammer, unsold), (100.0, 150.0, 120.0, False))
+        self.assertEqual(qty, 1)
+
+    def test_unicode_hyphen_in_estimate_and_unsold_marker(self):
+        """Confirmed real on WZ-276: "‐" (U+2010) instead of the ASCII
+        hyphen, both in the estimate range and the unsold dash."""
+        (_desc, qty, _dl, _vintage, _ohk, lo, hi, hammer, unsold) = (
+            build_db._wermuth_parse_raw_tail(
+                "Wine 1 Dutzend Flaschen, 2012, OHK pro Dz. CHF "
+                "840‐1080 ‐ CHF"))
+        self.assertIsNone(hammer)
+        self.assertTrue(unsold)
+        self.assertEqual((lo, hi), (840.0, 1080.0))
+        self.assertEqual(qty, 12)
+
+    def test_no_currency_label_anywhere_on_the_estimate(self):
+        """Confirmed real on WZ-268/295: some files carry no "CHF"/
+        "Fr." label on the estimate range at all, only a single
+        trailing label covering both the estimate and hammer
+        columns."""
+        (_desc, qty, _dl, _vintage, _ohk, lo, hi, hammer, unsold) = (
+            build_db._wermuth_parse_raw_tail(
+                "Wine 1 Dutzend Flaschen, 2009, 6er OHK pro Dz. "
+                "360-480 340.00 CHF"))
+        self.assertEqual((lo, hi, hammer, unsold), (360.0, 480.0, 340.0, False))
+        self.assertEqual(qty, 12)
+
+    def test_trailing_note_after_ohk_does_not_drop_the_lot(self):
+        """Confirmed real on WZ-279 and others: a "(Parker 99+)" (or
+        similarly "(Parker 95)" straight after the vintage) note trails
+        the vintage/OHK field and used to break the end-anchored OHK/
+        vintage regexes, which made the qty match fail too and dropped
+        the whole lot."""
+        (desc, qty, dl, vintage, ohk, lo, hi, hammer, unsold) = (
+            build_db._wermuth_parse_raw_tail(
+                "Wine 1 Dutzend Flaschen, 2010, OHK (Parker 99+) pro Dz. "
+                "CHF 1500-2100 CHF 1'600.00"))
+        self.assertEqual(desc, "Wine")
+        self.assertEqual(qty, 12)
+        self.assertEqual(dl, 7.5)
+        self.assertEqual(vintage, 2010)
+        self.assertTrue(ohk)
+        self.assertEqual((lo, hi, hammer, unsold), (1500.0, 2100.0, 1600.0, False))
+
+    def test_multiple_vintages_leave_vintage_unset(self):
+        """A mixed-vintage lot ("2004 (1), 2005 (1) 2006 (1)") has no
+        single vintage to store -- safer to leave it unset than guess
+        one of the several years."""
+        (_desc, qty, _dl, vintage, _ohk, *_rest) = (
+            build_db._wermuth_parse_raw_tail(
+                "Wine 3 Flaschen, 2004 (1), 2005 (1) 2006 (1) pro Lot "
+                "CHF 300-400 350.00 CHF"))
+        self.assertEqual(qty, 3)
+        self.assertIsNone(vintage)
+
+    def test_dutzend_fraction_is_a_dozen_half_bottles(self):
+        """"1 Dutzend 3/8 Flaschen" = a dozen half-bottles (3/8 * 10 =
+        3.75dl = 37.5cl), confirmed real -- distinct from a plain
+        "<N> 3/8 Flaschen" (N half-bottles, no dozen multiplier)."""
+        (desc, qty, dl, _vintage, _ohk, *_rest) = (
+            build_db._wermuth_parse_raw_tail(
+                "Wine 1 Dutzend 3/8 Flaschen, 1990 pro Dz. "
+                "CHF 2140-2700 1'980.00 CHF"))
+        self.assertEqual(desc, "Wine")
+        self.assertEqual(qty, 12)
+        self.assertEqual(dl, 3.75)
+
+
+class WermuthAlreadyLoadedTest(unittest.TestCase):
+    """_wermuth_is_already_loaded catches a sale resolved to the WRONG
+    or a NULL date -- confirmed real for "WZ-263_09092017_Resultate.
+    pdf" (a Sept 2017 sale misfiled under auction number 263) and for
+    auction 260 (a post-sale addendum re-covering dates the xlsx
+    import already has) -- by comparing a candidate's own (lot_no,
+    hammer) pairs against every existing auction's, independent of
+    either side's date."""
+
+    def test_high_overlap_with_an_existing_auction_is_a_duplicate(self):
+        lots = [{"lot_no": "1", "hammer_price": 100.0},
+                {"lot_no": "2", "hammer_price": 200.0},
+                {"lot_no": "3", "hammer_price": 300.0}]
+        existing = {7: {("1", 100.0), ("2", 200.0)}}
+        self.assertTrue(
+            build_db._wermuth_is_already_loaded(lots, existing))
+
+    def test_low_overlap_is_not_a_duplicate(self):
+        lots = [{"lot_no": str(n), "hammer_price": float(n)}
+                for n in range(1, 11)]
+        existing = {7: {("1", 1.0)}}
+        self.assertFalse(
+            build_db._wermuth_is_already_loaded(lots, existing))
+
+    def test_no_existing_auctions_is_not_a_duplicate(self):
+        lots = [{"lot_no": "1", "hammer_price": 100.0}]
+        self.assertFalse(build_db._wermuth_is_already_loaded(lots, {}))
+
+
 if __name__ == "__main__":
     unittest.main()
