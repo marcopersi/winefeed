@@ -1,7 +1,20 @@
+import datetime
 import unittest
 
 from ingest.fetchers.denzauktionen import DenzauktionenFetcher
 from ingest.models import AuctionRef
+
+_GERMAN_MONTH_NAMES = {
+    1: "Januar", 2: "Februar", 3: "März", 4: "April", 5: "Mai", 6: "Juni",
+    7: "Juli", 8: "August", 9: "September", 10: "Oktober", 11: "November",
+    12: "Dezember",
+}
+
+
+def _german_date(days_ago):
+    d = (datetime.datetime.now(datetime.timezone.utc).date()
+         - datetime.timedelta(days=days_ago))
+    return f"{d.day}. {_GERMAN_MONTH_NAMES[d.month]} {d.year}"
 
 OVERVIEW_HTML = """
 <h3><a href="#">Wein Auktion #297 vom 3. September 2026</a></h3>
@@ -18,9 +31,10 @@ OVERVIEW_HTML = """
 
 
 class FakeResponse:
-    def __init__(self, text=None, content=None):
+    def __init__(self, text=None, content=None, status_code=200):
         self.text = text or ""
         self.content = content if content is not None else self.text.encode()
+        self.status_code = status_code
 
 
 class FakeSession:
@@ -53,10 +67,111 @@ class TestDenzauktionen(unittest.TestCase):
                          url="https://example.com/297-Resultate.pdf",
                          date="2026-09-03")
         session = FakeSession(
-            {"297-Resultate.pdf": FakeResponse(content=b"%PDF-fake")})
+            {"297-Resultate.pdf": FakeResponse(
+                content=b"%PDF-fake\n%%EOF")})
         result = f.fetch(session, ref)
-        self.assertEqual(result.content, b"%PDF-fake")
+        self.assertEqual(result.content, b"%PDF-fake\n%%EOF")
         self.assertEqual(result.filename, "live/297_03092026_Resultate.pdf")
+
+    def test_fetch_non_pdf_content_raises(self):
+        # Review finding: without this, a block page or truncated
+        # download would be archived as *.pdf and, since dedup is by
+        # auction_id, never re-fetched.
+        f = DenzauktionenFetcher()
+        ref = AuctionRef("denzauktionen", "297",
+                         url="https://example.com/297-Resultate.pdf",
+                         date="2026-09-03")
+        session = FakeSession(
+            {"297-Resultate.pdf": FakeResponse(
+                content=b"<html>blocked</html>")})
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+
+    def test_fetch_truncated_pdf_missing_eof_raises(self):
+        f = DenzauktionenFetcher()
+        ref = AuctionRef("denzauktionen", "297",
+                         url="https://example.com/297-Resultate.pdf",
+                         date="2026-09-03")
+        session = FakeSession(
+            {"297-Resultate.pdf": FakeResponse(
+                content=b"%PDF-1.4\nsome content but cut off")})
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+
+    def test_discover_non_200_raises(self):
+        # Review finding: without this, a transient 503/block page
+        # would just look like a page with zero "Auktion #" entries --
+        # indistinguishable from a genuinely empty result.
+        f = DenzauktionenFetcher()
+        session = FakeSession({
+            "vergangene-auktionen": FakeResponse("", status_code=503)})
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+
+    def test_discover_with_zero_entries_on_200_raises(self):
+        # The site always server-renders at least the newest few
+        # auctions -- zero matches on a 200 page means the markup
+        # changed under _ENTRY_RE, not a genuinely empty house.
+        f = DenzauktionenFetcher()
+        session = FakeSession(
+            {"vergangene-auktionen": FakeResponse("<html></html>")})
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+
+    def test_discover_excludes_auction_still_within_revision_window(self):
+        # Review finding: the Resultate PDF is observed to get
+        # re-uploaded after an auction closes (2 of the last 8 files
+        # are named "...update"/"...final", and each PDF's own
+        # creation date lags its auction date by up to 15 days) --
+        # fetching too soon would lock in preliminary numbers forever.
+        html = f"""
+        <h3><a href="#">Wein Auktion #298 vom {_german_date(5)}</a></h3>
+        <div class="download-pdf">
+            <ul><li><a href="https://denzauktionen.ch/298-Resultate.pdf"
+            download>Resultate</a></li></ul>
+        </div>
+        """
+        f = DenzauktionenFetcher()
+        session = FakeSession({"vergangene-auktionen": FakeResponse(html)})
+        refs = f.discover(session)
+        self.assertEqual(refs, [])
+
+    def test_discover_includes_auction_past_revision_window(self):
+        html = f"""
+        <h3><a href="#">Wein Auktion #298 vom {_german_date(30)}</a></h3>
+        <div class="download-pdf">
+            <ul><li><a href="https://denzauktionen.ch/298-Resultate.pdf"
+            download>Resultate</a></li></ul>
+        </div>
+        """
+        f = DenzauktionenFetcher()
+        session = FakeSession({"vergangene-auktionen": FakeResponse(html)})
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["298"])
+
+    def test_discover_unrecognised_month_name_raises(self):
+        html = """
+        <h3><a href="#">Wein Auktion #299 vom 3. Floober 2027</a></h3>
+        <div class="download-pdf">
+            <ul><li><a href="https://denzauktionen.ch/299-Resultate.pdf"
+            download>Resultate</a></li></ul>
+        </div>
+        """
+        f = DenzauktionenFetcher()
+        session = FakeSession(
+            {"vergangene-auktionen": FakeResponse(html)})
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+
+    def test_fetch_non_200_raises(self):
+        f = DenzauktionenFetcher()
+        ref = AuctionRef("denzauktionen", "297",
+                         url="https://example.com/297-Resultate.pdf",
+                         date="2026-09-03")
+        session = FakeSession({
+            "297-Resultate.pdf": FakeResponse(content=b"", status_code=404)})
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
 
 
 if __name__ == "__main__":
