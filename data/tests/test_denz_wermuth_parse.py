@@ -5,6 +5,9 @@ number extraction.
 Examples are real, pulled from the archive (not invented), each chosen
 because it broke an earlier version of the parser.
 """
+# pylint: disable=protected-access
+# -- protected-access: exercising build_db's internal _wermuth_* helpers
+# directly, same pattern as test_loader_roundtrip.py/test_fx_rates.py.
 import os
 import sys
 import unittest
@@ -86,7 +89,7 @@ class WermuthWineDescTest(unittest.TestCase):
         self.assertEqual(cls, "AC/MO")
 
     def test_bare_chateau_name_defaults_producer_to_itself(self):
-        wine, producer, region, cls = build_db._wermuth_split_wine_desc(
+        wine, producer, _region, _cls = build_db._wermuth_split_wine_desc(
             "Château Sociando Mallet")
         self.assertEqual(wine, "Château Sociando Mallet")
         self.assertEqual(producer, "Château Sociando Mallet")
@@ -98,7 +101,7 @@ class WermuthWineDescTest(unittest.TestCase):
         Producer still ends up filled, but via the estate-name fallback
         below, not by keeping the classification text as if it named
         a producer."""
-        wine, producer, region, cls = build_db._wermuth_split_wine_desc(
+        _wine, producer, region, cls = build_db._wermuth_split_wine_desc(
             "Château Grand Puy Lacoste, AC/MC, Pauillac, 5e grand cru "
             "classé")
         self.assertEqual(producer, "Château Grand Puy Lacoste")
@@ -106,7 +109,7 @@ class WermuthWineDescTest(unittest.TestCase):
         self.assertEqual(region, "Pauillac")
 
     def test_real_three_part_producer_is_kept(self):
-        wine, producer, region, cls = build_db._wermuth_split_wine_desc(
+        _wine, producer, region, _cls = build_db._wermuth_split_wine_desc(
             "Cabernet Sauvignon, MO, Kalifornien, Mondavi")
         self.assertEqual(producer, "Mondavi")
         self.assertEqual(region, "Kalifornien")
@@ -115,7 +118,7 @@ class WermuthWineDescTest(unittest.TestCase):
         """Usually '<wine>, <code>, <region>...' -- but on some files the
         comma before the code is simply missing, gluing it onto the wine
         name itself."""
-        wine, producer, region, cls = build_db._wermuth_split_wine_desc(
+        wine, producer, region, _cls = build_db._wermuth_split_wine_desc(
             "Château Rol Valentin                      AC/ MC, "
             "St. Emilion, grand cru")
         self.assertEqual(wine, "Château Rol Valentin")
@@ -285,7 +288,7 @@ class WermuthRawLotBlocksTest(unittest.TestCase):
                 "360.00")
         blocks = build_db._wermuth_raw_lot_blocks(text, "279")
         self.assertEqual(len(blocks), 1)
-        (desc, qty, _dl, _vintage, is_ohk, lo, hi, hammer, unsold) = (
+        (_desc, qty, _dl, _vintage, is_ohk, lo, hi, hammer, unsold) = (
             build_db._wermuth_parse_raw_tail(blocks[0][1]))
         self.assertEqual((lo, hi, hammer, unsold), (420.0, 540.0, 360.0, False))
         self.assertTrue(is_ohk)
