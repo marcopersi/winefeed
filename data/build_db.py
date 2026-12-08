@@ -6507,6 +6507,7 @@ def load_denz_wermuth(b, limit):
             if wz in processed_wz:
                 continue
             best_lots = best_file = best_digest = None
+            best_n = -1
             for f in candidates:
                 with open(f, "rb") as fh:
                     digest = hashlib.sha256(fh.read()).hexdigest()
@@ -6515,9 +6516,9 @@ def load_denz_wermuth(b, limit):
                         list(_wermuth_parse_result_pdf_v2(
                             _wermuth_pdf_text_raw(f), wz))):
                     n_priced = len({lot["lot_no"] for lot in lots})
-                    if best_lots is None or n_priced > len(
-                            {lot["lot_no"] for lot in best_lots}):
-                        best_lots, best_file, best_digest = lots, f, digest
+                    if n_priced > best_n:
+                        best_lots, best_file, best_digest, best_n = (
+                            lots, f, digest, n_priced)
             if not best_lots or best_digest in seen_hashes:
                 continue
             seen_hashes.add(best_digest)

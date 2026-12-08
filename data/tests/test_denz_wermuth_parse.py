@@ -52,7 +52,7 @@ class WermuthTailTest(unittest.TestCase):
         self.assertNotIn("3/", rest)
 
     def test_eighth_bottle_fraction_hyphen_joined(self):
-        rest, qty, dl, *_ = build_db._wermuth_parse_tail(
+        _, qty, dl, *_ = build_db._wermuth_parse_tail(
             "12 3/8-Flaschen 1989 pro Lot Sfr. 300-420")
         self.assertEqual((qty, dl), (12, 3.75))
 
