@@ -1027,6 +1027,36 @@ class TestLoaderRoundtrip(unittest.TestCase):
             "WhiskyAuction", "broken.json", data, "load_whiskyauction")
         self.assertEqual(count, 0)
 
+    def test_astebolaffi_strips_site_suffix_from_auction_name(self):
+        """Review finding (2026-12-08): the fetcher only strips " | Aste
+        Bolaffi" from freshly-fetched auction names going forward -- an
+        archive file fetched before that fix still carries the raw
+        suffix, so the loader strips it too, rather than storing two
+        different name formats for the same house depending on when a
+        given auction happened to be fetched."""
+        data = {"auction": {"id": "640", "name": "ASTA DISTILLATI | "
+                            "Aste Bolaffi", "date": "2026-11-26"},
+                "lots": [{"lot_no": "1", "wine": "x", "sold": True,
+                          "hammer_price": 10.0, "buyer_premium": 2.5}]}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "AsteBolaffi"), exist_ok=True)
+            with open(os.path.join(d, "AsteBolaffi", "640.json"),
+                      "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                build_db.load_astebolaffi(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+            title = conn.execute(
+                "SELECT title FROM auctions").fetchone()[0]
+            conn.close()
+        self.assertEqual(title, "ASTA DISTILLATI")
+
     def test_crait_muller(self):
         data = {"auction": {"id": "178676", "name": "Vins et spiritueux",
                             "date": "2026-09-01", "premium_rate": 0.26},
