@@ -3142,7 +3142,12 @@ def load_astebolaffi(b, limit):
             # file's.
             continue
         aid = str(a["id"])
-        a_id = b.add_auction("astebolaffi", aid, a.get("name"),
+        # Fetcher now strips " | Aste Bolaffi" from freshly-fetched
+        # names (2026-12-08) -- stripped here too so an old archive
+        # file (fetched before that fix) and a new one don't disagree
+        # on the same auction's own name.
+        name = re.sub(r"\s*\|\s*Aste Bolaffi\s*$", "", a.get("name") or "")
+        a_id = b.add_auction("astebolaffi", aid, name or None,
                              parse_date(a.get("date")), "EUR", "HAMMER")
         for lot in d.get("lots", []):
             hammer = to_float(lot.get("hammer_price"))
