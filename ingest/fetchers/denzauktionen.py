@@ -20,11 +20,29 @@ continues, e.g. WZ-297 == "Auktion #297").
   local archive already uses: a name containing "resultat" is a
   results file), so this fetcher does no PDF parsing itself.
 """
+import datetime
 import re
 
 from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://denzauktionen.ch"
+
+# No stated "Nachverkauf"/post-sale revision window exists anywhere on
+# the site (checked /agb/, /nachverkauf/, /kaufbedingungen/,
+# /teilnahmebedingungen/ -- none of them are real pages, and the one
+# real legal page found has no such clause). But the Resultate PDF *is*
+# observed to get re-uploaded (a new/updated file, same auction) after
+# an auction closes: comparing each PDF's own CreationDate (confirmed
+# to track the live site's HTTP Last-Modified exactly) against its
+# auction date, across the 8 results PDFs since this site's current
+# era began (auctions 290-297), gave lags of 8, 1, 3, 7, 1, 1, 15 and 4
+# days (2026-12-08) -- and 2 of those 8 filenames literally say
+# "update"/"final". Since dedup is by auction_id, fetching before that
+# happens locks in the preliminary numbers forever. The overview page
+# keeps an auction listed for roughly a year, so erring on the long
+# side here just delays first discovery by a few weeks, not a real
+# cost.
+_POST_SALE_DAYS = 21
 
 _GERMAN_MONTHS = {
     "januar": 1, "jan": 1, "februar": 2, "feb": 2, "märz": 3, "marz": 3,
@@ -49,11 +67,28 @@ _ENTRY_RE = re.compile(
     re.IGNORECASE | re.DOTALL)
 
 
+def _is_past_revision_window(date):
+    end = datetime.date.fromisoformat(date)
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    return end + datetime.timedelta(days=_POST_SALE_DAYS) < today
+
+
 class DenzauktionenFetcher:
     provider = "denzauktionen"
 
     def discover(self, session):
-        html = session.get(f"{BASE_URL}/vergangene-auktionen/").text
+        resp = session.get(f"{BASE_URL}/vergangene-auktionen/")
+        # Review finding (same gap logged for finarte.py's _page_body):
+        # with no status check, a transient 503 or a block page would
+        # just look like a page with zero "Auktion #" entries --
+        # indistinguishable from a genuinely empty result -- silently
+        # discovering nothing instead of failing loud.
+        status = getattr(resp, "status_code", 200)
+        if status != 200:
+            raise RuntimeError(
+                f"denzauktionen: HTTP {status} for "
+                f"{BASE_URL}/vergangene-auktionen/")
+        html = resp.text
         refs = []
         seen = set()
         for m in _ENTRY_RE.finditer(html):
@@ -62,18 +97,53 @@ class DenzauktionenFetcher:
                 continue
             seen.add(number)
             month = _GERMAN_MONTHS.get(month_name.lower())
-            date = (f"{year}-{month:02d}-{int(day):02d}"
-                    if month else None)
-            refs.append(AuctionRef(
-                provider=self.provider, auction_id=number,
-                url=pdf_url, date=date or ""))
+            if month is None:
+                # Confirmed real for astebolaffi: silently falling
+                # back to an empty/dateless entry here would let a
+                # future German month spelling we haven't seen yet
+                # (or a markup change) through as a wrong, dateless
+                # filename instead of failing loud.
+                raise RuntimeError(
+                    f"denzauktionen/{number}: unrecognised month name "
+                    f"{month_name!r}")
+            date = f"{year}-{month:02d}-{int(day):02d}"
+            if _is_past_revision_window(date):
+                refs.append(AuctionRef(
+                    provider=self.provider, auction_id=number,
+                    url=pdf_url, date=date))
+        if not seen:
+            # The site always server-renders at least the newest few
+            # auctions (confirmed live) -- zero matches on a 200 page
+            # means the markup changed under _ENTRY_RE, not that the
+            # house has genuinely never held an auction. (Checked
+            # against `seen`, not `refs`: a quiet month where every
+            # server-rendered auction is still inside its own revision
+            # window is a real, if rare, possibility -- not a bug.)
+            raise RuntimeError(
+                "denzauktionen: no \"Auktion #...\" entries found on "
+                f"{BASE_URL}/vergangene-auktionen/")
         return refs
 
     def fetch(self, session, ref):
         resp = session.get(ref.url)
+        status = getattr(resp, "status_code", 200)
+        if status != 200:
+            raise RuntimeError(
+                f"denzauktionen/{ref.auction_id}: HTTP {status} for "
+                f"{ref.url}")
         content = resp.content if hasattr(resp, "content") else None
         if not content:
             content = resp.text.encode("utf-8")
+        # Confirmed real on all 4 currently-live result PDFs: every one
+        # starts with the PDF magic bytes and carries an %%EOF marker
+        # in its final 1 KB. Without this check, a block page or a
+        # truncated download would be archived as *.pdf and -- since
+        # dedup is by auction_id -- never re-fetched.
+        if not content.startswith(b"%PDF-") or b"%%EOF" not in content[-1024:]:
+            raise RuntimeError(
+                f"denzauktionen/{ref.auction_id}: response for "
+                f"{ref.url} doesn't look like a valid PDF "
+                f"({len(content)} bytes)")
         ddmmyyyy = ""
         if ref.date:
             y, mo, d = ref.date.split("-")
