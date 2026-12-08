@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.winebarrel import WinebarrelFetcher
 
@@ -9,6 +10,29 @@ LIST_PAGE_1 = """
 <div id="auctionItem2" data-position="2" data-auctionid="5371">
     <a href="/de/weinauktionen/auktionsarchiv/auction/5371">Something Else</a>
 </div>
+"""
+
+# Same as LIST_PAGE_1 but with the pagination control's own "Ende" link,
+# confirmed real on the live site -- used to test the retry-before-
+# trusting-an-empty-page behaviour, which needs this to know the
+# listing's real end offset.
+LIST_PAGE_1_WITH_END_LINK = LIST_PAGE_1 + """
+<a title="Ende" href="/de/weinauktionen/auktionsarchiv?start=40"
+   class="hasTooltip pagenav">Ende</a>
+"""
+
+LIST_PAGE_2 = """
+<div data-auctionid="7502">
+    <a href="/de/weinauktionen/auktionsarchiv/auction/7502">Some Wine</a>
+</div>
+"""
+
+PLACEHOLDER_LOT_PAGE = """
+<title></title>
+<strong>Startpreis:</strong> CHF 0.00 (Inkl. MwSt.) <br />
+<strong>Auktion beendet um:</strong> 1970-01-01 01:00:00 <br />
+Zuschlagspreis (Inkl. MwSt.)<br />
+<span id="maxbid">0.00</span>
 """
 
 LOT_PAGE = """
@@ -47,14 +71,25 @@ class FakeSession:
 
     def get(self, url):
         self.requests.append(url)
-        for key, text in self.pages.items():
+        for key, value in self.pages.items():
             if key in url:
-                return FakeResponse(text)
+                # A list of pages for one key is consumed in order (one
+                # entry per call matching that key) -- used to simulate
+                # a transient empty page followed by a successful retry,
+                # same pattern as test_drouot_template.py's FakeSession.
+                if isinstance(value, list):
+                    return FakeResponse(value.pop(0) if value else "")
+                return FakeResponse(value)
         return FakeResponse("")
 
 
 class TestWinebarrel(unittest.TestCase):
-    def test_discover_paginates_until_empty_page(self):
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_paginates_until_empty_page(self, _mock_sleep):
+        """No "Ende" link on this fixture (end_offset unknown) -- an
+        empty page is still retried, but since there's no known end to
+        compare against, it's accepted as genuine end of listing once
+        retries are exhausted rather than raising."""
         f = WinebarrelFetcher()
         session = FakeSession({"start=0": LIST_PAGE_1, "start=20": ""})
         refs = f.discover(session)
@@ -63,6 +98,37 @@ class TestWinebarrel(unittest.TestCase):
             refs[0].url,
             "https://www.winebarrel.ch/de/weinauktionen/auktionsarchiv"
             "/auction/5372")
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_retries_a_transient_empty_page(self, _mock_sleep):
+        """Confirmed real, live 2026-12: a single offset deep in the
+        ~7680-item archive occasionally returns zero auction cards even
+        though the listing's own pagination control ("Ende" link) says
+        it continues well past it -- a re-fetch moments later returns
+        the normal page. Must retry, not treat it as the end."""
+        f = WinebarrelFetcher()
+        session = FakeSession({
+            "start=0": LIST_PAGE_1_WITH_END_LINK,
+            "start=20": ["", LIST_PAGE_2],
+            "start=40": "",
+        })
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs],
+                         ["5372", "5371", "7502"])
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_raises_when_empty_page_persists_before_known_end(
+            self, _mock_sleep):
+        """An empty page that NEVER recovers, while the listing's own
+        pagination says real items continue past it, must fail loud --
+        silently stopping there would be exactly the data-loss bug this
+        retry exists to prevent."""
+        f = WinebarrelFetcher()
+        session = FakeSession({
+            "start=0": LIST_PAGE_1_WITH_END_LINK, "start=20": "",
+        })
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
 
     def test_fetch_extracts_lot_fields(self):
         """Confirmed real case (auction 4183): the Region label appears
@@ -97,6 +163,22 @@ class TestWinebarrel(unittest.TestCase):
         lot = result.data["lots"][0]
         self.assertIsNone(lot["hammer_price"])
         self.assertEqual(lot["sold"], 0)
+
+    def test_fetch_drops_epoch_placeholder_record(self):
+        """Confirmed real (live, id 6099): a degenerate record with no
+        product name, a CHF 0.00 "Zuschlagspreis" and the literal epoch
+        sentinel as its "ended at" date -- never a real sale."""
+        f = WinebarrelFetcher()
+        session = FakeSession({"auction/6099": PLACEHOLDER_LOT_PAGE})
+        from ingest.models import AuctionRef
+        ref = AuctionRef("winebarrel", "6099",
+                         url="https://www.winebarrel.ch/de/weinauktionen"
+                             "/auktionsarchiv/auction/6099")
+        result = f.fetch(session, ref)
+        lot = result.data["lots"][0]
+        self.assertIsNone(lot["hammer_price"])
+        self.assertEqual(lot["sold"], 0)
+        self.assertIsNone(lot["auction_end"])
 
 
 if __name__ == "__main__":
