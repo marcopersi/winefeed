@@ -1,18 +1,46 @@
+import datetime
 import unittest
+from unittest.mock import patch
 
-from ingest.fetchers.beschcannes import BeschCannesFetcher
+from ingest.fetchers.beschcannes import BeschCannesFetcher, _vintage
 from ingest.fetchers.dobiaschofsky import DobiaschofskyFetcher
+from ingest.models import AuctionRef
+
+
+def _patched_sleep(test_method):
+    return patch("ingest.fetchers.beschcannes.time.sleep")(test_method)
 
 BESCH_LIST = ('<a href="/auctions/408-grands-vins-alcools">x</a>'
               '<a href="/auctions/407-grands-vins-alcools">y</a>'
               '<a href="/auctions/408-dup">z</a>')
 
-BESCH_PAGE = (
-    '<div class="shop-item"><div class="thumbnail">'
-    '<a href="/en-lots/88069" class="shop-item-image"><img alt="Lot : 401">'
-    '</a><span class="result">Sold 2 650 €</span></div>'
-    '<div class="shop-item-summary"><h2 class="title-product">Lot : n° 401</h2>'
-    '<div class="shop-item-price">1 000 € / 1 500 €</div></div></div>')
+
+def _besch_card(lot_no="401", hammer="Sold 2 650 €",
+                 estimate="1 000 € / 1 500 €", url="/en-lots/88069"):
+    return (
+        f'<div class="shop-item"><div class="thumbnail">'
+        f'<a href="{url}" class="shop-item-image"><img alt="Lot : {lot_no}">'
+        f'</a><span class="result">{hammer}</span></div>'
+        f'<div class="shop-item-summary">'
+        f'<h2 class="title-product">Lot : n° {lot_no}</h2>'
+        f'<div class="shop-item-price">{estimate}</div></div></div>')
+
+
+def _besch_page(title, cards, pagination="", sale_date="12/29/25"):
+    date_html = (f"<p>Sale on {sale_date} at 10H30</p>"
+                 if sale_date else "")
+    return (f"<html><head><title>{title}</title></head><body>"
+            f"{''.join(cards)}{pagination}{date_html}</body></html>")
+
+
+def _pagination(last_page):
+    links = "".join(f'<a class="page-link">{n}</a>'
+                     for n in range(1, last_page + 1))
+    return f'<ul class="pagination">{links}</ul>'
+
+
+BESCH_PAGE = _besch_page("Grands vins &amp; alcools • Besch Cannes Auction •",
+                          [_besch_card()])
 
 BESCH_DETAIL = (
     '<p> 1 Bouteille CHAMPAGNE BRUT "DOM PERIGNON RESERVE DE L\'ABBAYE" '
@@ -28,9 +56,10 @@ DOBIAS_PAGE = (
 
 
 class FakeResponse:
-    def __init__(self, text):
+    def __init__(self, text, status_code=200):
         self.text = text
         self.content = b""
+        self.status_code = status_code
 
     def raise_for_status(self):
         return None
@@ -40,11 +69,11 @@ class FakeSession:
     def __init__(self, pages):
         self._pages = pages
 
-    def get(self, url):
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
         for key, text in self._pages.items():
             if key in url:
                 return FakeResponse(text)
-        return FakeResponse("")
+        return FakeResponse("", status_code=404)
 
 
 class TestBeschCannes(unittest.TestCase):
@@ -64,7 +93,7 @@ class TestBeschCannes(unittest.TestCase):
             def __init__(self):
                 self.urls = []
 
-            def get(self, url):
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
                 self.urls.append(url)
                 if "page=1" in url:
                     return FakeResponse(
@@ -81,26 +110,359 @@ class TestBeschCannes(unittest.TestCase):
         # Stopped at the first empty page, not after a fixed page count.
         self.assertEqual(len(session.urls), 3)
 
+    def test_discover_raises_when_page_1_has_no_links_at_all(self):
+        """A block/challenge page or a markup change would otherwise
+        silently return an empty list -- indistinguishable from
+        genuinely zero auctions ever existing. Nothing discovered yet
+        to lose, so raising here is safe."""
+        f = BeschCannesFetcher()
+        with self.assertRaises(RuntimeError):
+            f.discover(FakeSession({"past-auctions": "<html></html>"}))
+
     def test_fetch_extracts_lots(self):
         f = BeschCannesFetcher()
-        from ingest.models import AuctionRef
         ref = AuctionRef("besch-cannes", "408",
                          url="https://www.cannesauction.com/auctions/408-x")
-        result = f.fetch(FakeSession({"auctions/408": BESCH_PAGE,
+        result = f.fetch(FakeSession({"auctions/408-x": BESCH_PAGE,
                                       "en-lots/88069": BESCH_DETAIL}), ref)
         self.assertEqual(result.data["auction"]["id"], "408")
         lot = result.data["lots"][0]
         self.assertEqual(lot["lot_no"], "401")
+        self.assertEqual(lot["lot_id"], "88069")
         self.assertEqual(lot["adjuge"], 2650.0)
         self.assertEqual(lot["estimate"], [1000.0, 1500.0])
         self.assertEqual(lot["appellation"], "DOM PERIGNON RESERVE DE L'ABBAYE")
         self.assertEqual(lot["vintage"], "1973")
 
+    def test_fetch_captures_the_sale_date(self):
+        """Confirmed live on both upcoming and long-completed sales,
+        wine and non-wine alike: the page's own body text reads
+        "<title> on M/D/YY at <time>"."""
+        f = BeschCannesFetcher()
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(url="/en-lots/1")], sale_date="6/15/19")
+        result = f.fetch(FakeSession({"auctions/408-x": page,
+                                      "en-lots/1": BESCH_DETAIL}),
+                         AuctionRef("besch-cannes", "408",
+                                    url="https://www.cannesauction.com"
+                                        "/auctions/408-x"))
+        self.assertEqual(result.data["auction"]["date"], "2019-06-15")
+
+    @_patched_sleep
+    def test_fetch_defers_a_sale_less_than_a_week_old(self, _mock_sleep):
+        """A sale fetched right after it happens may still be getting
+        its results entered lot by lot -- archiving it now would be
+        permanent, since the manifest never retries an id once
+        fetched."""
+        f = BeschCannesFetcher()
+        recent = datetime.date.today() - datetime.timedelta(days=2)
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card()],
+            sale_date=f"{recent.month}/{recent.day}/{recent.year}")
+        ref = AuctionRef("besch-cannes", "408",
+                         url="https://www.cannesauction.com/auctions/408-x")
+        with self.assertRaisesRegex(RuntimeError, "less than a week old"):
+            f.fetch(FakeSession({"auctions/408-x": page,
+                                  "en-lots/88069": BESCH_DETAIL}), ref)
+
+    def test_fetch_defers_a_sale_with_no_posted_results_at_all(self):
+        """A sale with real lots but not one posted result is far more
+        likely "fetched before results were entered" than "every lot
+        went unsold" -- archiving it now would be permanent. Bounded
+        to young sales (see test below) -- this one is 10 days old,
+        well inside that window."""
+        f = BeschCannesFetcher()
+        recent = datetime.date.today() - datetime.timedelta(days=10)
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(hammer=""), _besch_card(hammer="", url="/en-lots/2")],
+            sale_date=f"{recent.month}/{recent.day}/{recent.year}")
+        ref = AuctionRef("besch-cannes", "408",
+                         url="https://www.cannesauction.com/auctions/408-x")
+        with self.assertRaisesRegex(RuntimeError, "not one has a posted "
+                                                   "result"):
+            f.fetch(FakeSession({"auctions/408-x": page,
+                                  "en-lots/88069": BESCH_DETAIL,
+                                  "en-lots/2": BESCH_DETAIL}), ref)
+
+    def test_fetch_archives_an_old_all_unsold_sale(self):
+        """Confirmed live: id 348's dated backup (212 lots, 0 sold) is
+        over 3 years old and genuinely, permanently all-unsold -- an
+        unbounded version of the deferral above would defer a sale
+        like it every single run, forever, and never archive it."""
+        f = BeschCannesFetcher()
+        old = datetime.date.today() - datetime.timedelta(days=365)
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(hammer="")],
+            sale_date=f"{old.month}/{old.day}/{old.year}")
+        ref = AuctionRef("besch-cannes", "348",
+                         url="https://www.cannesauction.com/auctions/348-x")
+        result = f.fetch(FakeSession({"auctions/348-x": page,
+                                      "en-lots/88069": BESCH_DETAIL}), ref)
+        self.assertEqual(len(result.data["lots"]), 1)
+
+    def test_fetch_raises_when_a_page_is_short_before_the_last_page(self):
+        """Not just an empty page -- a page returning FEWER cards than
+        the first page, while not yet the listing's own last page, is
+        the same truncation, just partial instead of total."""
+        f = BeschCannesFetcher()
+        page1 = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(lot_no="1", url="/en-lots/1"),
+             _besch_card(lot_no="2", url="/en-lots/2")],
+            pagination=_pagination(3))
+        short_page2 = _besch_page(
+            "x", [_besch_card(lot_no="3", url="/en-lots/3")])
+        ref = AuctionRef("besch-cannes", "400",
+                         url="https://www.cannesauction.com/auctions/400-x")
+        with self.assertRaisesRegex(RuntimeError, "expected lot cards"):
+            f.fetch(FakeSession({
+                "auctions/400-x?page=2": short_page2,
+                "auctions/400-x": page1,
+                "en-lots/1": BESCH_DETAIL, "en-lots/2": BESCH_DETAIL,
+                "en-lots/3": BESCH_DETAIL,
+            }), ref)
+
+    def test_fetch_raises_when_cards_exist_but_no_date_is_found(self):
+        """Confirmed live across all 79 ids with a known-complete,
+        non-empty dated archive: a sale with real lots always has a
+        date on its own page -- a missing one means something
+        unexpected, not a sale that genuinely has no date."""
+        f = BeschCannesFetcher()
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card()], sale_date=None)
+        ref = AuctionRef("besch-cannes", "408",
+                         url="https://www.cannesauction.com/auctions/408-x")
+        with self.assertRaisesRegex(RuntimeError, "no sale date"):
+            f.fetch(FakeSession({"auctions/408-x": page,
+                                  "en-lots/88069": BESCH_DETAIL}), ref)
+
+    def test_fetch_raises_when_a_single_page_repeats_a_lot_url(self):
+        """The cross-page overlap check only compares pages against
+        each other -- a duplicate (or missing-link) card within ONE
+        page needs its own check."""
+        f = BeschCannesFetcher()
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(lot_no="1", url="/en-lots/1"),
+             _besch_card(lot_no="2", url="/en-lots/1")])
+        ref = AuctionRef("besch-cannes", "408",
+                         url="https://www.cannesauction.com/auctions/408-x")
+        with self.assertRaisesRegex(RuntimeError, "distinct lot URLs"):
+            f.fetch(FakeSession({"auctions/408-x": page,
+                                  "en-lots/1": BESCH_DETAIL}), ref)
+
+    def test_fetch_raises_fast_when_the_first_page_has_no_description(self):
+        """Checked BEFORE spending a detail request on every remaining
+        lot: a non-wine full-path sale the denylist misses (confirmed
+        live: e.g. id 198, a casino-memorabilia sale with no denylist
+        word in its title) and a wine sale broken by a markup change
+        look the same here -- either way, not one of page 1's own
+        lots coming back with a description is a cheap, early signal
+        not worth hundreds more detail requests to confirm."""
+        f = BeschCannesFetcher()
+        cards = [_besch_card(lot_no=str(i), url=f"/en-lots/{i}")
+                 for i in range(1, 6)]
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •", cards)
+        session_data = {"auctions/408-x": page}
+        for i in range(1, 6):
+            session_data[f"en-lots/{i}"] = "<p>no matching paragraph</p>"
+        ref = AuctionRef("besch-cannes", "408",
+                         url="https://www.cannesauction.com/auctions/408-x")
+        with self.assertRaisesRegex(RuntimeError, "came back with a "
+                                                   "description"):
+            f.fetch(FakeSession(session_data), ref)
+
+    def test_fetch_raises_when_a_later_page_has_no_description(self):
+        """Page 1 alone isn't enough -- a markup change (or a
+        non-wine sale) affecting only a LATER page needs the final,
+        whole-sale check, since the fast page-1-only check above
+        would miss it."""
+        f = BeschCannesFetcher()
+        page1_cards = [_besch_card(lot_no=str(i), url=f"/en-lots/{i}")
+                       for i in range(1, 6)]
+        page1 = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            page1_cards, pagination=_pagination(2))
+        page2_cards = [_besch_card(lot_no=str(i), url=f"/en-lots/{i}",
+                                    hammer=f"Sold {i} €")
+                       for i in range(6, 11)]
+        page2 = _besch_page("x", page2_cards)
+        session_data = {"auctions/408-x?page=2": page2,
+                         "auctions/408-x": page1}
+        for i in range(1, 6):
+            session_data[f"en-lots/{i}"] = BESCH_DETAIL
+        for i in range(6, 11):
+            session_data[f"en-lots/{i}"] = "<p>no matching paragraph</p>"
+        ref = AuctionRef("besch-cannes", "408",
+                         url="https://www.cannesauction.com/auctions/408-x")
+        with self.assertRaisesRegex(RuntimeError, "came back with no "
+                                                   "description at all"):
+            f.fetch(FakeSession(session_data), ref)
+
+    def test_fetch_skips_a_known_non_wine_sale_cheaply(self):
+        """Confirmed real bug: a jewellery/art/car/... sale got swept up
+        by the same card scraping used for wine, with no category
+        check at all (id 197, a musical-automaton auction, archived 4
+        lots with full descriptions). Now skipped as soon as the
+        auction's own <title> names a known non-wine category -- at
+        the cost of a single page-1 request, no pagination, no detail
+        fetch for any lot."""
+        f = BeschCannesFetcher()
+        page = _besch_page(
+            "Importants diamants, bijoux signés • Besch Cannes Auction •",
+            [_besch_card()])
+
+        class CountingSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                self.calls += 1
+                return FakeResponse(page)
+
+        session = CountingSession()
+        ref = AuctionRef("besch-cannes", "410",
+                         url="https://www.cannesauction.com/auctions/410-x")
+        result = f.fetch(session, ref)
+        self.assertEqual(result.data["lots"], [])
+        self.assertEqual(session.calls, 1)
+
+    def test_fetch_does_not_skip_a_wine_sale_sharing_denylist_wording(self):
+        """A hypothetical title matching BOTH the denylist and the
+        wine override must stay on the full path, not be guessed away
+        -- this house's own vocabulary is not disjoint between its
+        wine and non-wine sales (id 250, "Charity's vineyard day - 8th
+        wine auction", is a REAL title that names a charity/estate
+        theme without any current denylist word; this test's title is
+        a synthetic worst case for the override mechanism itself, not
+        a live-confirmed collision with the current, trimmed
+        denylist)."""
+        f = BeschCannesFetcher()
+        page = _besch_page(
+            "Diamants de la Succession wine auction gala • "
+            "Besch Cannes Auction •",
+            [_besch_card(url="/en-lots/1")])
+        result = f.fetch(FakeSession({"auctions/250-x": page,
+                                      "en-lots/1": BESCH_DETAIL}),
+                         AuctionRef("besch-cannes", "250",
+                                    url="https://www.cannesauction.com"
+                                        "/auctions/250-x"))
+        self.assertEqual(len(result.data["lots"]), 1)
+
+    def test_fetch_raises_when_a_page_repeats_an_earlier_lot(self):
+        """?page=N quietly re-serving an earlier page's content would
+        otherwise archive the same lots twice -- just as wrong as
+        losing them, and easy to miss since the fetch still
+        "succeeds"."""
+        f = BeschCannesFetcher()
+        page1 = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(lot_no="1", url="/en-lots/1")],
+            pagination=_pagination(2))
+        ref = AuctionRef("besch-cannes", "400",
+                         url="https://www.cannesauction.com/auctions/400-x")
+        with self.assertRaisesRegex(RuntimeError,
+                                     "repeated a lot already seen"):
+            f.fetch(FakeSession({
+                "auctions/400-x?page=2": page1,  # repeats page 1's lot
+                "auctions/400-x": page1,
+                "en-lots/1": BESCH_DETAIL,
+            }), ref)
+
+    @_patched_sleep
+    def test_fetch_raises_when_a_lot_detail_page_is_unreadable(
+            self, _mock_sleep):
+        """Archiving a lot with no name/vintage because its detail page
+        failed would get the whole sale marked fetched and never
+        retried. Deferring the sale costs nothing lost, since nothing
+        has been archived for it yet."""
+        f = BeschCannesFetcher()
+        page = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(url="/en-lots/missing")])
+        ref = AuctionRef("besch-cannes", "400",
+                         url="https://www.cannesauction.com/auctions/400-x")
+        with self.assertRaises(RuntimeError):
+            f.fetch(FakeSession({"auctions/400-x": page}), ref)
+
+    def test_fetch_follows_pagination_to_the_listings_own_last_page(self):
+        """Confirmed real, severe bug: the auction's OWN lot listing is
+        itself paginated (fixed page size, confirmed live), and this
+        used to only ever read page 1 -- one real auction (id 400) had
+        33 list pages (~792 lots); only the first 24 were ever
+        captured, a ~97% loss, with no error of any kind."""
+        f = BeschCannesFetcher()
+        page1 = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(lot_no="1", url="/en-lots/1")],
+            pagination=_pagination(3))
+        page2 = _besch_page("x", [_besch_card(lot_no="2", url="/en-lots/2")])
+        page3 = _besch_page("x", [_besch_card(lot_no="3", url="/en-lots/3")])
+        ref = AuctionRef("besch-cannes", "400",
+                         url="https://www.cannesauction.com/auctions/400-x")
+        result = f.fetch(FakeSession({
+            "auctions/400-x?page=2": page2,
+            "auctions/400-x?page=3": page3,
+            "auctions/400-x": page1,
+            "en-lots/1": "<p></p>", "en-lots/2": "<p></p>",
+            "en-lots/3": "<p></p>",
+        }), ref)
+        self.assertEqual([lot["lot_no"] for lot in result.data["lots"]],
+                         ["1", "2", "3"])
+
+    def test_fetch_raises_when_a_page_before_the_last_has_no_cards(self):
+        """The listing's own pagination control says how many pages
+        there really are -- a page short of that returning no cards is
+        the same "quietly stop early" bug already fixed for
+        winebarrel/koppe, not a sign the auction genuinely ended
+        there."""
+        f = BeschCannesFetcher()
+        page1 = _besch_page(
+            "Grands vins &amp; alcools • Besch Cannes Auction •",
+            [_besch_card(lot_no="1", url="/en-lots/1")],
+            pagination=_pagination(3))
+        page3 = _besch_page("x", [_besch_card(lot_no="3", url="/en-lots/3")])
+        ref = AuctionRef("besch-cannes", "400",
+                         url="https://www.cannesauction.com/auctions/400-x")
+        with self.assertRaisesRegex(RuntimeError, "expected lot cards"):
+            f.fetch(FakeSession({
+                "auctions/400-x?page=2": "<html></html>",
+                "auctions/400-x?page=3": page3,
+                "auctions/400-x": page1,
+                "en-lots/1": BESCH_DETAIL, "en-lots/3": BESCH_DETAIL,
+            }), ref)
+
+    @_patched_sleep
+    def test_fetch_raises_when_the_auction_page_is_unreadable(self, _mock_sleep):
+        f = BeschCannesFetcher()
+        ref = AuctionRef("besch-cannes", "999",
+                         url="https://www.cannesauction.com/auctions/999-x")
+        with self.assertRaises(RuntimeError):
+            f.fetch(FakeSession({}), ref)
+
+
+class TestBeschCannesVintage(unittest.TestCase):
+    def test_reads_only_the_first_field_in_a_bundled_lot(self):
+        """Confirmed live (auction 400, lot 1704): a lot can bundle two
+        different items in one paragraph, each with its own "Année :"
+        field -- the ORIGINAL regex's re.search skipped past the first
+        field's non-numeric "NM" (non-vintage) to match the SECOND
+        item's "2020", misattributing it to the whole lot."""
+        text = ("1 Bouteille COGNAGE XO Année : NM Appellation : Hennessy "
+                "------------------ 1 Bouteille POMMARD Année : 2020 "
+                "Appellation : Domaine X")
+        self.assertIsNone(_vintage(text))
+
 
 class TestDobiaschofsky(unittest.TestCase):
     def test_fetch_extracts_lots(self):
         f = DobiaschofskyFetcher()
-        from ingest.models import AuctionRef
         ref = AuctionRef("dobiaschofsky", "wein",
                          url="https://www.dobiaschofsky.com/d346.html")
         result = f.fetch(FakeSession({"d346.html": DOBIAS_PAGE}), ref)
