@@ -32,9 +32,10 @@ def _xlsx_bytes():
 
 
 class FakeResponse:
-    def __init__(self, text="", content=b""):
+    def __init__(self, text="", content=b"", status_code=200):
         self.text = text
         self.content = content
+        self.status_code = status_code
 
     def raise_for_status(self):
         return None
@@ -175,10 +176,10 @@ class TestOrchestrate(unittest.TestCase):
             '<span>$850.00</span></td></tr></tbody>')
 
         class LangtonsSession:
-            def get(self, url):
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
                 if "ClosedAuction" in url:
-                    return FakeResponse(text=closed)
-                return FakeResponse(text=lot)
+                    return FakeResponse(text=closed, status_code=200)
+                return FakeResponse(text=lot, status_code=200)
 
         with tempfile.TemporaryDirectory() as d:
             manifest = os.path.join(d, "manifest.json")
