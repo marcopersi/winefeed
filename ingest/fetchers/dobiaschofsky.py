@@ -1,13 +1,29 @@
 """Fetcher for Dobiaschofsky (dobiaschofsky.com) wine results.
 
-The wine page (``/d346.html``) lists the latest sold lots directly, each with
-the hammer ("Zuschlag: CHF …"), the wine name and the auction reference.
+The wine page (``/d346.html``) is NOT a rolling results feed -- its own
+breadcrumb is "Highlights vergangener Auktionen" (highlights of past
+auctions), a small, largely static set of ~14 all-time showcase lots
+(confirmed live: a lot on it was sold in 2019, still listed today). It is
+scraped here only because it is the one source currently wired into this
+pipeline; it is NOT auction results coverage for this house.
 
-- discover: return the single wine page as one auction ref.
-- fetch: scrape the lots (``<li>`` cards) for name, hammer, lot number and
-  auction reference.
+Confirmed separately (live site, 2026-12-09) and NOT acted on in this
+fetcher: the real per-auction results exist at ``/d112.html?auktion=N``
+(lot number + final hammer price, every closed auction back to A-100) and
+the real wine-only lot listing with full name/description/estimate exists
+at ``/d147.html`` (Katalog, POST ``kat=415``) -- but only for whichever
+auction is currently open, with no equivalent for already-closed ones
+found. Building real results coverage needs a capture-while-open /
+finalize-once-closed design (name+estimate from Katalog while current,
+final hammer from the Ergebnisliste once closed) that is well beyond a
+hardening fix -- flagged to the user rather than guessed at here.
+
+- discover: return the single highlights page as one auction ref.
+- fetch: scrape the lots (``<form>`` cards) for name, hammer, lot number
+  and the embedded per-lot auction reference (e.g. "A129").
 """
 import re
+import time
 
 from bs4 import BeautifulSoup
 
@@ -15,6 +31,32 @@ from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://www.dobiaschofsky.com"
 WINE_PAGE = "/d346.html"
+
+_MAX_RETRIES = 3
+# The page declares iso-8859-1 (confirmed via its own <meta charset>); the
+# HTTP client's own encoding guess (utf-8) corrupts every non-ASCII name
+# ("CHÂTEAU" -> "CH�TEAU") without this.
+_ENCODING = "iso-8859-1"
+
+
+def _get_retrying(session, url):
+    """A single GET, retried up to _MAX_RETRIES times on either a
+    non-200 or the underlying call itself raising. Returns the
+    response once read (whatever its final status), or None if every
+    attempt raised -- callers must still check ``.status_code``
+    themselves; this only guards against the call never returning
+    anything to check at all."""
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url, timeout=30)
+            if resp.status_code == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 
 class DobiaschofskyFetcher:
@@ -31,13 +73,24 @@ class DobiaschofskyFetcher:
         )]
 
     def fetch(self, session, ref):
-        html = session.get(ref.url).text
+        resp = _get_retrying(session, ref.url)
+        if resp is None or resp.status_code != 200:
+            raise RuntimeError(
+                f"dobiaschofsky/fetch({ref.auction_id}): page never "
+                "returned a readable response")
+        resp.encoding = _ENCODING
+        lots = self._extract_lots(resp.text)
+        if not lots:
+            raise RuntimeError(
+                f"dobiaschofsky/fetch({ref.auction_id}): page returned "
+                "zero lots -- a markup change or a genuinely empty page "
+                "would otherwise be archived as a legitimate empty sale")
         return FetchResult(
             provider=self.provider,
             auction_id=ref.auction_id,
             data={"auction": {"id": ref.auction_id, "name": None,
                               "date": None},
-                  "lots": self._extract_lots(html)},
+                  "lots": lots},
         )
 
     @staticmethod
