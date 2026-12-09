@@ -2357,14 +2357,15 @@ def load_koppe(b, limit):
         a_id = b.add_auction("koppe", aid, a.get("name"),
                              parse_date(a.get("date")), "EUR", "HAMMER")
         for idx, lot in enumerate(d.get("lots", []), start=1):
-            # The raw lot has no lot_no/position field at all (confirmed
-            # across every archived file) -- str(None) made every lot in
-            # an auction share the literal lot_no "None", which collided
-            # as a false "duplicate" whenever two genuinely different
-            # lots happened to share the same wine text and price. The
-            # list position is stable and unique per auction; it's not
-            # the real catalog number, but it's a real identifier where
-            # none existed before.
+            # A pre-fix archived file (or a dated out-of-pipeline one,
+            # see ingest/fetchers/koppe.py's module docstring) can still
+            # have no lot_no/position field at all -- str(None) made
+            # every lot in an auction share the literal lot_no "None",
+            # which collided as a false "duplicate" whenever two
+            # genuinely different lots happened to share the same wine
+            # text and price. The list position is stable and unique
+            # per auction; it's not the real catalog number, but it's a
+            # real identifier where none existed before.
             lot_no = lot.get("lot_no")
             b.add_lot(a_id, {
                 "lot_no": str(lot_no) if lot_no is not None else str(idx),
@@ -2377,6 +2378,15 @@ def load_koppe(b, limit):
                 "hammer_price": to_float(lot.get("hammer_price")),
                 "price_basis": "HAMMER", "currency": "EUR",
                 "description": ", ".join(lot.get("format") or []) or None,
+                # A marketing label ("TOP PRICE", "only 4 bottles
+                # worldwide" ...) the site shows instead of the lot's
+                # own number, recovered separately by the fetcher (see
+                # ingest/fetchers/koppe.py's _reconstruct_bracketed_
+                # lot_numbers) -- kept here rather than folded into
+                # description, since it reads nothing like a wine's
+                # own bundle/size text and a size/quantity parser over
+                # description could misread it as one.
+                "note": lot.get("label"),
             })
         n += 1
         if limit and n >= limit:

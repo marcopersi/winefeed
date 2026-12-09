@@ -60656,36 +60656,6 @@
     "last_sold_at": "2026-10-29T15:43:32+00:00"
   },
   "koppe": {
-    "10": {
-      "etag": "",
-      "fetched_at": "2026-10-11T13:38:51.521893+00:00",
-      "url": "https://www.weinauktion.de/de/auktionen/10"
-    },
-    "11": {
-      "etag": "",
-      "fetched_at": "2026-10-11T13:38:12.070755+00:00",
-      "url": "https://www.weinauktion.de/de/auktionen/11"
-    },
-    "12": {
-      "etag": "",
-      "fetched_at": "2026-10-11T13:36:54.746103+00:00",
-      "url": "https://www.weinauktion.de/de/auktionen/12"
-    },
-    "13": {
-      "etag": "",
-      "fetched_at": "2026-10-13T19:18:35.520529+00:00",
-      "url": "https://www.weinauktion.de/de/auktionen/13"
-    },
-    "14": {
-      "etag": "",
-      "fetched_at": "2026-11-24T09:26:35.647924+00:00",
-      "url": "https://www.weinauktion.de/de/auktionen/14"
-    },
-    "15": {
-      "etag": "",
-      "fetched_at": "2026-11-24T09:24:23.388043+00:00",
-      "url": "https://www.weinauktion.de/de/auktionen/15"
-    },
     "__last_run_at__": "2026-12-01T00:45:24.167883+00:00"
   },
   "langtons": {
