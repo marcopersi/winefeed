@@ -1,3 +1,7 @@
+# pylint: disable=protected-access
+# -- protected-access: exercising orchestrate's internal _archive_dir,
+# _json_filename, _is_valid and _store_binary directly, same pattern as
+# test_classify_lots.py/test_loader_roundtrip.py.
 import io
 import json
 import os
@@ -123,10 +127,10 @@ class TestOrchestrate(unittest.TestCase):
         from ingest.models import AuctionRef, FetchResult
 
         class EmptyFetcher:
-            def discover(self, session):
+            def discover(self, session):  # pylint: disable=unused-argument
                 return [AuctionRef("x", "1", url="u")]
 
-            def fetch(self, session, ref):
+            def fetch(self, session, ref):  # pylint: disable=unused-argument
                 return FetchResult("x", "1",
                                    data={"auction": {}, "lots": []})
 
