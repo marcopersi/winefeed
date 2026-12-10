@@ -6498,8 +6498,19 @@ def _wermuth_is_already_loaded(lots, existing_by_auction):
     """True if `lots`' own (lot_no, hammer) pairs substantially overlap
     an auction already in the DB -- see
     _wermuth_existing_lots_by_auction for why this check exists
-    alongside (not instead of) the date-based one."""
-    pairs = {(lot["lot_no"], lot["hammer_price"]) for lot in lots}
+    alongside (not instead of) the date-based one.
+
+    Review finding, confirmed real: `existing_by_auction` only ever
+    holds priced (hammer_price IS NOT NULL) pairs -- an unsold lot in
+    `lots` can therefore never appear in the intersection, yet used to
+    still inflate the denominator below. A catalog with many unsold
+    lots and only a few sold ones could match every one of those sold
+    lots exactly and still fall under the 0.3 threshold purely because
+    of how many unsold lots padded `pairs`, letting a genuine duplicate
+    load. Restricting `pairs` to priced lots makes the ratio reflect
+    only what the two sides can actually agree on."""
+    pairs = {(lot["lot_no"], lot["hammer_price"]) for lot in lots
+             if lot["hammer_price"] is not None}
     if not pairs:
         return False
     best = max(

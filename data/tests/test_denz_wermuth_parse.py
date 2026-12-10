@@ -511,6 +511,22 @@ class WermuthAlreadyLoadedTest(unittest.TestCase):
         lots = [{"lot_no": "1", "hammer_price": 100.0}]
         self.assertFalse(build_db._wermuth_is_already_loaded(lots, {}))
 
+    def test_unsold_lots_do_not_dilute_the_overlap_ratio(self):
+        """Review finding, confirmed real: existing_by_auction only
+        ever holds priced pairs (its own query filters hammer_price
+        IS NOT NULL), so an unsold lot in the candidate can never
+        appear in the intersection -- it used to still inflate the
+        denominator below, so a catalog with many unsold lots and
+        only a couple of sold ones could match every one of those
+        sold lots exactly and still fall under the 0.3 threshold."""
+        lots = ([{"lot_no": "1", "hammer_price": 100.0},
+                 {"lot_no": "2", "hammer_price": 200.0}]
+                + [{"lot_no": str(n), "hammer_price": None}
+                   for n in range(3, 11)])
+        existing = {7: {("1", 100.0), ("2", 200.0)}}
+        self.assertTrue(
+            build_db._wermuth_is_already_loaded(lots, existing))
+
 
 if __name__ == "__main__":
     unittest.main()
