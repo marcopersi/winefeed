@@ -45,15 +45,10 @@ class TestWeinauktionator(unittest.TestCase):
         self.assertTrue(refs[0].url.endswith(
             "/de/info/results/xlsx/39/weinauktionator_results_39.xlsx"))
 
-    def test_fetch_returns_bytes(self):
-        f = WeinauktionatorFetcher()
-        from ingest.models import AuctionRef
-        ref = AuctionRef("weinauktionator", "39",
-                         url="https://www.weinauktionator.de/x.xlsx")
-        content = b"PK\x03\x04xlsx-bytes" + b"PK\x05\x06" + b"\x00" * 18
-        result = f.fetch(FakeSession("", content=content), ref)
-        self.assertEqual(result.content, content)
-        self.assertEqual(result.filename, "weinauktionator_results_39.xlsx")
+    # fetch() is covered by the dedicated, more thorough
+    # ingest/tests/test_weinauktionator.py (real ZIP fixtures, every
+    # validation-gap regression case) -- no fetch test duplicated
+    # here to avoid two divergent "fake XLSX bytes" fixtures.
 
 
 class TestHdh(unittest.TestCase):

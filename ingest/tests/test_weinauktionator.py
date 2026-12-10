@@ -16,15 +16,21 @@ RESULTS_HTML = (
 )
 
 
-def _real_zip():
+def _real_zip(*, with_content_types=True):
     """A real, structurally valid ZIP -- not just bytes shaped like
     one. Review finding, confirmed real: a magic-byte fixture (the
     ZIP local-file-header prefix plus an EOCD signature glued onto
     some fake bytes) can satisfy a signature-only check without ever
     being openable by zipfile, which would mask the exact gap the
-    fetcher's real validation now closes."""
+    fetcher's real validation now closes. Carries the mandatory
+    ``[Content_Types].xml`` OPC part by default -- an XLSX always has
+    one; ``with_content_types=False`` builds a structurally valid ZIP
+    that still isn't an XLSX, for the one check that needs that
+    distinction."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
+        if with_content_types:
+            zf.writestr("[Content_Types].xml", "<Types/>")
         zf.writestr("dummy.txt", "hello world")
     return buf.getvalue()
 
@@ -149,6 +155,44 @@ class TestWeinauktionator(unittest.TestCase):
         truncated = VALID_XLSX[:-3]
         self.assertIn(b"PK\x05\x06", truncated[-1024:])
         session = FakeSession({"39.xlsx": FakeResponse(content=truncated)})
+        with self.assertRaisesRegex(RuntimeError, "not a valid XLSX"):
+            f.fetch(session, ref)
+
+    def test_fetch_raises_on_a_structurally_valid_zip_that_is_not_an_xlsx(
+            self):
+        """Review finding, confirmed real and reproduced directly:
+        openpyxl.load_workbook() raises a bare KeyError ("no item
+        named '[Content_Types].xml'") for a ZIP that opens and
+        testzip()s cleanly but just isn't an XLSX package -- a THIRD
+        exception type (after BadZipFile and the ValueError below)
+        that would escape run_provider's ``except RuntimeError``
+        uncaught, aborting the whole provider run."""
+        f = WeinauktionatorFetcher()
+        ref = AuctionRef("weinauktionator", "39",
+                         url="https://example.com/39.xlsx")
+        not_an_xlsx = _real_zip(with_content_types=False)
+        session = FakeSession({"39.xlsx": FakeResponse(content=not_an_xlsx)})
+        with self.assertRaisesRegex(RuntimeError, "not a valid XLSX"):
+            f.fetch(session, ref)
+
+    def test_fetch_raises_on_xlsx_with_corrupted_member_data(self):
+        """Review finding, confirmed real and reproduced directly:
+        removing ~20 bytes from the MIDDLE of a real XLSX-shaped ZIP's
+        one member (a dropped chunk/proxy glitch, as opposed to
+        simple end-truncation) still opens without error -- the
+        corruption only surfaces on an actual read, as a bare
+        ValueError ("negative seek value"), not zipfile.BadZipFile.
+        Only zf.testzip() (which forces that read for every member)
+        catches this; the open-only check above does not."""
+        f = WeinauktionatorFetcher()
+        ref = AuctionRef("weinauktionator", "39",
+                         url="https://example.com/39.xlsx")
+        content = bytearray(VALID_XLSX)
+        lfh_idx = content.find(b"PK\x03\x04")
+        cut_at = lfh_idx + 60
+        del content[cut_at:cut_at + 20]
+        session = FakeSession(
+            {"39.xlsx": FakeResponse(content=bytes(content))})
         with self.assertRaisesRegex(RuntimeError, "not a valid XLSX"):
             f.fetch(session, ref)
 

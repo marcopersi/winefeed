@@ -11,18 +11,14 @@
   failing to render the ids that ARE currently in that window.
 - fetch: download the XLSX bytes (the actual parsing is a separate step),
   validated by actually opening them with ``zipfile`` (an XLSX IS a ZIP)
-  rather than a magic-byte heuristic. Review finding, confirmed real and
-  reproduced directly: the ``PK\x05\x06`` End Of Central Directory
-  SIGNATURE can survive truncation even when the 22-byte EOCD RECORD it
-  only begins is itself incomplete -- cutting as little as 1 byte off a
-  real, valid ZIP's end still leaves that signature within the file's
-  final 1024 bytes, so a signature-only check would still accept it, and
-  only fail much later as an uncaught ``zipfile.BadZipFile`` out of the
-  separate XLSX parsing step. Actually opening the archive (and checking
-  every member's CRC via ``testzip()``) is what the downstream parser
-  will do anyway, so this fails exactly where that would, just early
-  enough to raise a ``RuntimeError`` for this one ref instead of
-  aborting the whole provider run.
+  rather than a magic-byte heuristic, then checking every member's CRC
+  via ``testzip()`` and the presence of the mandatory
+  ``[Content_Types].xml`` OPC part -- see fetch()'s own comment for the
+  three distinct, independently reproduced corruption/mismatch shapes
+  this closes (end-truncation, mid-stream data corruption, and a
+  structurally valid ZIP that just isn't an XLSX). Any of them escaping
+  uncaught would abort the whole provider run instead of being skipped
+  as just this one ref.
 """
 import io
 import re
@@ -100,27 +96,49 @@ class WeinauktionatorFetcher:
                 f"weinauktionator/fetch({ref.auction_id}): page never "
                 f"returned a readable response (last status: {status})")
         content = resp.content
-        # Review finding, confirmed real: a magic-byte check (even a
-        # two-sided one, prefix AND an EOCD signature search) only
-        # confirms the SIGNATURE survived, not that the 22-byte EOCD
-        # RECORD it begins -- and the central directory it points
-        # to -- are themselves intact. Truncating even 1 byte off a
-        # real ZIP's end still leaves the signature within the file's
-        # final 1024 bytes (reproduced directly), so that check would
-        # still accept it, then blow up downstream in openpyxl's own
-        # parse as an uncaught zipfile.BadZipFile, aborting the whole
-        # provider run instead of being skipped as this one ref.
-        # Opening the archive reads and validates the EOCD record and
-        # central directory, which is enough to catch that truncation
-        # -- deliberately NOT testzip() on top: that fully decompresses
-        # every member, duplicating the one real decompression pass
-        # data/orchestrate.py's own XLSX parse already does moments
-        # later for no confirmed benefit (no truncation case needs it;
-        # a corrupt-but-complete member would surface there instead).
+        # Review findings, both confirmed real and reproduced directly:
+        # 1) A magic-byte check (even a two-sided one, prefix AND an
+        #    EOCD signature search) only confirms the SIGNATURE
+        #    survived, not that the 22-byte EOCD RECORD it begins --
+        #    and the central directory it points to -- are themselves
+        #    intact. Truncating even 1 byte off a real ZIP's end still
+        #    leaves the signature within the file's final 1024 bytes.
+        #    Opening the archive (zipfile.ZipFile's constructor) reads
+        #    and validates the EOCD record and central directory,
+        #    which catches that.
+        # 2) Opening the archive alone does NOT verify member data is
+        #    intact: a real XLSX-shaped ZIP with ~20 bytes removed
+        #    from the MIDDLE of its one member's compressed data (a
+        #    dropped chunk/proxy glitch, as opposed to end-truncation)
+        #    still opens without error -- the corruption only surfaces
+        #    on an actual read, as a bare ValueError ("negative seek
+        #    value"), not even zipfile.BadZipFile. zf.testzip() forces
+        #    that same read for every member up front, but can itself
+        #    raise that same bare ValueError rather than returning a
+        #    bad name (confirmed: Python's zipfile doesn't catch every
+        #    corruption shape internally) -- hence the broad except
+        #    tuple below, not just BadZipFile.
+        # 3) A structurally valid ZIP that isn't an XLSX at all (e.g.
+        #    some other archive) passes both of the above but fails
+        #    downstream in openpyxl as an uncaught KeyError ("no item
+        #    named '[Content_Types].xml'"), a THIRD exception type
+        #    neither zipfile check raises on its own -- checking for
+        #    that mandatory OPC part here closes that gap too.
+        # Any of these escaping as a non-RuntimeError would abort the
+        # whole provider run (data/orchestrate.py's run_provider only
+        # catches RuntimeError around fetch()) instead of being
+        # skipped as just this one ref.
         try:
-            with zipfile.ZipFile(io.BytesIO(content)):
-                pass
-        except zipfile.BadZipFile as exc:
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                if "[Content_Types].xml" not in zf.namelist():
+                    raise zipfile.BadZipFile(
+                        "missing [Content_Types].xml -- not an XLSX "
+                        "package")
+                bad_name = zf.testzip()
+                if bad_name is not None:
+                    raise zipfile.BadZipFile(
+                        f"corrupt member: {bad_name}")
+        except (zipfile.BadZipFile, EOFError, OSError, ValueError) as exc:
             raise RuntimeError(
                 f"weinauktionator/fetch({ref.auction_id}): response for "
                 f"{ref.url} is not a valid XLSX/ZIP file "
