@@ -1,6 +1,7 @@
 import datetime
 import json
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.brentwoodwine import (
     BrentwoodwineFetcher, NV_SENTINEL, _desc_fields, _dimensions_dl,
@@ -192,8 +193,9 @@ class MapLotTest(unittest.TestCase):
 
 
 class FakeResponse:
-    def __init__(self, text):
+    def __init__(self, text, status_code=200):
         self.text = text
+        self.status_code = status_code
 
 
 class FakeSession:
@@ -204,6 +206,34 @@ class FakeSession:
     def get(self, url, timeout=30):  # pylint: disable=unused-argument
         self.requested.append(url)
         return FakeResponse(self.pages.get(url, _page({})))
+
+
+class AlwaysFailsSession:
+    """Every GET comes back with a non-200 status."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, url, timeout=30):  # pylint: disable=unused-argument
+        self.calls += 1
+        return FakeResponse("", status_code=503)
+
+
+class RaisesThenSucceedsSession:
+    """Fails (by raising) the first ``n_failures`` calls, then delegates
+    to a real FakeSession -- simulates a transient network error rather
+    than an HTTP error status."""
+
+    def __init__(self, n_failures, real_session):
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.calls = 0
+
+    def get(self, url, timeout=30):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            raise ConnectionError("simulated transient failure")
+        return self.real_session.get(url, timeout=timeout)
 
 
 def _auction_summary(row_id, title, time_start):
@@ -344,6 +374,60 @@ class FetchTest(unittest.TestCase):
         ref = AuctionRef(provider="brentwoodwine", auction_id="4-X", url=url)
         result = f.fetch(FakeSession(pages), ref)
         self.assertEqual(len(result.data["lots"]), 2)
+
+    @patch("ingest.fetchers.brentwoodwine.time.sleep")
+    def test_raises_when_a_page_is_persistently_unreadable(
+            self, _mock_sleep):
+        url = "https://auctions.brentwoodwine.com/auctions/4-X/slug"
+        ref = AuctionRef(provider="brentwoodwine", auction_id="4-X", url=url)
+        f = BrentwoodwineFetcher()
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.brentwoodwine.time.sleep")
+    def test_fetch_recovers_from_a_transient_failure(self, _mock_sleep):
+        url = "https://auctions.brentwoodwine.com/auctions/4-X/slug"
+        auction = {"row_id": "4-X", "title": "X", "currency_code": "USD",
+                  "effective_end_time": "2020-01-01T00:00:00Z",
+                  "location_name": None}
+        real = FakeSession({
+            url: _page({"auction": auction, "lots": {"result_page": [
+                _auction_lot("4-L1", 1)]}}),
+            url + "?page=2": _page({"auction": auction,
+                                    "lots": {"result_page": []}}),
+        })
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        f = BrentwoodwineFetcher()
+        ref = AuctionRef(provider="brentwoodwine", auction_id="4-X", url=url)
+        result = f.fetch(session, ref)
+        self.assertEqual(len(result.data["lots"]), 1)
+
+
+class DiscoverRetryTest(unittest.TestCase):
+    @patch("ingest.fetchers.brentwoodwine.time.sleep")
+    def test_raises_when_a_page_is_persistently_unreadable(
+            self, _mock_sleep):
+        f = BrentwoodwineFetcher(cutoff_days=None)
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.brentwoodwine.time.sleep")
+    def test_discover_recovers_from_a_transient_failure(self, _mock_sleep):
+        base = "https://auctions.brentwoodwine.com/auctions/past?page="
+        real = FakeSession({
+            base + "1": _page({"auctions": {"result_page": [
+                _auction_summary("4-A", "A", "2026-11-20T00:00:00Z"),
+            ]}}),
+            base + "2": _page({"auctions": {"result_page": []}}),
+        })
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        f = BrentwoodwineFetcher(cutoff_days=None)
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["4-A"])
 
 
 if __name__ == "__main__":

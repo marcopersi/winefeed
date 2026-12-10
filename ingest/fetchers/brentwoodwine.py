@@ -68,6 +68,7 @@ fetched ``sold_price`` matched exactly what a logged-in browser displayed as
 """
 import datetime
 import re
+import time
 
 from ._auction_mobility import extract_viewvars as _extract_viewvars
 from ._auction_mobility import parse_dt as _parse_dt
@@ -81,6 +82,28 @@ BASE_URL = "https://auctions.brentwoodwine.com"
 DEFAULT_CUTOFF_DAYS = 60
 # Confirmed real (2026-11-28): the platform's own NV/non-vintage sentinel.
 NV_SENTINEL = 1001
+# Neither discover() nor fetch() checked the response status or
+# retried a transient failure before handing the body to
+# extract_viewvars() -- a non-200 response already fails loud (no
+# "viewVars = {" marker, so extract_viewvars() returns None and the
+# existing RuntimeError fires), but with no retry at all, so even a
+# single transient blip aborted the whole run for this page instead of
+# recovering immediately.
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url, timeout=30)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 _DESC_FIELD_RE = re.compile(r"<b>([^<]+)</b>:\s*([^<]*)")
 _YEAR_RE = re.compile(r"(1[5-9]\d{2}|20\d{2})")
@@ -123,8 +146,13 @@ class BrentwoodwineFetcher:
         refs = []
         page = 1
         while True:
-            resp = session.get(f"{BASE_URL}/auctions/past?page={page}",
-                               timeout=30)
+            url = f"{BASE_URL}/auctions/past?page={page}"
+            resp = _get_retrying(session, url)
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                raise RuntimeError(
+                    f"brentwoodwine: {url} never returned a readable "
+                    f"response (last status: "
+                    f"{getattr(resp, 'status_code', None)})")
             vv = _extract_viewvars(resp.text)
             if vv is None:
                 raise RuntimeError(
@@ -166,7 +194,12 @@ class BrentwoodwineFetcher:
         page = 1
         while True:
             url = ref.url + (f"?page={page}" if page > 1 else "")
-            resp = session.get(url, timeout=30)
+            resp = _get_retrying(session, url)
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                raise RuntimeError(
+                    f"brentwoodwine/{ref.auction_id}: {url} never "
+                    f"returned a readable response (last status: "
+                    f"{getattr(resp, 'status_code', None)})")
             vv = _extract_viewvars(resp.text)
             if vv is None:
                 raise RuntimeError(
