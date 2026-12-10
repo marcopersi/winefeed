@@ -287,16 +287,6 @@ class WinebarrelFetcher:
         end_match = _END_OFFSET.search(first)
         end_offset = int(end_match.group(1)) if end_match else None
         ids = _AUCTION_ID.findall(first)
-        if end_offset is None and len(ids) >= PAGE_SIZE:
-            # A full page with no known end to bound anything against --
-            # silently stopping at the first short/unreadable page past
-            # it would be exactly the original bug. A SHORT first page
-            # with no Ende link is fine: the whole archive just fits on
-            # one page and there is nothing to paginate.
-            raise RuntimeError(
-                "winebarrel/discover: start=0 returned a full page but "
-                "no 'Ende' pagination link -- cannot safely bound "
-                "discovery; investigate a possible markup change")
         if not ids:
             # Review finding, confirmed real: _retry_page already
             # retries start=0 on a non-200/raised failure, but unlike
@@ -342,6 +332,25 @@ class WinebarrelFetcher:
                     "no 'Ende' pagination link, even one item at a time "
                     "-- investigate before assuming the archive is "
                     "genuinely empty")
+        if end_offset is None and len(ids) >= PAGE_SIZE:
+            # Review finding, confirmed real: this check used to run
+            # BEFORE the one-by-one recovery above, against the
+            # pre-recovery (always empty, in that branch) `ids` --
+            # so a first page that recovered a FULL PAGE_SIZE's worth
+            # of ids one at a time, still with no Ende link, sailed
+            # straight past this guard. That is exactly the
+            # unbounded-pagination shape this check exists to catch
+            # (see the module docstring on pages past a known end
+            # repeating their trailing ids forever instead of ever
+            # going empty) -- running it AFTER recovery, against
+            # whichever `ids` the rest of this function will actually
+            # use, closes that gap. A SHORT recovered page with no
+            # Ende link is still fine: the whole archive just fits on
+            # what was recovered, nothing to paginate.
+            raise RuntimeError(
+                "winebarrel/discover: start=0 returned a full page but "
+                "no 'Ende' pagination link -- cannot safely bound "
+                "discovery; investigate a possible markup change")
 
         refs = []
         seen_ids = set()
