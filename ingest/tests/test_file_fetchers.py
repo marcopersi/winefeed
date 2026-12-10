@@ -17,9 +17,10 @@ HDH_ARCHIVES_HTML = """
 
 
 class FakeResponse:
-    def __init__(self, text="", content=b""):
+    def __init__(self, text="", content=b"", status_code=200):
         self.text = text
         self.content = content
+        self.status_code = status_code
 
     def raise_for_status(self):
         return None
@@ -31,7 +32,7 @@ class FakeSession:
         self._content = content
         self.urls = []
 
-    def get(self, url):
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
         self.urls.append(url)
         return FakeResponse(self._text, self._content)
 
@@ -66,8 +67,9 @@ class TestHdh(unittest.TestCase):
         from ingest.models import AuctionRef
         ref = AuctionRef("hdh", "2609",
                          url="https://hdhauctions.com/x.pdf")
-        result = f.fetch(FakeSession(""), ref)
-        self.assertEqual(result.content, b"xlsx-bytes")
+        result = f.fetch(
+            FakeSession("", content=b"%PDF-fake\r\n%%EOF"), ref)
+        self.assertEqual(result.content, b"%PDF-fake\r\n%%EOF")
         self.assertEqual(result.filename, "2609_results.pdf")
 
 
