@@ -297,28 +297,38 @@ class WinebarrelFetcher:
                 "winebarrel/discover: start=0 returned a full page but "
                 "no 'Ende' pagination link -- cannot safely bound "
                 "discovery; investigate a possible markup change")
-        if not ids and end_offset is not None:
+        if not ids:
             # Review finding, confirmed real: _retry_page already
             # retries start=0 on a non-200/raised failure, but unlike
             # every later page (_fetch_page_ids), it never got the
             # one-by-one recovery for a 200 response that simply
-            # rendered zero items despite a KNOWN nonempty listing (the
-            # Ende link itself says otherwise) -- the exact same shape
+            # rendered zero items -- the exact same shape
             # _fetch_page_ids already recovers for every other page.
             # Nothing has been discovered yet here, so recovering it
             # the same way, and raising if that too comes up empty, is
-            # both safe and necessary -- same reasoning as the two
-            # raises just above, not a new risk.
+            # both safe and necessary -- same reasoning as the raise
+            # just above, not a new risk.
             #
-            # Deliberately not "end_offset > 0": end_offset==0 is
-            # ITSELF the known-nonempty signal (the Ende link asserts
-            # the archive's last populated page IS page 0), so an
-            # empty read right then is exactly as anomalous as at any
-            # other known end_offset -- a stricter bound here used to
-            # skip this whole recovery/raise path for that one case,
-            # silently returning zero refs for the entire archive.
+            # Deliberately not gated on end_offset being known (a
+            # second review finding, confirmed real): a zero-id,
+            # non-full first page with NO Ende link at all used to
+            # fall through every guard here untouched, silently
+            # returning [] for the whole archive -- indistinguishable
+            # from a block/maintenance page or a transient glitch that
+            # happens to omit the pagination control too. end_offset
+            # being known only changes which error message applies
+            # below, not whether recovery is attempted.
+            #
+            # Deliberately not "end_offset > 0" either: end_offset==0
+            # is ITSELF the known-nonempty signal (the Ende link
+            # asserts the archive's last populated page IS page 0), so
+            # an empty read right then is exactly as anomalous as at
+            # any other known end_offset -- a stricter bound here used
+            # to skip this whole recovery/raise path for that one
+            # case, silently returning zero refs for the entire
+            # archive.
             ids = self._fetch_page_one_by_one(0)
-            if not ids:
+            if not ids and end_offset is not None:
                 raise RuntimeError(
                     "winebarrel/discover: start=0 has a known nonempty "
                     f"listing (Ende link advertises up to "
@@ -326,6 +336,12 @@ class WinebarrelFetcher:
                     "even one at a time -- investigate before assuming "
                     "there is genuinely nothing at the very start of "
                     "the archive")
+            if not ids:
+                raise RuntimeError(
+                    "winebarrel/discover: start=0 returned zero ids and "
+                    "no 'Ende' pagination link, even one item at a time "
+                    "-- investigate before assuming the archive is "
+                    "genuinely empty")
 
         refs = []
         seen_ids = set()
@@ -347,8 +363,20 @@ class WinebarrelFetcher:
                     refs.append(AuctionRef(
                         provider=self.provider, auction_id=aid,
                         url=f"{BASE_URL}{LIST_PATH}/auction/{aid}"))
-            if (end_offset is not None and start <= end_offset
-                    and len(ids) < PAGE_SIZE):
+            # Review finding, confirmed real: `start <= end_offset` here
+            # (as opposed to `<`) made the LISTING'S OWN LAST PAGE a
+            # permanent, every-healthy-run false positive -- a partial
+            # final page (fewer than PAGE_SIZE ids) is the normal,
+            # expected shape of pagination whenever the archive's total
+            # isn't an exact multiple of PAGE_SIZE, not an anomaly.
+            # `start < end_offset` restores "short below the known end"
+            # as the actual anomaly; `not ids` is kept unconditionally
+            # (even AT end_offset) because a completely empty result
+            # right at the known-nonempty last page -- surviving even
+            # _fetch_page_ids's own one-by-one recovery -- is still as
+            # anomalous there as anywhere else, just not merely "short".
+            if (end_offset is not None and len(ids) < PAGE_SIZE
+                    and (start < end_offset or not ids)):
                 shortfalls.append((start, len(ids)))
             # Bounds the loop even if a later run can read straight past
             # this point: once we've processed the page the listing's
