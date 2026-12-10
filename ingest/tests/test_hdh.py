@@ -41,8 +41,31 @@ class FakeSession:
 
 
 class AlwaysFails:
+    def __init__(self):
+        self.calls = 0
+
     def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        self.calls += 1
         return FakeResponse("", status_code=500)
+
+
+class FlakyThenSucceeds:
+    """Fails (non-200, or raises) a fixed number of times, then returns
+    the given good response -- for exercising _get_retrying's actual
+    recovery path, not just its final-failure one."""
+    def __init__(self, n_failures, good_response, raises=False):
+        self.n_failures = n_failures
+        self.good_response = good_response
+        self.raises = raises
+        self.calls = 0
+
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            if self.raises:
+                raise ConnectionError("simulated transient failure")
+            return FakeResponse("", status_code=503)
+        return self.good_response
 
 
 class TestHdh(unittest.TestCase):
@@ -60,9 +83,30 @@ class TestHdh(unittest.TestCase):
     @_patched_sleep
     def test_discover_raises_when_the_page_is_unreadable(self, _mock_sleep):
         f = HdhFetcher()
+        session = AlwaysFails()
         with self.assertRaisesRegex(RuntimeError, "never returned a "
                                                     "readable response"):
-            f.discover(AlwaysFails())
+            f.discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @_patched_sleep
+    def test_discover_recovers_from_a_transient_non_200(self, _mock_sleep):
+        session = FlakyThenSucceeds(
+            2, FakeResponse(ARCHIVE_HTML))
+        f = HdhFetcher()
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["2611", "2609"])
+        self.assertEqual(session.calls, 3)
+
+    @_patched_sleep
+    def test_discover_recovers_from_the_underlying_call_raising(
+            self, _mock_sleep):
+        session = FlakyThenSucceeds(
+            1, FakeResponse(ARCHIVE_HTML), raises=True)
+        f = HdhFetcher()
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["2611", "2609"])
+        self.assertEqual(session.calls, 2)
 
     def test_discover_raises_when_no_links_are_found(self):
         """A block/challenge page or a markup change would otherwise
@@ -88,9 +132,20 @@ class TestHdh(unittest.TestCase):
     def test_fetch_raises_when_the_page_is_unreadable(self, _mock_sleep):
         f = HdhFetcher()
         ref = AuctionRef("hdh", "2611", url="https://example.com/2611.pdf")
+        session = AlwaysFails()
         with self.assertRaisesRegex(RuntimeError, "never returned a "
                                                     "readable response"):
-            f.fetch(AlwaysFails(), ref)
+            f.fetch(session, ref)
+        self.assertEqual(session.calls, 3)
+
+    @_patched_sleep
+    def test_fetch_recovers_from_a_transient_non_200(self, _mock_sleep):
+        f = HdhFetcher()
+        ref = AuctionRef("hdh", "2611", url="https://example.com/2611.pdf")
+        session = FlakyThenSucceeds(2, FakeResponse(content=VALID_PDF))
+        result = f.fetch(session, ref)
+        self.assertEqual(result.content, VALID_PDF)
+        self.assertEqual(session.calls, 3)
 
     def test_fetch_raises_on_non_pdf_content(self):
         """Confirmed live: a block page or truncated download would

@@ -187,6 +187,39 @@ class TestLangtons(unittest.TestCase):
         self.assertEqual(len(result.data["lots"]), 25)
         self.assertEqual(calls["offset=20"], 2)
 
+    def test_fetch_continues_pagination_after_a_mid_run_recovery(self):
+        """The existing transient-empty-page test only covers recovery
+        landing on the LAST page (a 5-lot partial that ends the run
+        right there) -- this covers recovery landing MID-pagination: a
+        full (20-lot) page recovers after the retry, and the loop must
+        still go on to fetch the next offset afterward instead of
+        stopping as if the recovered page were the end."""
+        f = LangtonsFetcher()
+        ref = AuctionRef("langtons", "8212",
+                         url="https://x/Auction-ShowDetails?id=8212"
+                             "&name=F27UR014&clearSearch=true&isAjax=true",
+                         title="04 SUN: Unreserved")
+        calls = {"offset=20": 0}
+
+        class FlakyFullPageThenMore:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                if "offset=0" in url:
+                    return FakeResponse(_lots_page(20, start=1))
+                if "offset=20" in url:
+                    calls["offset=20"] += 1
+                    if calls["offset=20"] == 1:
+                        return FakeResponse("")
+                    return FakeResponse(_lots_page(20, start=21))
+                if "offset=40" in url:
+                    return FakeResponse(_lots_page(5, start=41))
+                raise AssertionError(f"unexpected url {url}")
+
+        result = f.fetch(FlakyFullPageThenMore(), ref)
+        self.assertEqual(len(result.data["lots"]), 45)
+        self.assertEqual(calls["offset=20"], 2)
+        self.assertEqual(
+            [lot["lot"] for lot in result.data["lots"]][-1], "45")
+
     def test_fetch_raises_when_a_page_repeats_the_one_before_it(self):
         """If the server ignores the offset parameter, every page
         after the first would be identical to it -- without this
