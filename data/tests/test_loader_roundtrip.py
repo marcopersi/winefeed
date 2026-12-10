@@ -10,6 +10,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import build_db
 import build_wines
@@ -1016,6 +1017,70 @@ class TestLoaderRoundtrip(unittest.TestCase):
         self.assertGreater(
             build_db._koppe_has_lot_no(first_lot_missing_it),
             build_db._koppe_has_lot_no(no_lot_no_at_all))
+
+    def test_wermuth_catalog_loop_skips_a_sale_already_loaded_under_a_different_wz(
+            self):
+        """Review finding, confirmed real: the catalog+HTML loop of
+        load_denz_wermuth never ran its own candidate past
+        _wermuth_is_already_loaded at all -- only the result-PDF loop
+        did. The date-based check alone misses a sale re-filed under a
+        mismatched WZ number with a DIFFERENT resolved date (exactly
+        the case _wermuth_is_already_loaded exists for): here WZ-100's
+        self-contained result PDF and WZ-200's separate catalog+HTML
+        pair describe the SAME lot (same lot_no, same hammer price)
+        under two different WZ numbers and two different filename
+        dates -- without the content-based check, WZ-200 would still
+        load as a second, duplicate auction for the same real sale."""
+        with tempfile.TemporaryDirectory() as d:
+            year_dir = os.path.join(d, "Denz", "2018")
+            os.makedirs(year_dir, exist_ok=True)
+            result_pdf = os.path.join(
+                year_dir, "WZ-100_01012018_Resultate.pdf")
+            catalog_pdf = os.path.join(
+                year_dir, "WZ-200_02022018_Katalog.pdf")
+            result_html = os.path.join(
+                year_dir, "WZ-200_02022018_Resultate.html")
+            with open(result_pdf, "wb") as fh:
+                fh.write(b"%PDF-fake")
+            with open(catalog_pdf, "wb") as fh:
+                fh.write(b"%PDF-fake-2")
+            with open(result_html, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "<table><tr><th>Lot</th><th>Preis</th><th>Menge</th>"
+                    "<th>Total</th></tr>"
+                    "<tr><td>1</td><td>500.00</td><td>1</td>"
+                    "<td>500.00</td></tr></table>")
+            pdf_texts = {
+                result_pdf: (
+                    "     1 Château Sociando Mallet      1 Dutzend "
+                    "Flaschen, 1995, 6er OHK   pro Dz.   Sfr. 480-600"
+                    "     SFr.     500.00\n"),
+                catalog_pdf: (
+                    " Château Sociando Mallet\n"
+                    " AC/MC, Bordeaux\n"
+                    " 1 1 Dutzend Flaschen, 1995, OHK pro Dz. "
+                    "Sfr. 480-600\n"),
+            }
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old_archive = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                with patch("build_db._wermuth_pdf_text",
+                           side_effect=lambda p: pdf_texts[p]), \
+                        patch("build_db._wermuth_pdf_text_raw",
+                              side_effect=lambda p: pdf_texts[p]):
+                    build_db.load_denz_wermuth(builder, None)
+            finally:
+                build_db.ARCHIVE = old_archive
+            conn.commit()
+            auction_count = conn.execute(
+                "SELECT COUNT(*) FROM auctions WHERE provider_id = "
+                "(SELECT id FROM providers WHERE name = 'wermuth-sa')"
+            ).fetchone()[0]
+            conn.close()
+        self.assertEqual(auction_count, 1)
 
     def test_whiskyauction(self):
         data = {"auction": {"id": "198", "name": "June 2026 - Fine & "
