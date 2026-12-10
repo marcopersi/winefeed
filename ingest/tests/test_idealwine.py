@@ -242,6 +242,32 @@ class TestIdealwine(unittest.TestCase):
         self.assertEqual(session.calls, 3)
 
     @patch("ingest.fetchers.idealwine.time.sleep")
+    def test_fetch_raises_with_the_transport_exception_preserved(
+            self, _mock_sleep):
+        # Review finding: discarding the transport exception on every
+        # exhausted attempt left all such failures indistinguishable in
+        # the logs ("last status: None") -- a timeout, a DNS failure and
+        # a TLS error all looked the same. The final exception's message
+        # must survive into the raised error, and as its __cause__.
+        f = IdealwineFetcher(build_id="b1")
+        ref = AuctionRef(
+            provider="idealwine", auction_id="112168-2023",
+            url="https://www.idealwine.com/_next/data/b1/de/"
+                "kaufen-ein-wein/2802611-morgon-cote-du-py.json",
+            title="Morgon Côte du Py", date="2023",
+            meta={"product_id": 112168, "vintage": 2023,
+                  "product_variant_id": 2802611})
+
+        class AlwaysRaisesSession:
+            def get(self, url, **kwargs):  # pylint: disable=unused-argument
+                raise TimeoutError("connect timed out after 10s")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            f.fetch(AlwaysRaisesSession(), ref)
+        self.assertIn("connect timed out after 10s", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
+    @patch("ingest.fetchers.idealwine.time.sleep")
     def test_fetch_recovers_from_a_transient_page_failure(self, _mock_sleep):
         f = IdealwineFetcher(build_id="b1")
         ref = AuctionRef(

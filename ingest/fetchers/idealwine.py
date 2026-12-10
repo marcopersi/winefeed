@@ -81,16 +81,30 @@ _MAX_RETRIES = 3
 
 
 def _get_retrying(session, url, headers=None):
+    """Returns the response on success (including a non-200 one, left for
+    the caller's own status check) or raises RuntimeError -- with the
+    final transport exception as its cause -- once every attempt raised.
+    Review finding: silently discarding that exception left every
+    exhausted-by-exceptions failure indistinguishable in the logs
+    ("last status: None"), losing the timeout/DNS/TLS diagnostics a
+    bare status code can't carry."""
     resp = None
+    last_exc = None
     for attempt in range(_MAX_RETRIES):
         try:
             resp = session.get(url, headers=headers)
+            last_exc = None
             if getattr(resp, "status_code", 200) == 200:
                 return resp
-        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             resp = None
+            last_exc = exc
         if attempt < _MAX_RETRIES - 1:
             time.sleep(2 ** attempt)
+    if last_exc is not None:
+        raise RuntimeError(
+            f"idealwine: {url} never returned a readable response "
+            f"({last_exc})") from last_exc
     return resp
 
 
