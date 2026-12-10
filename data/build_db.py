@@ -6162,7 +6162,15 @@ _WERMUTH_RAW_DUTZEND_FRACTION_RE = re.compile(
 _WERMUTH_RAW_QTY_UNIT_RE = re.compile(
     r"(\d+)\s*(?:(\d+)/(\d+)[\s-])?(" + _WERMUTH_UNIT_PAT + r")\b",
     re.IGNORECASE)
-_WERMUTH_RAW_VINTAGE_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
+# Review finding: confirmed real, legitimate pre-1900 vintages (old
+# cognac/armagnac lots, VinoImporter/validatedOutput/output_WermuthSA_
+# 14032015.csv:408-412 -- 1830, 1836 (x2), 1842, 1848) were silently
+# lost entirely with a 19xx/20xx-only pattern (no match at all, not a
+# wrong one) -- and, worse, a genuinely mixed-vintage lot naming BOTH
+# an 18xx and a 19xx/20xx year (e.g. "1890, 1900") looked like a single
+# unambiguous vintage below, since only the second year was ever seen
+# by this pattern at all.
+_WERMUTH_RAW_VINTAGE_RE = re.compile(r"\b(18\d{2}|19\d{2}|20\d{2})\b")
 _WERMUTH_RAW_OHK_RE = re.compile(r"\b(OHK|OC|MS)\b", re.IGNORECASE)
 
 
@@ -6200,15 +6208,33 @@ def _wermuth_raw_lot_blocks(text, wz):
         if (not line or _WERMUTH_SKIP_LINE.search(line)
                 or _WERMUTH_RAW_PAGE_HEADER_RE.search(line)):
             continue
-        candidate = prefix_re.sub("", line, count=1) if uses_prefix else line
+        if uses_prefix:
+            candidate, n_subs = prefix_re.subn("", line, count=1)
+            # Review finding: a continuation line with no prefix of its
+            # own (e.g. a wrapped "6 Flaschen, ..." quantity line) was
+            # left UNCHANGED by prefix_re.sub, then still matched the
+            # bare-digit lot-start regex below as if it carried a real
+            # lot number -- the unit-word guard that would normally
+            # catch it was (deliberately, for the OTHER branch) disabled
+            # whenever uses_prefix is true. Confirmed real: this
+            # advances `expected` past several genuine lot numbers,
+            # which then fail the forward-gap check and get swallowed
+            # into the wrong block. A file-wide "every lot line carries
+            # the prefix" convention means a line that doesn't is never
+            # a real lot start, full stop -- require it here instead of
+            # falling through to the generic digit match.
+            if n_subs == 0:
+                continue
+        else:
+            candidate = line
+            if _WERMUTH_RAW_UNIT_WORD_RE.match(candidate):
+                continue
         # Not "\s+\S": a lot that repeats the exact same wine as the
         # one above it sometimes prints with NO wine name at all on its
         # own line ("265 257" alone, the name resuming on the next
         # physical line) -- a real "ditto" row, not a miss.
         m = re.match(r"^(\d+)(?:\s+(\S.*)|\s*$)", candidate)
         if not m:
-            continue
-        if not uses_prefix and _WERMUTH_RAW_UNIT_WORD_RE.match(candidate):
             continue
         lot_no = int(m.group(1))
         if 0 <= lot_no - expected <= 20:
@@ -6446,6 +6472,14 @@ def _wermuth_is_already_loaded(lots, existing_by_auction):
     return best / len(pairs) >= 0.3
 
 
+def _wermuth_record_existing(existing_by_auction, a_id, lot_no, hammer):
+    """Keeps existing_by_auction current as load_denz_wermuth inserts
+    new auctions, so a later candidate compared against it in the SAME
+    call sees this one too -- see the call sites below for why."""
+    if hammer is not None:
+        existing_by_auction[a_id].add((lot_no, hammer))
+
+
 def load_denz_wermuth(b, limit):
     covered_dates = _wermuth_xlsx_dates(b.conn)  # all wermuth-sa dates so far
     existing_by_auction = _wermuth_existing_lots_by_auction(b.conn)
@@ -6548,6 +6582,16 @@ def load_denz_wermuth(b, limit):
                 seen_lots.add(lot["lot_no"])
                 b.add_lot(a_id, {**lot, "price_basis": "HAMMER",
                                  "currency": "CHF", "sold": 1})
+                # Review finding: existing_by_auction was a snapshot
+                # taken once before this loop started and never updated
+                # -- two differently-exported files for the SAME real
+                # sale, filed under different (unresolved or mismatched)
+                # WZ numbers, would both load in the same call, since
+                # the second one's _wermuth_is_already_loaded check
+                # below only ever saw the DB's state from BEFORE this
+                # call, not this call's own just-inserted lots.
+                _wermuth_record_existing(existing_by_auction, a_id,
+                                         lot["lot_no"], lot.get("hammer_price"))
             n += 1
             if limit and n >= limit:
                 return
@@ -6594,6 +6638,11 @@ def load_denz_wermuth(b, limit):
                     "price_basis": "HAMMER" if hammer else "UNKNOWN",
                     "currency": "CHF", "sold": 1 if hammer else 0,
                 })
+                # Same staleness fix as the result-PDF loop above --
+                # keeps existing_by_auction current for any later
+                # candidate compared against it in this same call.
+                if hammer is not None:
+                    existing_by_auction[a_id].add((lot["lot_no"], hammer))
             n += 1
             if limit and n >= limit:
                 return

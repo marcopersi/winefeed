@@ -346,6 +346,26 @@ class WermuthRawLotBlocksTest(unittest.TestCase):
         lots = list(build_db._wermuth_parse_result_pdf_v2(text, "1"))
         self.assertEqual([lot["lot_no"] for lot in lots], ["1", "2"])
 
+    def test_prefixed_file_rejects_an_unprefixed_continuation_line(self):
+        """Review finding, confirmed real: in a prefixed file, a wrapped
+        continuation line with no prefix of its own (e.g. a quantity
+        line like "6 Flaschen, ...") used to be left unchanged by
+        prefix_re.sub, then still matched the bare-digit lot-start
+        regex as if "6" were a real lot number -- the unit-word guard
+        that would normally catch this is (correctly, for the OTHER
+        branch) disabled whenever the file uses a prefix. That falsely
+        advanced `expected` past the real next lot (2), which then
+        failed the forward-gap check and got swallowed into the wrong
+        block instead of starting its own."""
+        text = ("297 1 Château Lafite, AC/MC, Pauillac\n"
+                "1er grand cru classé\n"
+                "6 Flaschen, 1988, OHK pro Lot CHF 4800-6000 4'400.00 CHF\n"
+                "297 2 Château Latour, AC/MC, Pauillac, 1er grand cru "
+                "classé 1 Dutzend Flaschen, 1988, OHK pro Dz. CHF "
+                "4200-5400 4'000.00 CHF")
+        blocks = build_db._wermuth_raw_lot_blocks(text, "297")
+        self.assertEqual([lot_no for lot_no, _ in blocks], ["1", "2"])
+
     def test_swallowed_start_is_dropped_not_misattributed(self):
         """Two complete prices in one block means a lot start inside it
         was missed -- the block must be dropped rather than risk
@@ -423,6 +443,31 @@ class WermuthParseRawTailTest(unittest.TestCase):
                 "Wine 3 Flaschen, 2004 (1), 2005 (1) 2006 (1) pro Lot "
                 "CHF 300-400 350.00 CHF"))
         self.assertEqual(qty, 3)
+        self.assertIsNone(vintage)
+
+    def test_pre_1900_vintage_is_recognised(self):
+        """Review finding, confirmed real: old cognac/armagnac lots
+        with pre-1900 vintages (VinoImporter/validatedOutput/
+        output_WermuthSA_14032015.csv:408-412 -- 1830, 1836, 1842,
+        1848) were silently lost entirely by a 19xx/20xx-only
+        pattern."""
+        (_desc, qty, _dl, vintage, _ohk, *_rest) = (
+            build_db._wermuth_parse_raw_tail(
+                "Cognac Grande Champagne 1 Flasche, 1830 pro Lot "
+                "CHF 1200-2500 1400.00 CHF"))
+        self.assertEqual(qty, 1)
+        self.assertEqual(vintage, 1830)
+
+    def test_mixed_pre_and_post_1900_vintage_leaves_vintage_unset(self):
+        """Review finding, confirmed real: a genuinely mixed-vintage lot
+        naming both an 18xx and a 19xx/20xx year used to look like a
+        single unambiguous vintage, since only the second year was
+        ever recognised by the old 19xx/20xx-only pattern at all."""
+        (_desc, qty, _dl, vintage, _ohk, *_rest) = (
+            build_db._wermuth_parse_raw_tail(
+                "Wine 2 Flaschen, 1890 (1), 1900 (1) pro Lot "
+                "CHF 300-400 350.00 CHF"))
+        self.assertEqual(qty, 2)
         self.assertIsNone(vintage)
 
     def test_dutzend_fraction_is_a_dozen_half_bottles(self):
