@@ -187,6 +187,43 @@ class TestMunichWineCompany(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             f.fetch(_FailedWines(), ref)
 
+    def test_discover_raises_when_the_success_field_is_missing(self):
+        # Review finding: an HTTP-200 JSON error body with no "success"
+        # field at all (e.g. {"message": "Internal server error"})
+        # used to fall through to the same `return []` as the
+        # legitimate explicit {"success": false} "no live auction"
+        # state, silently reporting success on an actual API error.
+        f = MunichWineCompanyFetcher()
+        session = FakeSession()
+        session.get = lambda url: FakeResponse(
+            {"message": "Internal server error"})
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+
+    def test_discover_still_returns_empty_on_explicit_success_false(self):
+        # The legitimate empty state (confirmed real: ?aftersale=1 on an
+        # old id still returns {"success": false}) must keep working.
+        f = MunichWineCompanyFetcher()
+        session = FakeSession()
+        session.get = lambda url: FakeResponse({"success": False})
+        self.assertEqual(f.discover(session), [])
+
+    def test_fetch_raises_when_the_success_field_is_missing(self):
+        real = FakeSession()
+
+        class _NoSuccessField:
+            def get(self, url):
+                if "/wines" in url:
+                    return FakeResponse({"items": []})
+                return real.get(url)
+
+        f = MunichWineCompanyFetcher()
+        ref = AuctionRef("munich-wine-company", "340",
+                         url="https://cms.munichwinecompany.eu/api/"
+                             "auctions/340/wines?all=1")
+        with self.assertRaises(RuntimeError):
+            f.fetch(_NoSuccessField(), ref)
+
 
 if __name__ == "__main__":
     unittest.main()
