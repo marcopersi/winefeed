@@ -25,12 +25,39 @@ with ``curl_cffi``'s browser impersonation like ackerwines/christies, no
 camoufox needed.
 """
 import re
+import time
 
 from bs4 import BeautifulSoup
 
 from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://whisky.auction"
+# Neither discover()'s archive fetch nor fetch()'s own per-page
+# requests checked the response status or retried a transient
+# failure -- a non-200 (or a Cloudflare challenge page) was parsed as
+# if it were the real page. For discover(), that silently yields zero
+# ``.auctionentry`` matches, returning too few auctions instead of
+# raising. For fetch(), a failure on PAGE 0 specifically is worse than
+# the later-page case the existing "Showing N of TOTAL" cross-check
+# already catches: a failed page 0 means ``expected_total`` is never
+# learned (parsed from that same page), so the total-mismatch raise
+# below never fires either -- the auction would silently archive with
+# zero lots instead of failing loud.
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url, params=None):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url, params=params)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 # The site's own "All Wine & Champagne" category filter value (the
 # checkbox list on an auction page: id="allWineChampagnes"). Passed as
@@ -151,8 +178,14 @@ class WhiskyAuctionFetcher:
         self.base_url = base_url.rstrip("/")
 
     def discover(self, session):
-        html = session.get(f"{self.base_url}/auctions").text
-        soup = BeautifulSoup(html, "html.parser")
+        url = f"{self.base_url}/auctions"
+        resp = _get_retrying(session, url)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/discover: {url} never returned a "
+                f"readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        soup = BeautifulSoup(resp.text, "html.parser")
         refs = []
         for entry in soup.select(".auctionentry"):
             link = entry.select_one('a[href^="/auctions/auction/"]')
@@ -187,10 +220,15 @@ class WhiskyAuctionFetcher:
         page = 0
         expected_total = None
         while True:
-            resp = session.get(ref.url, params={
+            resp = _get_retrying(session, ref.url, params={
                 "pageIndex": page, "pageSize": PAGE_SIZE,
                 "category": WINE_CATEGORIES,
             })
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                raise RuntimeError(
+                    f"whiskyauction/{ref.auction_id}: page {page} never "
+                    f"returned a readable response (last status: "
+                    f"{getattr(resp, 'status_code', None)})")
             soup = BeautifulSoup(resp.text, "html.parser")
             if page == 0:
                 expected_total = self._parse_total(soup)
