@@ -438,6 +438,16 @@ def _lot_no(text):
     return match.group(1) if match else text.strip()
 
 
+def _move_label_to(lot, lot_no):
+    """Moves a lot's raw marketing-label text (its current lot_no)
+    into ``label`` and installs ``lot_no`` as its real/positional
+    replacement -- shared by both branches below so a future change
+    to the move itself (whitespace, a None guard, ...) can't be
+    applied to one and forgotten in the other."""
+    lot["label"] = lot["lot_no"]
+    lot["lot_no"] = lot_no
+
+
 def _reconstruct_bracketed_lot_numbers(lots):
     """A run of marketing-label lots sitting between two numeric
     ``lot_no`` values has a recoverable real number after all, in the
@@ -450,9 +460,16 @@ def _reconstruct_bracketed_lot_numbers(lots):
     number from bare list POSITION, which id 13 disproves (a real gap
     in the site's own numbering, not a label run, shifts every lot
     after it by one). A run at the very start/end of an auction (no
-    numeric neighbour on one side) is left as its raw label text,
-    same as a bracket that doesn't check out -- no fallback guess,
-    since there's nothing here to confirm either against."""
+    numeric neighbour on one side), or one whose gap doesn't check
+    out, keeps its raw label text in ``label`` -- no fallback GUESS at
+    the real number, since there's nothing here to confirm either
+    against -- but still gets a unique, explicitly non-catalog
+    ``lot_no`` (``"LABEL-<position>"``) rather than sharing the raw
+    label text itself as lot_no: two cards with the same unresolved
+    label (e.g. two separate "TOP PRICE" lots) would otherwise look
+    like the exact same lot to _flag_duplicate_lots (see
+    data/build_db.py) whenever their other fields also happen to
+    match."""
     i, n = 0, len(lots)
     while i < n:
         if (lots[i].get("lot_no") or "").isdigit():
@@ -467,11 +484,13 @@ def _reconstruct_bracketed_lot_numbers(lots):
         next_num = int(lots[i]["lot_no"]) if i < n else None
         if prev_num is None or next_num is None or \
                 next_num - prev_num != run_len + 1:
+            # See docstring: a position-based id, unlike the raw label
+            # text, can never collide across two same-label cards.
+            for idx in range(start, i):
+                _move_label_to(lots[idx], f"LABEL-{idx + 1}")
             continue
         for offset, idx in enumerate(range(start, i), start=1):
-            lot = lots[idx]
-            lot["label"] = lot["lot_no"]
-            lot["lot_no"] = str(prev_num + offset)
+            _move_label_to(lots[idx], str(prev_num + offset))
 
 
 def _text(card, selector):
