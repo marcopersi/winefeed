@@ -26,6 +26,14 @@ LIST_PAGE_1_WITH_END_LINK = LIST_PAGE_1 + """
 FULL_PAGE_NO_END_LINK = "".join(
     f'<div data-auctionid="{100 + i}"></div>' for i in range(20))
 
+# An Ende link with no items on the same page at all -- used to test
+# the first-page one-by-one recovery path (a known nonempty listing,
+# zero ids on the normal read).
+EMPTY_PAGE_WITH_END_LINK = """
+<a title="Ende" href="/de/weinauktionen/auktionsarchiv?start=40"
+   class="hasTooltip pagenav">Ende</a>
+"""
+
 TAIL_PAGE = """
 <div data-auctionid="9001">
     <a href="/de/weinauktionen/auktionsarchiv/auction/9001">Tail Wine</a>
@@ -157,6 +165,132 @@ class TestWinebarrel(unittest.TestCase):
         with _patched_getter({"start=0": _page(FULL_PAGE_NO_END_LINK)}):
             with self.assertRaises(RuntimeError):
                 f.discover(None)
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_recovers_an_anomalously_empty_first_page(
+            self, _mock_sleep):
+        """Review finding, confirmed real: start=0's own retry (via
+        _retry_page) only covers a non-200/raised failure -- unlike
+        every later page (_fetch_page_ids), it never got the one-by-
+        one recovery for a 200 response that simply rendered zero
+        items despite a KNOWN nonempty listing (the Ende link itself
+        says otherwise). Nothing has been discovered yet at this
+        point, so recovering it the same way discover() recovers any
+        other page is both safe and necessary."""
+        f = WinebarrelFetcher()
+        with _patched_getter({
+                "start=0": _page(EMPTY_PAGE_WITH_END_LINK),
+                "limit=1&start=5": _page(
+                    '<div data-auctionid="100">'
+                    '<a href="/de/weinauktionen/auktionsarchiv/auction/100">'
+                    'Recovered Wine</a></div>'),
+                "start=20": _page(""),
+                "start=40": _page(TAIL_PAGE),
+        }):
+            refs = f.discover(None)
+        self.assertEqual([r.auction_id for r in refs], ["100", "9001"])
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_raises_when_first_page_recovery_finds_nothing(
+            self, _mock_sleep):
+        """If the one-by-one recovery for an anomalously empty first
+        page also comes up empty, there is still nothing discovered
+        yet to lose -- raising here, not silently returning zero
+        refs, matches the existing non-200 and no-Ende-link raises
+        just above."""
+        f = WinebarrelFetcher()
+        with _patched_getter({
+                "start=0": _page(EMPTY_PAGE_WITH_END_LINK),
+                # every limit=1 probe in 0..19 falls through to the
+                # default (empty, 200) -- none of them recover
+                # anything.
+        }):
+            with self.assertRaises(RuntimeError):
+                f.discover(None)
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_recovers_an_anomalously_empty_first_page_when_end_offset_is_zero(
+            self, _mock_sleep):
+        """Review finding, confirmed real: end_offset==0 (the Ende
+        link itself asserting the archive's last populated page IS
+        page 0) is just as much a KNOWN-nonempty signal as any other
+        end_offset value -- a guard requiring end_offset > 0 used to
+        skip the whole recovery/raise path for exactly this case,
+        silently returning zero refs for the entire archive instead."""
+        f = WinebarrelFetcher()
+        with _patched_getter({
+                "start=0": _page(
+                    '<a title="Ende" '
+                    'href="/de/weinauktionen/auktionsarchiv?start=0" '
+                    'class="hasTooltip pagenav">Ende</a>'),
+                "limit=1&start=5": _page(
+                    '<div data-auctionid="100">'
+                    '<a href="/de/weinauktionen/auktionsarchiv/auction/100">'
+                    'Recovered Wine</a></div>'),
+        }):
+            refs = f.discover(None)
+        self.assertEqual([r.auction_id for r in refs], ["100"])
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_recovers_an_anomalously_empty_response_at_the_last_page(
+            self, _mock_sleep):
+        """Review finding, confirmed real and verified live (2026-12):
+        the "Ende" link's own start= value IS the last populated page,
+        not one past it (confirmed by fetching that exact live offset
+        directly: it returns real content, not an empty terminator --
+        every offset past it just repeats the same trailing ids). An
+        anomalously empty response AT that exact offset must still get
+        the same one-by-one recovery attempt every other page gets,
+        not be accepted immediately as genuine end-of-listing."""
+        f = WinebarrelFetcher()
+        with _patched_getter({
+                "start=0": _page(LIST_PAGE_1_WITH_END_LINK),
+                "start=20": _page(TAIL_PAGE),
+                "start=40": _page(""),
+                # Deliberately NOT "limit=1&start=40" -- that string
+                # also contains "start=40", which would collide with
+                # (and incorrectly match first against) the plain
+                # "start=40" key above in FakeGetter's own substring
+                # lookup, exactly like the existing recovery test's
+                # choice of 23/31 rather than 20/40 themselves.
+                "limit=1&start=45": _page(
+                    '<div data-auctionid="9999">'
+                    '<a href="/de/weinauktionen/auktionsarchiv/auction/9999">'
+                    'Last Wine</a></div>'),
+        }):
+            refs = f.discover(None)
+        self.assertEqual([r.auction_id for r in refs],
+                         ["5372", "5371", "9001", "9999"])
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_warns_without_raising_when_the_last_page_never_recovers(
+            self, _mock_sleep):
+        """Unlike the first-page case above, nothing here is safe to
+        raise over -- a page deep in a crawl must not abort the whole
+        run and discard every ref already found (see the module
+        docstring). The shortfall must still be reported, though: the
+        old ``start >= end_offset`` comparison would have accepted
+        this exact case as unconditionally genuine, with no recovery
+        attempt AND no warning at all."""
+        f = WinebarrelFetcher()
+        with _patched_getter({
+                "start=0": _page(LIST_PAGE_1_WITH_END_LINK),
+                "start=20": _page(TAIL_PAGE),
+                "start=40": _page(""),
+                # every limit=1 probe in 40..59 falls through to the
+                # default (empty, 200) -- none of them recover
+                # anything.
+        }), patch("builtins.print") as mock_print:
+            refs = f.discover(None)
+        self.assertEqual([r.auction_id for r in refs], ["5372", "5371", "9001"])
+        # Specifically (40, 0), not just any warning -- page 0 here
+        # already triggers its own unrelated shortfall (2 ids, below
+        # PAGE_SIZE), so asserting a warning exists at all would pass
+        # even without this fix. (40, 0) only appears once the old
+        # ``start < end_offset`` (strict) check in discover()'s own
+        # shortfall logic becomes ``<=``.
+        self.assertTrue(any("(40, 0)" in str(call)
+                            for call in mock_print.call_args_list))
 
     @patch("ingest.fetchers.winebarrel.time.sleep")
     def test_discover_retries_a_transient_failure(self, _mock_sleep):

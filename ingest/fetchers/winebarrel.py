@@ -297,19 +297,57 @@ class WinebarrelFetcher:
                 "winebarrel/discover: start=0 returned a full page but "
                 "no 'Ende' pagination link -- cannot safely bound "
                 "discovery; investigate a possible markup change")
+        if not ids and end_offset is not None:
+            # Review finding, confirmed real: _retry_page already
+            # retries start=0 on a non-200/raised failure, but unlike
+            # every later page (_fetch_page_ids), it never got the
+            # one-by-one recovery for a 200 response that simply
+            # rendered zero items despite a KNOWN nonempty listing (the
+            # Ende link itself says otherwise) -- the exact same shape
+            # _fetch_page_ids already recovers for every other page.
+            # Nothing has been discovered yet here, so recovering it
+            # the same way, and raising if that too comes up empty, is
+            # both safe and necessary -- same reasoning as the two
+            # raises just above, not a new risk.
+            #
+            # Deliberately not "end_offset > 0": end_offset==0 is
+            # ITSELF the known-nonempty signal (the Ende link asserts
+            # the archive's last populated page IS page 0), so an
+            # empty read right then is exactly as anomalous as at any
+            # other known end_offset -- a stricter bound here used to
+            # skip this whole recovery/raise path for that one case,
+            # silently returning zero refs for the entire archive.
+            ids = self._fetch_page_one_by_one(0)
+            if not ids:
+                raise RuntimeError(
+                    "winebarrel/discover: start=0 has a known nonempty "
+                    f"listing (Ende link advertises up to "
+                    f"start={end_offset}) but never returned any ids, "
+                    "even one at a time -- investigate before assuming "
+                    "there is genuinely nothing at the very start of "
+                    "the archive")
 
         refs = []
         seen_ids = set()
         shortfalls = []
         start = 0
-        while ids or (end_offset is not None and start < end_offset):
+        # <= end_offset, not <: the loop's own CONDITION decides
+        # whether the body below (which records a shortfall) even
+        # runs for the current ids/start -- if start==end_offset
+        # (the last populated page) comes back empty even after
+        # _fetch_page_ids's own recovery, `ids` is falsy and a
+        # strict `<` would skip the body entirely, silently losing
+        # not just the page's ids but the shortfall warning about it
+        # too. The `break` below still fires the first time start
+        # reaches end_offset, so this can't add an extra iteration.
+        while ids or (end_offset is not None and start <= end_offset):
             for aid in ids:
                 if aid not in seen_ids:
                     seen_ids.add(aid)
                     refs.append(AuctionRef(
                         provider=self.provider, auction_id=aid,
                         url=f"{BASE_URL}{LIST_PATH}/auction/{aid}"))
-            if (end_offset is not None and start < end_offset
+            if (end_offset is not None and start <= end_offset
                     and len(ids) < PAGE_SIZE):
                 shortfalls.append((start, len(ids)))
             # Bounds the loop even if a later run can read straight past
@@ -355,13 +393,29 @@ class WinebarrelFetcher:
         from. Never raises: a page that still can't be read even one
         item at a time is skipped (returns however much it could
         recover, possibly none), surfaced by discover()'s own
-        shortfall warning rather than aborting the whole run over it."""
+        shortfall warning rather than aborting the whole run over it.
+
+        Review finding, confirmed real and verified live (2026-12):
+        the "Ende" link's own ``start=`` value is the LAST POPULATED
+        page, not one past it -- confirmed by fetching that exact
+        offset directly (returns 2 real ids, not an empty page; every
+        offset past it repeats the same 2). The original ``start >=
+        end_offset`` therefore accepted an empty result AT that exact
+        offset as unconditionally genuine, with no one-by-one retry
+        and no shortfall warning either (discover()'s own shortfall
+        check used the same off-by-one) -- a transient empty response
+        for the LAST page specifically would have silently dropped
+        its ids with no trace anywhere. ``> end_offset`` (strictly
+        past the last populated page) is the only offset an empty
+        result is safe to accept unconditionally; at or before it,
+        emptiness must still earn the same one-by-one recovery
+        attempt every other page gets."""
         html = cls._retry_page(start)
         if html is not None:
             ids = _AUCTION_ID.findall(html)
-            if ids or (end_offset is not None and start >= end_offset):
+            if ids or (end_offset is not None and start > end_offset):
                 return ids
-        if end_offset is not None and start < end_offset:
+        if end_offset is not None and start <= end_offset:
             return cls._fetch_page_one_by_one(start)
         return []
 
