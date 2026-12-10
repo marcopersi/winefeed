@@ -82,8 +82,9 @@ LOT_113_DETAIL_HTML = (
 
 
 class FakeResponse:
-    def __init__(self, text):
+    def __init__(self, text, status_code=200):
         self.text = text
+        self.status_code = status_code
 
 
 class FakeSession:
@@ -101,6 +102,34 @@ class FakeSession:
         if isinstance(value, list):
             return FakeResponse(value.pop(0) if value else "")
         return FakeResponse(value)
+
+
+class AlwaysFailsSession:
+    """Every GET comes back with a non-200 status."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, url, params=None):  # pylint: disable=unused-argument
+        self.calls += 1
+        return FakeResponse("", status_code=503)
+
+
+class RaisesThenSucceedsSession:
+    """Fails (by raising) the first ``n_failures`` calls, then delegates
+    to a real FakeSession -- simulates a transient network error rather
+    than an HTTP error status."""
+
+    def __init__(self, n_failures, real_session):
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.calls = 0
+
+    def get(self, url, params=None):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            raise ConnectionError("simulated transient failure")
+        return self.real_session.get(url, params=params)
 
 
 def fetcher():
@@ -126,6 +155,49 @@ class TestNumParsing(unittest.TestCase):
 
 
 class TestDiscover(unittest.TestCase):
+    @patch("ingest.fetchers.drouot_template.time.sleep")
+    def test_raises_when_the_listing_is_unreadable(self, _mock_sleep):
+        # Review finding: a sustained HTTP failure on the bare listing
+        # page previously fell through as an empty ``html`` string
+        # instead of raising -- ``years`` would end up empty, default
+        # to the current calendar year, and discover() would silently
+        # return no auctions at all instead of failing loud.
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            fetcher().discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.drouot_template.time.sleep")
+    def test_raises_when_a_year_page_is_unreadable(self, _mock_sleep):
+        real = FakeSession({
+            (LISTING_URL, None): LISTING_BARE_HTML,
+        })
+
+        class _FailOnYear:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, params=None):
+                self.calls += 1
+                if params:
+                    return FakeResponse("", status_code=503)
+                return real.get(url, params=params)
+
+        with self.assertRaises(RuntimeError):
+            fetcher().discover(_FailOnYear())
+
+    @patch("ingest.fetchers.drouot_template.time.sleep")
+    def test_recovers_from_a_transient_failure_on_the_listing(
+            self, _mock_sleep):
+        real = FakeSession({
+            (LISTING_URL, None): LISTING_BARE_HTML,
+            (LISTING_URL, (("year", 2025),)): LISTING_2025_HTML,
+            (LISTING_URL, (("year", 2026),)): LISTING_2026_HTML,
+        })
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        refs = fetcher().discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["185292"])
+
     def test_reads_year_links_and_filters_titles(self):
         session = FakeSession({
             (LISTING_URL, None): LISTING_BARE_HTML,
@@ -342,6 +414,45 @@ class TestFetch(unittest.TestCase):
         soup = f._fetch_catalogue_page(session, ref, 0, expected_total=None)
         self.assertEqual(len(soup.select("div.product.clearfix")), 3)
         self.assertEqual(len(session.requests), 2)
+
+    @patch("ingest.fetchers.drouot_template.time.sleep")
+    def test_catalogue_page_raises_when_persistently_unreadable(
+            self, _mock_sleep):
+        # Review finding: a sustained HTTP failure on a catalogue page
+        # looked identical to zero cards, so it was silently trusted as
+        # the real end of pagination instead of raising.
+        f = fetcher()
+        ref = AuctionRef("art-richelieu", "185292", url=CATALOGUE_URL,
+                         title="Vin & spiritueux online")
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f._fetch_catalogue_page(session, ref, 0, expected_total=None)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.drouot_template.time.sleep")
+    def test_catalogue_page_recovers_from_the_underlying_call_raising(
+            self, _mock_sleep):
+        f = fetcher()
+        ref = AuctionRef("art-richelieu", "185292", url=CATALOGUE_URL,
+                         title="Vin & spiritueux online")
+        key = (CATALOGUE_URL, (("max", 50), ("offset", 0)))
+        real = FakeSession({key: CATALOGUE_PAGE0_HTML})
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        soup = f._fetch_catalogue_page(session, ref, 0, expected_total=None)
+        self.assertEqual(len(soup.select("div.product.clearfix")), 3)
+
+    @patch("ingest.fetchers.drouot_template.time.sleep")
+    def test_detail_raises_when_persistently_unreadable(self, _mock_sleep):
+        f = fetcher()
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f._fetch_detail(session, {
+                "detail_url": f"{BASE_URL}/lot/185292/111-slug",
+                "lot_no": "1", "grid_text": "2 Bouteilles...",
+                "estimate_low": 10.0, "estimate_high": 12.0,
+                "sold": True, "hammer_price": 30.0,
+            })
+        self.assertEqual(session.calls, 3)
 
     def test_does_not_retry_a_genuinely_empty_final_page(self):
         # Once offset has reached the known total, a page with zero
