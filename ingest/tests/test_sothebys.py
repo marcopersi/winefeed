@@ -36,10 +36,11 @@ GRAPHQL_RESPONSE = {
 
 
 class FakeResponse:
-    def __init__(self, text=None, payload=None):
+    def __init__(self, text=None, payload=None, status_code=200):
         self.text = text or ""
         self._payload = payload
         self.content = b""
+        self.status_code = status_code
 
     def json(self):
         return self._payload
@@ -62,6 +63,40 @@ class FakeSession:
 
     def post(self, *args, **kwargs):  # pylint: disable=unused-argument
         return FakeResponse(payload=self._graphql)
+
+
+class AlwaysFailsSession:
+    def __init__(self):
+        self.calls = 0
+        self.cookies = _CookieJar()
+
+    def get(self, url):  # pylint: disable=unused-argument
+        self.calls += 1
+        return FakeResponse(status_code=503)
+
+    def post(self, *args, **kwargs):  # pylint: disable=unused-argument
+        self.calls += 1
+        return FakeResponse(status_code=503)
+
+
+class RaisesThenSucceedsSession:
+    def __init__(self, n_failures, real_session):
+        self.calls = 0
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.cookies = real_session.cookies
+
+    def get(self, url):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            raise ConnectionError("boom")
+        return self.real_session.get(url)
+
+    def post(self, *args, **kwargs):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            raise ConnectionError("boom")
+        return self.real_session.post(*args, **kwargs)
 
 
 class _CookieJar:
@@ -112,6 +147,78 @@ class TestSothebys(unittest.TestCase):
         self.assertEqual(lot["estimate_low"], "60000")
         self.assertEqual(lot["sold"], 1)
         self.assertEqual(lot["currency"], "GBP")
+
+    @mock.patch("ingest.fetchers.sothebys.time.sleep")
+    def test_discover_raises_when_the_listing_is_unreadable(self, _sleep):
+        f = SothebysFetcher()
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @mock.patch("ingest.fetchers.sothebys.time.sleep")
+    def test_discover_recovers_from_a_transient_failure(self, _sleep):
+        f = SothebysFetcher()
+        real = FakeSession({"en/results": RESULTS_HTML})
+        session = RaisesThenSucceedsSession(2, real)
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs],
+                         ["finest-whiskies-l26722", "fine-wines-n123"])
+
+    @mock.patch("ingest.fetchers.sothebys.time.sleep")
+    def test_fetch_raises_when_the_landing_page_is_unreadable(self, _sleep):
+        f = SothebysFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef("sothebys", "finest-whiskies-l26722",
+                         url="https://x/auction/x")
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+        self.assertEqual(session.calls, 3)
+
+    @mock.patch("ingest.fetchers.sothebys.time.sleep")
+    def test_fetch_raises_when_the_graphql_call_is_unreadable(self, _sleep):
+        f = SothebysFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef("sothebys", "finest-whiskies-l26722",
+                         url="https://x/auction/x")
+
+        class GraphqlFailsSession(FakeSession):
+            def __init__(self):
+                super().__init__({"auction/x": NEXT_DATA})
+                self.post_calls = 0
+
+            def post(self, *args, **kwargs):
+                self.post_calls += 1
+                return FakeResponse(status_code=503)
+
+        session = GraphqlFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+        self.assertEqual(session.post_calls, 3)
+
+    @mock.patch("ingest.fetchers.sothebys.time.sleep")
+    def test_fetch_recovers_from_a_transient_graphql_failure(self, _sleep):
+        f = SothebysFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef("sothebys", "finest-whiskies-l26722",
+                         url="https://x/auction/x")
+
+        class GraphqlFlakyOnceSession(FakeSession):
+            def __init__(self):
+                super().__init__({"auction/x": NEXT_DATA}, GRAPHQL_RESPONSE)
+                self.post_calls = 0
+
+            def post(self, *args, **kwargs):
+                self.post_calls += 1
+                if self.post_calls == 1:
+                    raise ConnectionError("boom")
+                return super().post(*args, **kwargs)
+
+        session = GraphqlFlakyOnceSession()
+        result = f.fetch(session, ref)
+        self.assertEqual(
+            result.data["lots"][0]["hammer_price"], "140000")
 
 
 if __name__ == "__main__":

@@ -9,12 +9,35 @@
 """
 import json
 import re
+import time
 
 from ..models import AuctionRef, FetchResult
 from ..sothebys_auth import login as sothebys_login
 
 BASE_URL = "https://www.sothebys.com"
 GRAPHQL_URL = "https://clientapi.prod.sothelabs.com/graphql"
+
+# discover()'s per-category listing fetch, fetch()'s landing-page fetch, and
+# _graphql_lots()'s GraphQL POST had no retry or status check at all -- a
+# transient failure there either silently produced zero refs/an empty
+# auction dict (discover()/fetch()'s own regex/Apollo-cache lookups just
+# find nothing on an empty/error body) or crashed with a raw
+# AttributeError/ValueError on the response.
+_MAX_RETRIES = 3
+
+
+def _request_retrying(method, url, **kwargs):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = method(url, **kwargs)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 CATEGORY_IDS = [
     "00000164-609a-d1db-a5e6-e9fffcc80000",  # Wine
@@ -62,7 +85,13 @@ class SothebysFetcher:
         for category_id in CATEGORY_IDS:
             url = (f"{self.base_url}/en/results"
                    f"?from=&to=&f2={category_id}&q=")
-            html = session.get(url).text
+            resp = _request_retrying(session.get, url)
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                raise RuntimeError(
+                    f"sothebys/discover: {url} never returned a readable "
+                    f"response (last status: "
+                    f"{getattr(resp, 'status_code', None)})")
+            html = resp.text
             for match in re.finditer(r'/en/buy/auction/(\d{4})/([a-z0-9\-]+)',
                                      html):
                 year, slug = match.group(1), match.group(2)
@@ -77,7 +106,13 @@ class SothebysFetcher:
         return refs
 
     def fetch(self, session, ref):
-        html = session.get(ref.url).text
+        resp = _request_retrying(session.get, ref.url)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"sothebys/{ref.auction_id}: {ref.url} never returned a "
+                f"readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        html = resp.text
         auction = self._extract_auction(html)
         lots = self._graphql_lots(session, auction.get("auction_id"))
         return FetchResult(
@@ -109,12 +144,24 @@ class SothebysFetcher:
         offset = 0
         while True:
             query = LOTS_QUERY % (auction_id, offset)
-            resp = session.post(
-                GRAPHQL_URL,
+            resp = _request_retrying(
+                session.post, GRAPHQL_URL,
                 json={"query": query},
                 headers={"Content-Type": "application/json"},
             )
-            data = resp.json().get("data", {})
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                raise RuntimeError(
+                    f"sothebys/{auction_id}: {GRAPHQL_URL} never returned "
+                    f"a readable response at offset {offset} (last "
+                    f"status: {getattr(resp, 'status_code', None)})")
+            try:
+                body = resp.json()
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"sothebys/{auction_id}: {GRAPHQL_URL} returned a "
+                    f"non-JSON response at offset {offset}"
+                ) from exc
+            data = body.get("data") or {}
             connection = ((data.get("auction") or {})
                           .get("lotCardsConnection") or {})
             page_lots = connection.get("lots") or []
