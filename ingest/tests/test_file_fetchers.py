@@ -50,8 +50,9 @@ class TestWeinauktionator(unittest.TestCase):
         from ingest.models import AuctionRef
         ref = AuctionRef("weinauktionator", "39",
                          url="https://www.weinauktionator.de/x.xlsx")
-        result = f.fetch(FakeSession(""), ref)
-        self.assertEqual(result.content, b"xlsx-bytes")
+        content = b"PK\x03\x04xlsx-bytes" + b"PK\x05\x06" + b"\x00" * 18
+        result = f.fetch(FakeSession("", content=content), ref)
+        self.assertEqual(result.content, content)
         self.assertEqual(result.filename, "weinauktionator_results_39.xlsx")
 
 
