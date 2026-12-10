@@ -1,5 +1,7 @@
+# pylint: disable=protected-access
 import datetime
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.denzauktionen import DenzauktionenFetcher
 from ingest.models import AuctionRef
@@ -11,10 +13,34 @@ _GERMAN_MONTH_NAMES = {
 }
 
 
-def _german_date(days_ago):
-    d = (datetime.datetime.now(datetime.timezone.utc).date()
-         - datetime.timedelta(days=days_ago))
+def _german_date(days_ago, now=None):
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    d = now.date() - datetime.timedelta(days=days_ago)
     return f"{d.day}. {_GERMAN_MONTH_NAMES[d.month]} {d.year}"
+
+
+class _FrozenDateTime(datetime.datetime):
+    """Review finding, confirmed real: the boundary tests below build
+    their fixture date via _german_date's own independent `now()`
+    call, then exercise discover() -> _is_past_revision_window's own,
+    SEPARATE `now()` call -- if UTC midnight falls between the two
+    (vanishingly rare, but a real flakiness source for a test that is
+    specifically about an exact-day boundary), the auction becomes a
+    day older than the fixture intended and the assertion fails
+    despite correct production behavior. Patching
+    ingest.fetchers.denzauktionen.datetime.datetime to this class
+    pins _is_past_revision_window's `now()` to the exact same instant
+    the fixture itself was built from. The frozen instant is an
+    arbitrary fixed date, not the real current time -- computing
+    "real now" to freeze to would itself race the very midnight
+    rollover this exists to avoid, once datetime.datetime is already
+    patched to this class."""
+    _frozen = None
+
+    @classmethod
+    def now(cls, tz=None):  # pylint: disable=unused-argument
+        return cls._frozen
 
 OVERVIEW_HTML = """
 <h3><a href="#">Wein Auktion #297 vom 3. September 2026</a></h3>
@@ -149,13 +175,21 @@ class TestDenzauktionen(unittest.TestCase):
         refs = f.discover(session)
         self.assertEqual([r.auction_id for r in refs], ["298"])
 
+    @patch("ingest.fetchers.denzauktionen.datetime.datetime",
+           _FrozenDateTime)
     def test_discover_excludes_auction_exactly_at_the_21_day_boundary(self):
         """_is_past_revision_window is a strict `<`: an auction dated
         exactly _POST_SALE_DAYS ago has end + 21 days == today, which
         is NOT < today -- still within the window, not yet due for a
-        revised Resultate PDF."""
+        revised Resultate PDF. The clock is frozen (see
+        _FrozenDateTime) so the fixture's own "21 days ago" and
+        discover()'s own idea of "today" can't disagree across a UTC
+        midnight rollover between the two."""
+        _FrozenDateTime._frozen = datetime.datetime(
+            2026, 6, 15, 12, 0, 0, tzinfo=datetime.timezone.utc)
         html = f"""
-        <h3><a href="#">Wein Auktion #298 vom {_german_date(21)}</a></h3>
+        <h3><a href="#">Wein Auktion #298 vom
+        {_german_date(21, _FrozenDateTime._frozen)}</a></h3>
         <div class="download-pdf">
             <ul><li><a href="https://denzauktionen.ch/298-Resultate.pdf"
             download>Resultate</a></li></ul>
@@ -166,12 +200,18 @@ class TestDenzauktionen(unittest.TestCase):
         refs = f.discover(session)
         self.assertEqual(refs, [])
 
-    def test_discover_includes_auction_one_day_past_the_21_day_boundary(self):
+    @patch("ingest.fetchers.denzauktionen.datetime.datetime",
+           _FrozenDateTime)
+    def test_discover_includes_auction_one_day_past_the_21_day_boundary(
+            self):
         """The other side of the same strict `<` boundary: one day
         later, end + 21 days is one day BEFORE today, so the window has
-        genuinely passed."""
+        genuinely passed. Clock frozen for the same reason as above."""
+        _FrozenDateTime._frozen = datetime.datetime(
+            2026, 6, 15, 12, 0, 0, tzinfo=datetime.timezone.utc)
         html = f"""
-        <h3><a href="#">Wein Auktion #298 vom {_german_date(22)}</a></h3>
+        <h3><a href="#">Wein Auktion #298 vom
+        {_german_date(22, _FrozenDateTime._frozen)}</a></h3>
         <div class="download-pdf">
             <ul><li><a href="https://denzauktionen.ch/298-Resultate.pdf"
             download>Resultate</a></li></ul>

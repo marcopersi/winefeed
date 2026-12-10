@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from ingest.fetchers.pandolfini import PandolfiniFetcher
+from ingest.fetchers.pandolfini import PandolfiniFetcher, _get_retrying
 from ingest.models import AuctionRef
 
 OVERVIEW_HTML = (
@@ -56,6 +56,26 @@ class AlwaysFails:
         return FakeResponse("", status_code=500)
 
 
+class FlakyThenSucceeds:
+    """Fails (non-200, or raises) a fixed number of times, then returns
+    the given good response -- for exercising _get_retrying's actual
+    recovery path and its early exit on success, not just its
+    immediate-success and permanent-failure ones."""
+    def __init__(self, n_failures, good_response, raises=False):
+        self.n_failures = n_failures
+        self.good_response = good_response
+        self.raises = raises
+        self.calls = 0
+
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            if self.raises:
+                raise ConnectionError("simulated transient failure")
+            return FakeResponse("", status_code=503)
+        return self.good_response
+
+
 class TestPandolfini(unittest.TestCase):
     def test_discover_dedupes_auction_ids(self):
         f = PandolfiniFetcher()
@@ -105,6 +125,43 @@ class TestPandolfini(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "never returned a "
                                                     "readable response"):
             f.fetch(AlwaysFails(), ref)
+
+    @_patched_sleep
+    def test_get_retrying_recovers_from_a_transient_500(self, _mock_sleep):
+        """Review finding, confirmed real: the existing tests cover
+        only immediate success and permanent failure -- neither would
+        catch _get_retrying making just one request, or giving up on
+        the first non-200 instead of retrying."""
+        good = FakeResponse("ok")
+        session = FlakyThenSucceeds(2, good)
+        resp = _get_retrying(session, "https://x/y")
+        self.assertIs(resp, good)
+        self.assertEqual(session.calls, 3)
+
+    @_patched_sleep
+    def test_get_retrying_recovers_from_the_underlying_call_raising(
+            self, _mock_sleep):
+        good = FakeResponse("ok")
+        session = FlakyThenSucceeds(1, good, raises=True)
+        resp = _get_retrying(session, "https://x/y")
+        self.assertIs(resp, good)
+        self.assertEqual(session.calls, 2)
+
+    def test_get_retrying_stops_as_soon_as_it_succeeds(self):
+        """Must not keep calling after a 200 -- neither of the above
+        two recovery tests would catch an implementation that always
+        retries _MAX_RETRIES times regardless of an early success."""
+        good = FakeResponse("ok")
+        session = FlakyThenSucceeds(0, good)
+        _get_retrying(session, "https://x/y")
+        self.assertEqual(session.calls, 1)
+
+    @_patched_sleep
+    def test_get_retrying_returns_the_last_response_once_exhausted(
+            self, _mock_sleep):
+        session = AlwaysFails()
+        resp = _get_retrying(session, "https://x/y")
+        self.assertEqual(resp.status_code, 500)
 
     def test_fetch_raises_on_zero_lots(self):
         """A block page, an expired login session, or a markup change
