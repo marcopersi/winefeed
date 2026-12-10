@@ -1,3 +1,4 @@
+# pylint: disable=protected-access,unused-argument
 import unittest
 from unittest import mock
 
@@ -97,6 +98,54 @@ class TestSylvies(unittest.TestCase):
         f = SylviesFetcher()
         refs = f.discover(FakeSession({"ended-auctions": ENDED_AUCTIONS_HTML}))
         self.assertEqual([r.auction_id for r in refs], ["145", "253"])
+
+    def test_discover_relogins_once_on_expired_session(self):
+        # Review finding: discover() previously called session.get()
+        # directly instead of self._get(), so an expired .ASPXAUTH
+        # cookie (the login page in its place) was never caught here
+        # -- it just silently parsed to zero auction ids.
+        f = SylviesFetcher()
+        f._credentials = ("u", "p", True)
+        calls = {"n": 0}
+
+        def fake_get(url):  # pylint: disable=unused-argument
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return FakeResponse(LOGIN_PAGE_HTML)
+            return FakeResponse(ENDED_AUCTIONS_HTML)
+
+        session = mock.Mock()
+        session.get.side_effect = fake_get
+        with mock.patch.object(SylviesFetcher, "_login", return_value=True):
+            refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["145", "253"])
+
+    def test_discover_recovers_from_a_waf_challenge_via_forced_relogin(self):
+        # Review finding: a WAF-challenge page (no "Login to Sylvie"
+        # text, so self._get() alone wouldn't catch it either) on the
+        # ended-auctions page previously looked exactly like "no
+        # auctions yet" -- one forced re-login+retry (mirroring
+        # fetch()'s own page-1 handling) must recover it.
+        f = SylviesFetcher()
+        f._credentials = ("u", "p", True)
+        calls = {"n": 0}
+
+        def fake_get(url):  # pylint: disable=unused-argument
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return FakeResponse("<title>WAF challenge</title>")
+            return FakeResponse(ENDED_AUCTIONS_HTML)
+
+        session = mock.Mock()
+        session.get.side_effect = fake_get
+        with mock.patch.object(SylviesFetcher, "_login", return_value=True):
+            refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["145", "253"])
+
+    def test_discover_raises_when_genuinely_empty(self):
+        f = SylviesFetcher()
+        with self.assertRaises(RuntimeError):
+            f.discover(FakeSession({}))
 
     def test_fetch_single_lot(self):
         """Confirmed real case: a single-wine lot (auction 145, lot 1)."""

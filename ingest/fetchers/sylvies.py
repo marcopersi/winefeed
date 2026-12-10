@@ -59,7 +59,30 @@ class SylviesFetcher:
         return True
 
     def discover(self, session):
-        html = session.get(f"{BASE_URL}/en/ended-auctions").text
+        url = f"{BASE_URL}/en/ended-auctions"
+        # Routed through self._get() (not a bare session.get()) so an
+        # expired .ASPXAUTH cookie is caught and re-logged-in here too,
+        # same as every fetch() page already is -- otherwise this
+        # silently returned zero/partial auction ids instead of
+        # raising or recovering. A WAF-challenge page (the other,
+        # shorter-lived cookie -- see fetch()'s own note) looks the
+        # same as "no auctions yet" either way, so if _get() alone
+        # still yields none, one more forced re-login+retry is tried
+        # before concluding this is a genuine (never actually
+        # observed) empty result and raising.
+        html = self._get(session, url)
+        refs = self._parse_refs(html)
+        if (not refs and self._credentials
+                and self._login(session, *self._credentials)):
+            html = self._get(session, url)
+            refs = self._parse_refs(html)
+        if not refs:
+            raise RuntimeError(
+                f"{self.provider}/discover: no ended auctions found at "
+                f"{url} (possibly an unsolved WAF challenge page)")
+        return refs
+
+    def _parse_refs(self, html):
         refs = []
         seen = set()
         for aid in re.findall(r'/en/auction/(\d+)"', html):
