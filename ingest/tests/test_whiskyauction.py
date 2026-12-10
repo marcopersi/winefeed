@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.whiskyauction import WhiskyAuctionFetcher
 from ingest.models import AuctionRef
@@ -116,8 +117,9 @@ EMPTY_HTML = "<div class='no-lots'></div>"
 
 
 class FakeResponse:
-    def __init__(self, text):
+    def __init__(self, text, status_code=200):
         self.text = text
+        self.status_code = status_code
 
 
 class FakeSession:
@@ -131,6 +133,34 @@ class FakeSession:
         return FakeResponse(self._pages.get(key, ""))
 
 
+class AlwaysFailsSession:
+    """Every GET comes back with a non-200 status."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, url, params=None):  # pylint: disable=unused-argument
+        self.calls += 1
+        return FakeResponse("", status_code=503)
+
+
+class RaisesThenSucceedsSession:
+    """Fails (by raising) the first ``n_failures`` calls, then delegates
+    to a real FakeSession -- simulates a transient network error rather
+    than an HTTP error status."""
+
+    def __init__(self, n_failures, real_session):
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.calls = 0
+
+    def get(self, url, params=None):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            raise ConnectionError("simulated transient failure")
+        return self.real_session.get(url, params=params)
+
+
 class TestWhiskyAuctionDiscover(unittest.TestCase):
     def test_filters_to_wine_titled_auctions(self):
         f = WhiskyAuctionFetcher()
@@ -140,6 +170,23 @@ class TestWhiskyAuctionDiscover(unittest.TestCase):
         self.assertEqual([r.auction_id for r in refs], ["198"])
         self.assertEqual(refs[0].title, "June 2026 - Fine & Rare Wines")
         self.assertEqual(refs[0].date, "23 Jun 2026")
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_raises_when_the_archive_is_unreadable(self, _mock_sleep):
+        f = WhiskyAuctionFetcher()
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_recovers_from_the_underlying_call_raising(self, _mock_sleep):
+        f = WhiskyAuctionFetcher()
+        real = FakeSession({
+            ("https://whisky.auction/auctions", None): AUCTIONS_HTML})
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["198"])
 
 
 class TestWhiskyAuctionFetch(unittest.TestCase):
@@ -325,6 +372,38 @@ class TestWhiskyAuctionFetch(unittest.TestCase):
         lots = result.data["lots"]
         self.assertIsNone(lots[2]["producer"])
         self.assertIsNone(lots[3]["producer"])
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_raises_when_a_page_is_persistently_unreadable(
+            self, _mock_sleep):
+        # Review finding: a failure on PAGE 0 specifically is worse
+        # than the later-page case the "Showing N of TOTAL" check
+        # already catches -- expected_total is never learned from a
+        # failed page 0 either, so that cross-check couldn't fire, and
+        # the auction would silently archive with zero lots.
+        f = WhiskyAuctionFetcher()
+        ref = AuctionRef("whiskyauction", "198",
+                         url="https://whisky.auction/auctions/auction/198",
+                         title="June 2026 - Fine & Rare Wines")
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_fetch_recovers_from_a_transient_page_failure(
+            self, _mock_sleep):
+        f = WhiskyAuctionFetcher()
+        ref = AuctionRef("whiskyauction", "198",
+                         url="https://whisky.auction/auctions/auction/198",
+                         title="June 2026 - Fine & Rare Wines")
+        real = FakeSession({
+            ("https://whisky.auction/auctions/auction/198", 0): LOTS_HTML,
+            ("https://whisky.auction/auctions/auction/198", 1): EMPTY_HTML,
+        })
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        result = f.fetch(session, ref)
+        self.assertEqual(len(result.data["lots"]), 3)
 
 
 if __name__ == "__main__":
