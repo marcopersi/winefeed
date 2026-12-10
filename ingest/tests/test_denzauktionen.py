@@ -1,3 +1,4 @@
+# pylint: disable=protected-access
 import datetime
 import unittest
 from unittest.mock import patch
