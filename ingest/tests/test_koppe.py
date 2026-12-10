@@ -241,14 +241,20 @@ class TestKoppeFetch(unittest.TestCase):
         that text previously picked up incidental digits ("4") as if
         they were the lot's own number, colliding with the real lot 4.
         With no numeric neighbour on either side here to bracket it
-        against (the only lot in this auction), the raw label is kept
-        as-is rather than inventing a number."""
+        against (the only lot in this auction), the real number is
+        never guessed -- the raw label moves to ``label`` and
+        ``lot_no`` instead gets a unique, explicitly non-catalog
+        positional id, since two cards sharing the same raw label text
+        as their lot_no would otherwise look like the same lot to
+        _flag_duplicate_lots (data/build_db.py) if their other fields
+        also matched."""
         f = KoppeFetcher()
         card = _lot_card(lot_nr_text="only 4 bottles worldwide")
         session = FakeSession({"auktionen/10": FakeResponse(_page(1, card))})
         result = f.fetch(session, self._ref())
-        self.assertEqual(result.data["lots"][0]["lot_no"],
-                         "only 4 bottles worldwide")
+        lot = result.data["lots"][0]
+        self.assertEqual(lot["lot_no"], "LABEL-1")
+        self.assertEqual(lot["label"], "only 4 bottles worldwide")
 
     def test_recovers_the_real_number_of_a_bracketed_label_card(self):
         """Confirmed real, live: checked over the full archive at the
@@ -275,7 +281,10 @@ class TestKoppeFetch(unittest.TestCase):
         have a genuine gap that has nothing to do with a label card --
         a run of label cards must only be renumbered when the gap on
         either side of it exactly matches the run's own length, never
-        guessed from a mismatched bracket."""
+        guessed from a mismatched bracket. The raw label still moves
+        to ``label`` and gets a unique positional ``lot_no`` rather
+        than keeping the raw label text as lot_no (see the
+        no-numeric-neighbour test above for why)."""
         f = KoppeFetcher()
         cards = [_lot_card(lot_no="1"),
                 _lot_card(lot_nr_text="TOP PRICE"),
@@ -284,8 +293,29 @@ class TestKoppeFetch(unittest.TestCase):
             "auktionen/10": FakeResponse(_page(3, *cards))})
         result = f.fetch(session, self._ref())
         lot = result.data["lots"][1]
-        self.assertEqual(lot["lot_no"], "TOP PRICE")
-        self.assertIsNone(lot["label"])
+        self.assertEqual(lot["lot_no"], "LABEL-2")
+        self.assertEqual(lot["label"], "TOP PRICE")
+
+    def test_two_unresolved_same_label_cards_get_distinct_lot_numbers(self):
+        """Review finding, confirmed real: two separate cards sharing
+        the exact same unresolved marketing label (e.g. both "TOP
+        PRICE") used to both end up with lot_no equal to that same raw
+        text and label=None -- if their other fields also happened to
+        match (plausible: two half-cases of the same wine, same
+        price), _flag_duplicate_lots (data/build_db.py) keys on
+        (auction_id, lot_no) plus content and would wrongly flag the
+        second one as a DUP_CANDIDATE, a genuine lot excluded from
+        downstream price analysis as if it were a duplicate row."""
+        f = KoppeFetcher()
+        cards = [_lot_card(lot_nr_text="TOP PRICE"),
+                _lot_card(lot_nr_text="TOP PRICE")]
+        session = FakeSession({
+            "auktionen/10": FakeResponse(_page(2, *cards))})
+        result = f.fetch(session, self._ref())
+        lot_nos = [lot["lot_no"] for lot in result.data["lots"]]
+        self.assertEqual(len(lot_nos), len(set(lot_nos)))
+        for lot in result.data["lots"]:
+            self.assertEqual(lot["label"], "TOP PRICE")
 
     def test_captures_price_sold_without_live_bids(self):
         """Confirmed real, live (auction 1/#521): a lot with zero live
