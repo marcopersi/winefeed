@@ -38,11 +38,34 @@ out to be unused by this fetcher.
   raw bytes.
 """
 import re
+import time
 
 from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://www.bagherawines.auction"
 ARCHIVE_URL = f"{BASE_URL}/fr/catalogue/archive"
+# discover()'s own archive-page fetch had no status check or retry at
+# all -- a transient failure there silently fell through as an empty
+# (or error-page) html string with no "catalogue/voir/" matches,
+# instead of raising, so discover() could silently return too few (or
+# zero) sales. fetch()'s own two fetches (detail page, results PDF)
+# already raised on a non-200, but with no retry, so even a single
+# transient blip cost a full month until the next scheduled run.
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 _VOIR_RE = re.compile(r"catalogue/voir/(\d+)")
 _PDF_RE = re.compile(
@@ -64,7 +87,13 @@ class BagheraFetcher:
     provider = "baghera"
 
     def discover(self, session):
-        html = session.get(ARCHIVE_URL).text
+        resp = _get_retrying(session, ARCHIVE_URL)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/discover: {ARCHIVE_URL} never returned "
+                f"a readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        html = resp.text
         ids = sorted(set(int(m.group(1)) for m in _VOIR_RE.finditer(html)))
         return [
             AuctionRef(provider=self.provider, auction_id=str(i),
@@ -73,9 +102,10 @@ class BagheraFetcher:
         ]
 
     def fetch(self, session, ref):
-        resp = session.get(ref.url)
-        status = getattr(resp, "status_code", 200)
-        if status != 200:
+        resp = _get_retrying(session, ref.url)
+        status = getattr(resp, "status_code", None) if resp is not None \
+            else None
+        if resp is None or status != 200:
             raise RuntimeError(
                 f"baghera/{ref.auction_id}: HTTP {status} for {ref.url}")
         html = resp.text
@@ -96,9 +126,10 @@ class BagheraFetcher:
             if month:
                 date_tag = f"_{year}{month:02d}{int(day):02d}"
 
-        pdf_resp = session.get(pdf_url)
-        pdf_status = getattr(pdf_resp, "status_code", 200)
-        if pdf_status != 200:
+        pdf_resp = _get_retrying(session, pdf_url)
+        pdf_status = getattr(pdf_resp, "status_code", None) \
+            if pdf_resp is not None else None
+        if pdf_resp is None or pdf_status != 200:
             raise RuntimeError(
                 f"baghera/{ref.auction_id}: HTTP {pdf_status} for {pdf_url}")
         content = getattr(pdf_resp, "content", None)

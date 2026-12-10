@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.baghera import BagheraFetcher
 from ingest.models import AuctionRef
@@ -40,6 +41,34 @@ class FakeSession:
         return FakeResponse(status_code=404)
 
 
+class AlwaysFailsSession:
+    """Every GET comes back with a non-200 status."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, url):  # pylint: disable=unused-argument
+        self.calls += 1
+        return FakeResponse(status_code=503)
+
+
+class RaisesThenSucceedsSession:
+    """Fails (by raising) the first ``n_failures`` calls, then delegates
+    to a real FakeSession -- simulates a transient network error rather
+    than an HTTP error status."""
+
+    def __init__(self, n_failures, real_session):
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.calls = 0
+
+    def get(self, url):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            raise ConnectionError("simulated transient failure")
+        return self.real_session.get(url)
+
+
 class TestBaghera(unittest.TestCase):
     def test_discover_lists_every_archive_id(self):
         f = BagheraFetcher()
@@ -78,7 +107,8 @@ class TestBaghera(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             f.fetch(session, ref)
 
-    def test_fetch_raises_on_http_error(self):
+    @patch("ingest.fetchers.baghera.time.sleep")
+    def test_fetch_raises_on_http_error(self, _mock_sleep):
         f = BagheraFetcher()
         ref = AuctionRef("baghera", "999",
                          url="https://www.bagherawines.auction/fr/"
@@ -87,6 +117,63 @@ class TestBaghera(unittest.TestCase):
             {"catalogue/voir/999": FakeResponse(status_code=404)})
         with self.assertRaises(RuntimeError):
             f.fetch(session, ref)
+
+    @patch("ingest.fetchers.baghera.time.sleep")
+    def test_discover_raises_when_the_archive_is_unreadable(
+            self, _mock_sleep):
+        f = BagheraFetcher()
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.baghera.time.sleep")
+    def test_discover_recovers_from_the_underlying_call_raising(
+            self, _mock_sleep):
+        f = BagheraFetcher()
+        real = FakeSession({"catalogue/archive": FakeResponse(ARCHIVE_HTML)})
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["25", "175", "176"])
+
+    @patch("ingest.fetchers.baghera.time.sleep")
+    def test_fetch_recovers_from_a_transient_detail_page_failure(
+            self, _mock_sleep):
+        f = BagheraFetcher()
+        ref = AuctionRef("baghera", "25",
+                         url="https://www.bagherawines.auction/fr/"
+                             "catalogue/voir/25")
+        real = FakeSession({
+            "catalogue/voir/25": FakeResponse(DETAIL_HTML_WITH_PDF),
+            "Henri_Jayer_The_Heritage": FakeResponse(content=b"%PDF-fake"),
+        })
+        session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        result = f.fetch(session, ref)
+        self.assertEqual(result.content, b"%PDF-fake")
+
+    @patch("ingest.fetchers.baghera.time.sleep")
+    def test_fetch_recovers_from_a_transient_pdf_failure(self, _mock_sleep):
+        f = BagheraFetcher()
+        ref = AuctionRef("baghera", "25",
+                         url="https://www.bagherawines.auction/fr/"
+                             "catalogue/voir/25")
+        real = FakeSession({
+            "catalogue/voir/25": FakeResponse(DETAIL_HTML_WITH_PDF),
+            "Henri_Jayer_The_Heritage": FakeResponse(content=b"%PDF-fake"),
+        })
+
+        class _FailOnPdf:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url):
+                self.calls += 1
+                if "Henri_Jayer" in url and self.calls <= 2:
+                    return FakeResponse(status_code=503)
+                return real.get(url)
+
+        result = f.fetch(_FailOnPdf(), ref)
+        self.assertEqual(result.content, b"%PDF-fake")
 
 
 if __name__ == "__main__":
