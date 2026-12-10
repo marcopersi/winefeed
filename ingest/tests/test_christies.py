@@ -1,3 +1,4 @@
+# pylint: disable=too-many-public-methods
 import json
 import unittest
 from unittest.mock import patch
@@ -397,6 +398,124 @@ class TestChristies(unittest.TestCase):
 
         result = _get_retry(NotFoundSession(), "http://example.com")
         self.assertIs(result, PERMANENT_SKIP)
+
+    @patch("ingest.fetchers.christies.time.sleep")
+    def test_discover_raises_when_the_calendar_is_persistently_unreadable(
+            self, _mock_sleep):
+        # Review finding: discover()'s calendar fetch had no retry or
+        # status check at all -- a transient failure there silently
+        # produced zero CALENDAR_ENTRY matches (an empty/error body)
+        # instead of raising.
+        f = ChristiesFetcher()
+
+        class AlwaysFailsSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url):  # pylint: disable=unused-argument
+                self.calls += 1
+                return FakeResponse(text="", status_code=503)
+
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.christies.time.sleep")
+    def test_discover_recovers_from_a_transient_calendar_failure(
+            self, _mock_sleep):
+        f = ChristiesFetcher()
+        real = FakeSession(results=CALENDAR_HTML)
+
+        class FlakyOnceSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url):
+                self.calls += 1
+                if self.calls == 1:
+                    return FakeResponse(text="", status_code=503)
+                return real.get(url)
+
+        refs = f.discover(FlakyOnceSession())
+        self.assertEqual([r.auction_id for r in refs], ["31122"])
+
+    @patch("ingest.fetchers.christies.time.sleep")
+    def test_fetch_raises_when_the_landing_page_is_persistently_unreadable(
+            self, _mock_sleep):
+        from ingest.models import AuctionRef
+        f = ChristiesFetcher()
+        ref = AuctionRef(
+            "christies", "31122",
+            url="https://www.christies.com/en/auction/auction-31122")
+
+        class AlwaysFailsSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, params=None, headers=None):
+                # pylint: disable=unused-argument
+                self.calls += 1
+                return FakeResponse(text="", status_code=503)
+
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.christies.time.sleep")
+    def test_fetch_raises_when_lotsearch_is_persistently_unreadable(
+            self, _mock_sleep):
+        # Review finding: _all_lots()'s lotsearch call had no retry or
+        # status check either -- a transient failure there raised a
+        # raw AttributeError/ValueError from calling .json() on a
+        # broken response instead of a clean MalformedResponse.
+        from ingest.models import AuctionRef
+        f = ChristiesFetcher()
+        ref = AuctionRef(
+            "christies", "31122",
+            url="https://www.christies.com/en/auction/auction-31122")
+
+        class LotsearchAlwaysFails:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, params=None, headers=None):
+                # pylint: disable=unused-argument
+                self.calls += 1
+                if "lotsearch" in url:
+                    return FakeResponse(text="", status_code=503)
+                return FakeResponse(text=AUCTION_HTML)
+
+        session = LotsearchAlwaysFails()
+        with self.assertRaises(MalformedResponse):
+            f.fetch(session, ref)
+
+    @patch("ingest.fetchers.christies.time.sleep")
+    def test_fetch_recovers_from_a_transient_lotsearch_failure(
+            self, _mock_sleep):
+        from ingest.models import AuctionRef
+        f = ChristiesFetcher()
+        ref = AuctionRef(
+            "christies", "31122",
+            url="https://www.christies.com/en/auction/auction-31122")
+        real = FakeSession(
+            auction=AUCTION_HTML,
+            lotsearch_pages=[{"lots": [LOT], "total_hits_filtered": 1}])
+
+        class FlakyLotsearchOnce:
+            def __init__(self):
+                self.lotsearch_calls = 0
+
+            def get(self, url, params=None, headers=None):
+                if "lotsearch" in url:
+                    self.lotsearch_calls += 1
+                    if self.lotsearch_calls == 1:
+                        return FakeResponse(text="", status_code=503)
+                return real.get(url, params=params, headers=headers)
+
+        result = f.fetch(FlakyLotsearchOnce(), ref)
+        self.assertEqual(len(result.data["lots"]), 1)
 
 
 if __name__ == "__main__":
