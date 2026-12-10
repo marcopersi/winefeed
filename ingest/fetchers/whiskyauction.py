@@ -52,8 +52,14 @@ _MAX_RETRIES = 3
 # pages) empty result instead of a failure to retry. These are
 # Cloudflare's own standard "Just a moment..." interstitial markers,
 # distinct from this site's real markup either way.
+#
+# Second review finding: "challenge-platform" was too generic -- it also
+# appears in the URL of Cloudflare's PASSIVE bot-management script (see
+# the module docstring: present on every real page here, never blocks a
+# plain curl). Keeping it would retry-then-reject every genuine page.
+# Dropped in favour of markers unique to the actual interstitial.
 _CHALLENGE_MARKERS = (
-    "Just a moment", "cf-browser-verification", "challenge-platform",
+    "Just a moment", "cf-browser-verification",
     "Enable JavaScript and cookies to continue",
 )
 
