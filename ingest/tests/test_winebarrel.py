@@ -1,3 +1,4 @@
+# pylint: disable=too-many-public-methods
 import unittest
 from unittest.mock import patch
 
