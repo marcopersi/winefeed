@@ -774,7 +774,7 @@ def _json_files(house, pattern=None):
             and not f.endswith("wines_directory.json")]
 
 
-def _dedupe_auction_files(files, id_fn):
+def _dedupe_auction_files(files, id_fn, tie_break_key_fn=None):
     """Several houses' archives carry the SAME real auction twice under
     two different paths: an old, pre-manifest dated-folder capture
     (e.g. "HDH/2014/02_Februar/1402.json") and a newer flat-path
@@ -797,14 +797,32 @@ def _dedupe_auction_files(files, id_fn):
     would produce (mirroring each loader's own ``aid = str(a.get(...))``
     line) so the grouping matches exactly what ``add_auction`` would
     key on.
+
+    Review finding (confirmed real, live local archive): an EQUAL lot
+    count is not actually rare, and on a tie this fell back to
+    whichever path glob/sorted() happened to visit first -- an
+    accident of string sorting, not an intentional rule either way
+    (see ``_koppe_has_lot_no`` for the specific, confirmed-live case
+    this matters for). ``tie_break_key_fn(d)``, when given, breaks a
+    tie by keeping the file with the HIGHER key value instead of the
+    first one visited -- opt-in per caller, not a blanket "newer
+    always wins" default, since the right direction has only been
+    confirmed for the one caller that passes it, not verified for
+    every other house sharing this function.
     """
     best = {}
     for f in files:
         d = load_json(f)
         aid = id_fn(d)
-        n_lots = len(d.get("lots", []))
-        if aid not in best or n_lots > best[aid][1]:
-            best[aid] = (f, n_lots)
+        # Cache the tie-break key rather than keeping `d` itself alive
+        # in `best` for the whole dedupe pass -- on archives this size
+        # (hundreds of auctions, each file up to several MB), holding
+        # every still-live candidate's full parsed JSON simultaneously
+        # would needlessly multiply peak memory use.
+        key = (len(d.get("lots", [])),
+               tie_break_key_fn(d) if tie_break_key_fn else 0)
+        if aid not in best or key > best[aid][1]:
+            best[aid] = (f, key)
     return sorted(f for f, _ in best.values())
 
 
@@ -2345,11 +2363,26 @@ def load_pandolfini_legacy(b, limit):
             return
 
 
+def _koppe_has_lot_no(d):
+    """Tie-break key for _dedupe_auction_files: confirmed real on
+    Koppe ids 1/2/3/4/8/9/10, every dated (pre-pipeline) capture lacks
+    lot_no/label entirely while every flat re-fetch has them -- on an
+    equal lot count, prefer the file that actually has it. Counts
+    across every lot, not just the first one: a single-lot check
+    would silently fall back to the accidental sort-order pick this
+    tie-break exists to avoid, for the (unconfirmed but possible --
+    the fetcher's own docstring calls lot_no "almost every lot, not
+    every lot") case where a fresh capture's own first lot happens to
+    be the one missing it."""
+    return sum(1 for lot in d.get("lots") or [] if lot.get("lot_no") is not None)
+
+
 def load_koppe(b, limit):
     n = 0
     for f in _dedupe_auction_files(
             _json_files("Koppe"),
-            lambda d: str(d.get("auction", {}).get("id"))):
+            lambda d: str(d.get("auction", {}).get("id")),
+            tie_break_key_fn=_koppe_has_lot_no):
         d = load_json(f)
         b.set_source(f)
         a = d.get("auction", {})
