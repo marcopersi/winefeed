@@ -69,6 +69,17 @@ class DorotheumFetcher:
                 auction_id=aid,
                 url=f"{self.base_url}/de/a/{aid}/",
             ))
+        if not refs:
+            # Review finding: an HTTP-200 response with an empty body or
+            # an unsolved Cloudflare challenge page still passes the
+            # status check above, and re.finditer on it just yields
+            # zero matches -- indistinguishable from a real discovery
+            # that found nothing, which never legitimately happens here
+            # (the overview page always lists past auctions).
+            raise RuntimeError(
+                f"{self.provider}/discover: {url} had no "
+                f"/de/a/{{id}}/ auction links at all (possibly an "
+                f"unsolved challenge page or a changed page structure)")
         return refs
 
     def fetch(self, session, ref):
