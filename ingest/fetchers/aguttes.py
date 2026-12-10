@@ -41,20 +41,53 @@ encountered via plain curl_cffi, confirmed on ~15 manual requests).
   opposite number) -- confirmed real: "0.00" (not null/absent) is how an
   unsold lot's price reads here, so ``sold`` is ``price > 0``, not merely
   "price is not None".
+
+Review finding, confirmed real: unlike every other recently-hardened
+fetcher in this package, every ``session.get()`` call here was bare --
+no status check, no retry on a transient failure or the call itself
+raising. A non-200/garbage body would still fail loud (via
+MalformedResponse, once its JSON can't be found), but a transient
+503 would abort discover() or fetch() for that ref outright rather
+than recovering, unlike hdh/koppe/winebarrel/langtons/dobiaschofsky/
+weinauktionator/pandolfini. Routed through the same _get_retrying
+pattern now.
 """
 import json
 import re
+import time
 
 from bs4 import BeautifulSoup
 
 from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://www.aguttes.com"
+_MAX_RETRIES = 3
 LISTING_PATH = "/ventes/ventes-passees"
 # Aguttes' own structured department id for "Grands Vins & Spiritueux"
 # (confirmed stable across every wine sale checked, both current
 # V{YY}VIN{NN}-coded sales and older numeric-only sale_no legacy ones).
 WINE_DEPARTMENT_UUID = "e321d3cf-ae9d-43a2-9959-7e035e52eeda"
+
+
+def _get_retrying(session, url, params=None):
+    """A single GET, retried up to _MAX_RETRIES times on either a
+    non-200 or the underlying call itself raising. Returns the
+    response once read (whatever its final status), or None if every
+    attempt raised -- callers must still check ``.status_code``
+    themselves; this only guards against the call never returning
+    anything to check at all."""
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url, params=params, timeout=30)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
+
 
 _NEXT_DATA = re.compile(
     r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
@@ -166,9 +199,15 @@ class AguttesFetcher:
         page = 1
         total_pages = 1
         while page <= total_pages:
-            html = session.get(f"{BASE_URL}{LISTING_PATH}",
-                               params={"page": page}).text
-            payload = _next_data(html)
+            resp = _get_retrying(session, f"{BASE_URL}{LISTING_PATH}",
+                                 params={"page": page})
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                status = getattr(resp, "status_code", None)
+                raise RuntimeError(
+                    f"aguttes/discover: {LISTING_PATH} (page {page}) "
+                    f"never returned a readable response (last status: "
+                    f"{status})")
+            payload = _next_data(resp.text)
             if payload is None:
                 raise MalformedResponse(
                     f"aguttes: no __NEXT_DATA__ on {LISTING_PATH} "
@@ -194,8 +233,13 @@ class AguttesFetcher:
         return refs
 
     def fetch(self, session, ref):
-        html = session.get(ref.url, params={"page": 1}).text
-        payload = _next_data(html)
+        resp = _get_retrying(session, ref.url, params={"page": 1})
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            status = getattr(resp, "status_code", None)
+            raise RuntimeError(
+                f"{self.provider}/{ref.auction_id}: {ref.url} never "
+                f"returned a readable response (last status: {status})")
+        payload = _next_data(resp.text)
         if payload is None:
             raise MalformedResponse(
                 f"{self.provider}/{ref.auction_id}: no __NEXT_DATA__ on "
@@ -231,8 +275,14 @@ class AguttesFetcher:
                         f"{count} lots, got {len(lots_raw)}")
                 break
             page += 1
-            html = session.get(ref.url, params={"page": page}).text
-            payload = _next_data(html)
+            resp = _get_retrying(session, ref.url, params={"page": page})
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                status = getattr(resp, "status_code", None)
+                raise RuntimeError(
+                    f"{self.provider}/{ref.auction_id}: {ref.url} "
+                    f"(page {page}) never returned a readable response "
+                    f"(last status: {status})")
+            payload = _next_data(resp.text)
             if payload is None:
                 raise MalformedResponse(
                     f"{self.provider}/{ref.auction_id}: no __NEXT_DATA__ "

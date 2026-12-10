@@ -1,6 +1,7 @@
 # pylint: disable=protected-access
 import json
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.aguttes import (
     WINE_DEPARTMENT_UUID, AguttesFetcher, MalformedResponse,
@@ -77,7 +78,7 @@ class FakeSession:
         self._catalogue = catalogue_pages or {}
         self.requests = []
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, timeout=None):  # pylint: disable=unused-argument
         page = (params or {}).get("page", 1)
         self.requests.append((url, page))
         if url.endswith("/ventes/ventes-passees"):
@@ -88,8 +89,63 @@ class FakeSession:
 
 
 class _FakeResponse:
-    def __init__(self, text):
+    def __init__(self, text, status_code=200):
         self.text = text
+        self.status_code = status_code
+
+
+class AlwaysFailsSession:
+    def get(self, url, params=None, timeout=None):  # pylint: disable=unused-argument
+        return _FakeResponse("", status_code=500)
+
+
+class FlakyThenSucceedsSession:
+    """Fails (non-200, or raises) a fixed number of times, then
+    delegates to the given real session -- for exercising
+    _get_retrying's actual recovery path, not just its
+    immediate-success and permanent-failure ones."""
+    def __init__(self, n_failures, real_session, raises=False):
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.raises = raises
+        self.calls = 0
+
+    def get(self, url, params=None, timeout=None):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            if self.raises:
+                raise ConnectionError("simulated transient failure")
+            return _FakeResponse("", status_code=503)
+        return self.real_session.get(url, params=params, timeout=timeout)
+
+
+class FlakyPageSession:
+    """Fails (non-200, or raises) the first `n_failures` requests for
+    `target_page` specifically, then delegates to the real session --
+    every request for any OTHER page always goes straight through.
+    For confirming the retry applies independently to each page
+    fetched during pagination, not just the very first request."""
+    def __init__(self, target_page, n_failures, real_session, raises=False):
+        self.target_page = target_page
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.raises = raises
+        self.calls = 0
+        self._target_calls = 0
+
+    def get(self, url, params=None, timeout=None):
+        self.calls += 1
+        if (params or {}).get("page", 1) == self.target_page:
+            self._target_calls += 1
+            if self._target_calls <= self.n_failures:
+                if self.raises:
+                    raise ConnectionError("simulated transient failure")
+                return _FakeResponse("", status_code=503)
+        return self.real_session.get(url, params=params, timeout=timeout)
+
+
+def _patched_sleep(test_method):
+    return patch("ingest.fetchers.aguttes.time.sleep")(test_method)
 
 
 class DiscoverTests(unittest.TestCase):
@@ -119,6 +175,34 @@ class DiscoverTests(unittest.TestCase):
         session = FakeSession(listing_pages={1: "<html>no next data</html>"})
         with self.assertRaises(MalformedResponse):
             AguttesFetcher().discover(session)
+
+    @_patched_sleep
+    def test_raises_when_the_listing_is_unreadable(self, _mock_sleep):
+        """Review finding, confirmed real: unlike every other
+        recently-hardened fetcher, a transient failure here used to
+        propagate straight out of session.get() uncaught instead of
+        being retried."""
+        with self.assertRaisesRegex(RuntimeError, "never returned a "
+                                                    "readable response"):
+            AguttesFetcher().discover(AlwaysFailsSession())
+
+    @_patched_sleep
+    def test_recovers_from_a_transient_failure(self, _mock_sleep):
+        html = _listing_html([_sale_entry("wine-1")])
+        real = FakeSession(listing_pages={1: html})
+        session = FlakyThenSucceedsSession(2, real)
+        refs = AguttesFetcher().discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["wine-1"])
+        self.assertEqual(session.calls, 3)
+
+    @_patched_sleep
+    def test_recovers_from_the_underlying_call_raising(self, _mock_sleep):
+        html = _listing_html([_sale_entry("wine-1")])
+        real = FakeSession(listing_pages={1: html})
+        session = FlakyThenSucceedsSession(1, real, raises=True)
+        refs = AguttesFetcher().discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["wine-1"])
+        self.assertEqual(session.calls, 2)
 
 
 class FetchTests(unittest.TestCase):
@@ -321,6 +405,47 @@ class FetchTests(unittest.TestCase):
         session = FakeSession(catalogue_pages={(ref.url, 1): html})
         with self.assertRaises(MalformedResponse):
             AguttesFetcher().fetch(session, ref)
+
+    @_patched_sleep
+    def test_raises_when_the_catalogue_page_is_unreadable(
+            self, _mock_sleep):
+        ref = self._ref()
+        with self.assertRaisesRegex(RuntimeError, "never returned a "
+                                                    "readable response"):
+            AguttesFetcher().fetch(AlwaysFailsSession(), ref)
+
+    @_patched_sleep
+    def test_recovers_from_a_transient_failure_on_the_first_page(
+            self, _mock_sleep):
+        auction = _auction_meta()
+        lots = [_lot("1", "1 B WINE A")]
+        html = _catalogue_html(auction, lots)
+        ref = self._ref()
+        real = FakeSession(catalogue_pages={(ref.url, 1): html})
+        session = FlakyThenSucceedsSession(2, real)
+        result = AguttesFetcher().fetch(session, ref)
+        self.assertEqual(len(result.data["lots"]), 1)
+        self.assertEqual(session.calls, 3)
+
+    @_patched_sleep
+    def test_recovers_from_a_transient_failure_on_a_later_page(
+            self, _mock_sleep):
+        """The retry must apply to EVERY page fetched during
+        pagination, not just the first."""
+        auction = _auction_meta()
+        page1_lots = [_lot(str(i), f"1 B WINE {i}") for i in range(1, 25)]
+        page2_lots = [_lot("25", "1 B WINE 25")]
+        ref = self._ref()
+        html1 = _catalogue_html(auction, page1_lots, page=1, limit=24,
+                                count=25)
+        html2 = _catalogue_html(auction, page2_lots, page=2, limit=24,
+                                count=25)
+        real = FakeSession(catalogue_pages={
+            (ref.url, 1): html1, (ref.url, 2): html2})
+        session = FlakyPageSession(2, 1, real, raises=True)
+        result = AguttesFetcher().fetch(session, ref)
+        self.assertEqual(len(result.data["lots"]), 25)
+        self.assertEqual(session.calls, 3)
 
 
 def _drouot_gateway_html(vente, lots):
