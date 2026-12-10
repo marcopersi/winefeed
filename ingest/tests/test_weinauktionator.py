@@ -1,4 +1,6 @@
+import io
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from ingest.fetchers.weinauktionator import WeinauktionatorFetcher
@@ -13,7 +15,21 @@ RESULTS_HTML = (
     'Excel</a>'
 )
 
-VALID_XLSX = b"PK\x03\x04\x14\x00\x00\x00some-zip-bytes" + b"PK\x05\x06" + b"\x00" * 18
+
+def _real_zip():
+    """A real, structurally valid ZIP -- not just bytes shaped like
+    one. Review finding, confirmed real: a magic-byte fixture (the
+    ZIP local-file-header prefix plus an EOCD signature glued onto
+    some fake bytes) can satisfy a signature-only check without ever
+    being openable by zipfile, which would mask the exact gap the
+    fetcher's real validation now closes."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("dummy.txt", "hello world")
+    return buf.getvalue()
+
+
+VALID_XLSX = _real_zip()
 
 
 def _patched_sleep(test_method):
@@ -99,8 +115,7 @@ class TestWeinauktionator(unittest.TestCase):
                          url="https://example.com/39.xlsx")
         session = FakeSession(
             {"39.xlsx": FakeResponse(content=b"<html>blocked</html>")})
-        with self.assertRaisesRegex(RuntimeError, "doesn't look like a "
-                                                    "valid XLSX"):
+        with self.assertRaisesRegex(RuntimeError, "not a valid XLSX"):
             f.fetch(session, ref)
 
     def test_fetch_raises_on_truncated_xlsx_missing_eocd(self):
@@ -115,8 +130,26 @@ class TestWeinauktionator(unittest.TestCase):
         session = FakeSession(
             {"39.xlsx": FakeResponse(
                 content=b"PK\x03\x04\x14\x00\x00\x00cut off mid-stream")})
-        with self.assertRaisesRegex(RuntimeError, "doesn't look like a "
-                                                    "valid XLSX"):
+        with self.assertRaisesRegex(RuntimeError, "not a valid XLSX"):
+            f.fetch(session, ref)
+
+    def test_fetch_raises_on_xlsx_truncated_within_the_eocd_record(self):
+        """Review finding, confirmed real and reproduced directly: the
+        End Of Central Directory SIGNATURE can survive truncation even
+        when the 22-byte record it only begins is itself incomplete --
+        cutting as little as 1 byte off a real, valid ZIP's end still
+        leaves that signature within the file's final 1024 bytes, so
+        the old signature-only check would have accepted this exact
+        content. Only actually opening the archive (zipfile.ZipFile
+        itself, which the downstream XLSX parser would do anyway)
+        catches it."""
+        f = WeinauktionatorFetcher()
+        ref = AuctionRef("weinauktionator", "39",
+                         url="https://example.com/39.xlsx")
+        truncated = VALID_XLSX[:-3]
+        self.assertIn(b"PK\x05\x06", truncated[-1024:])
+        session = FakeSession({"39.xlsx": FakeResponse(content=truncated)})
+        with self.assertRaisesRegex(RuntimeError, "not a valid XLSX"):
             f.fetch(session, ref)
 
 

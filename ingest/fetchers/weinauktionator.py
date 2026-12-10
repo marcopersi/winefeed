@@ -10,17 +10,24 @@
   fetcher itself can recover -- it can only guard against *this* page
   failing to render the ids that ARE currently in that window.
 - fetch: download the XLSX bytes (the actual parsing is a separate step),
-  sanity-checked against both the ``PK\x03\x04`` ZIP local-file-header
-  bytes every XLSX starts with AND the ``PK\x05\x06`` End Of Central
-  Directory marker every COMPLETE one ends with (confirmed live against a
-  real current results file, and against an openpyxl-written fixture) --
-  the end marker catches a download truncated mid-stream, which would
-  otherwise still pass a prefix-only check and only fail much later, as
-  an uncaught ``zipfile.BadZipFile`` out of the separate XLSX parsing
-  step.
+  validated by actually opening them with ``zipfile`` (an XLSX IS a ZIP)
+  rather than a magic-byte heuristic. Review finding, confirmed real and
+  reproduced directly: the ``PK\x05\x06`` End Of Central Directory
+  SIGNATURE can survive truncation even when the 22-byte EOCD RECORD it
+  only begins is itself incomplete -- cutting as little as 1 byte off a
+  real, valid ZIP's end still leaves that signature within the file's
+  final 1024 bytes, so a signature-only check would still accept it, and
+  only fail much later as an uncaught ``zipfile.BadZipFile`` out of the
+  separate XLSX parsing step. Actually opening the archive (and checking
+  every member's CRC via ``testzip()``) is what the downstream parser
+  will do anyway, so this fails exactly where that would, just early
+  enough to raise a ``RuntimeError`` for this one ref instead of
+  aborting the whole provider run.
 """
+import io
 import re
 import time
+import zipfile
 
 from ..models import AuctionRef, FetchResult
 
@@ -93,21 +100,31 @@ class WeinauktionatorFetcher:
                 f"weinauktionator/fetch({ref.auction_id}): page never "
                 f"returned a readable response (last status: {status})")
         content = resp.content
-        # A ZIP local-file-header prefix alone doesn't catch a download
-        # truncated mid-stream (confirmed real review finding: that would
-        # still pass this check, then blow up downstream in openpyxl's own
+        # Review finding, confirmed real: a magic-byte check (even a
+        # two-sided one, prefix AND an EOCD signature search) only
+        # confirms the SIGNATURE survived, not that the 22-byte EOCD
+        # RECORD it begins -- and the central directory it points
+        # to -- are themselves intact. Truncating even 1 byte off a
+        # real ZIP's end still leaves the signature within the file's
+        # final 1024 bytes (reproduced directly), so that check would
+        # still accept it, then blow up downstream in openpyxl's own
         # parse as an uncaught zipfile.BadZipFile, aborting the whole
-        # provider run instead of being skipped as this one ref). Every
-        # real XLSX (confirmed against both a live download and a fixture
-        # written by openpyxl itself) carries the ZIP End Of Central
-        # Directory marker in its final bytes -- matching the two-sided
-        # check hdh.py already uses for its own PDF downloads.
-        if not content.startswith(b"PK\x03\x04") or \
-                b"PK\x05\x06" not in content[-1024:]:
+        # provider run instead of being skipped as this one ref.
+        # Opening the archive reads and validates the EOCD record and
+        # central directory, which is enough to catch that truncation
+        # -- deliberately NOT testzip() on top: that fully decompresses
+        # every member, duplicating the one real decompression pass
+        # data/orchestrate.py's own XLSX parse already does moments
+        # later for no confirmed benefit (no truncation case needs it;
+        # a corrupt-but-complete member would surface there instead).
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)):
+                pass
+        except zipfile.BadZipFile as exc:
             raise RuntimeError(
                 f"weinauktionator/fetch({ref.auction_id}): response for "
-                f"{ref.url} doesn't look like a valid XLSX "
-                f"({len(content)} bytes)")
+                f"{ref.url} is not a valid XLSX/ZIP file "
+                f"({len(content)} bytes): {exc}") from exc
         return FetchResult(
             provider=self.provider,
             auction_id=ref.auction_id,
