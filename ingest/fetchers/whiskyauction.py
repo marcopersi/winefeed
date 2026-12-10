@@ -45,19 +45,49 @@ BASE_URL = "https://whisky.auction"
 # zero lots instead of failing loud.
 _MAX_RETRIES = 3
 
+# Review finding: a Cloudflare interstitial still comes back as HTTP 200,
+# so the status check alone passed it straight through as if it were the
+# real page -- with neither .auctionentry nor .lot.lotItem on it, that
+# silently looked exactly like a genuine (too-few-auctions / no-more-
+# pages) empty result instead of a failure to retry. These are
+# Cloudflare's own standard "Just a moment..." interstitial markers,
+# distinct from this site's real markup either way.
+_CHALLENGE_MARKERS = (
+    "Just a moment", "cf-browser-verification", "challenge-platform",
+    "Enable JavaScript and cookies to continue",
+)
+
+
+def _looks_like_challenge(html):
+    return any(marker in html for marker in _CHALLENGE_MARKERS)
+
 
 def _get_retrying(session, url, params=None):
     resp = None
     for attempt in range(_MAX_RETRIES):
         try:
             resp = session.get(url, params=params)
-            if getattr(resp, "status_code", 200) == 200:
+            if (getattr(resp, "status_code", 200) == 200
+                    and not _looks_like_challenge(
+                        getattr(resp, "text", "") or "")):
                 return resp
         except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             resp = None
         if attempt < _MAX_RETRIES - 1:
             time.sleep(2 ** attempt)
     return resp
+
+
+def _raise_if_unreadable(resp, context):
+    status = getattr(resp, "status_code", 200)
+    if resp is None or status != 200:
+        raise RuntimeError(
+            f"{context} never returned a readable response (last "
+            f"status: {status})")
+    if _looks_like_challenge(getattr(resp, "text", "") or ""):
+        raise RuntimeError(
+            f"{context} returned a Cloudflare challenge page instead "
+            "of the real content")
 
 # The site's own "All Wine & Champagne" category filter value (the
 # checkbox list on an auction page: id="allWineChampagnes"). Passed as
@@ -180,11 +210,7 @@ class WhiskyAuctionFetcher:
     def discover(self, session):
         url = f"{self.base_url}/auctions"
         resp = _get_retrying(session, url)
-        if resp is None or getattr(resp, "status_code", 200) != 200:
-            raise RuntimeError(
-                f"{self.provider}/discover: {url} never returned a "
-                f"readable response (last status: "
-                f"{getattr(resp, 'status_code', None)})")
+        _raise_if_unreadable(resp, f"{self.provider}/discover: {url}")
         soup = BeautifulSoup(resp.text, "html.parser")
         refs = []
         for entry in soup.select(".auctionentry"):
@@ -224,11 +250,8 @@ class WhiskyAuctionFetcher:
                 "pageIndex": page, "pageSize": PAGE_SIZE,
                 "category": WINE_CATEGORIES,
             })
-            if resp is None or getattr(resp, "status_code", 200) != 200:
-                raise RuntimeError(
-                    f"whiskyauction/{ref.auction_id}: page {page} never "
-                    f"returned a readable response (last status: "
-                    f"{getattr(resp, 'status_code', None)})")
+            _raise_if_unreadable(
+                resp, f"whiskyauction/{ref.auction_id}: page {page}")
             soup = BeautifulSoup(resp.text, "html.parser")
             if page == 0:
                 expected_total = self._parse_total(soup)
