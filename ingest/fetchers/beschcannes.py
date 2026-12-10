@@ -166,20 +166,27 @@ class BeschCannesFetcher:
                    f"?page={page}")
             resp = _get_retrying(session, url)
             if resp is None or resp.status_code != 200:
-                if page == 1:
-                    # Nothing returned yet to lose -- see the non-200
-                    # check in fetch() for the same reasoning.
-                    raise RuntimeError(
-                        "besch-cannes/discover: listing page 1 never "
-                        "returned a readable response -- investigate "
-                        "before assuming there is genuinely nothing to "
-                        "report")
-                break
+                # Confirmed live (2026-12-10): well past the real last
+                # page (checked up to page=100), the listing always
+                # answers with a clean 200 and zero links -- it never
+                # returns a non-200. So exhausting retries here on ANY
+                # page is a genuine transport/server failure, not the
+                # listing's own way of saying "that's everything" --
+                # unlike page 1, there WAS something to lose: silently
+                # `break`-ing used to return only the earlier pages as a
+                # successful discovery, omitting however many older
+                # auctions the remaining pages hold with no error at all.
+                raise RuntimeError(
+                    f"besch-cannes/discover: listing page {page} never "
+                    "returned a readable response -- investigate before "
+                    "assuming the listing genuinely ends here")
             html = resp.text
+            raw_ids_this_page = set()
             found_this_page = 0
             for match in re.finditer(r'href="(/auctions/(\d+)-[^"]+)"',
                                       html):
                 aid = match.group(2)
+                raw_ids_this_page.add(aid)
                 if aid in seen:
                     continue
                 seen.add(aid)
@@ -195,6 +202,21 @@ class BeschCannesFetcher:
                         "besch-cannes/discover: listing page 1 had no "
                         "auction links at all -- investigate before "
                         "assuming there is genuinely nothing to report")
+                if raw_ids_this_page:
+                    # Confirmed real on the LOT-listing side of this
+                    # same site (see fetch()'s own repeated-lot check
+                    # below) that ?page=N can quietly re-serve an
+                    # earlier page's content -- a page that comes back
+                    # non-empty but with NOTHING new in it is that same
+                    # risk, not confirmed-live confirmation of a
+                    # genuine end: a truly empty page (the real end,
+                    # checked live up to page=100) has zero links on
+                    # it at all, not a full page of links already seen.
+                    raise RuntimeError(
+                        f"besch-cannes/discover: listing page {page} "
+                        "repeated only auction ids already seen on an "
+                        "earlier page -- investigate before assuming "
+                        "the listing genuinely ends here")
                 break
             page += 1
         return refs

@@ -1,3 +1,7 @@
+# pylint: disable=too-many-public-methods
+# -- TestBeschCannes alone covers discover()'s pagination/fail-loud paths
+# and fetch()'s many distinct deferral/raise conditions; one test method
+# per condition, same convention already used in test_loader_roundtrip.py.
 import datetime
 import unittest
 from unittest.mock import patch
@@ -89,7 +93,14 @@ class FakeSession:
 class TestBeschCannes(unittest.TestCase):
     def test_discover_dedupes(self):
         f = BeschCannesFetcher()
-        refs = f.discover(FakeSession({"past-auctions": BESCH_LIST}))
+
+        class PagedSession:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                if "page=1" in url:
+                    return FakeResponse(BESCH_LIST)
+                return FakeResponse("")  # page 2: genuinely empty, real end
+
+        refs = f.discover(PagedSession())
         self.assertEqual([r.auction_id for r in refs], ["408", "407"])
 
     def test_discover_follows_pagination_across_pages(self):
@@ -128,6 +139,71 @@ class TestBeschCannes(unittest.TestCase):
         f = BeschCannesFetcher()
         with self.assertRaises(RuntimeError):
             f.discover(FakeSession({"past-auctions": "<html></html>"}))
+
+    @_patched_sleep
+    def test_discover_raises_when_a_later_page_is_unreadable(
+            self, _mock_sleep):
+        """Confirmed real review finding: a genuine transport/server
+        failure on page 2+ used to just `break`, silently returning
+        only the earlier pages as a successful discovery -- omitting
+        however many older auctions the remaining pages hold, with no
+        error of any kind. Confirmed live (2026-12-10) that a page past
+        the listing's real end always answers with a clean 200 and zero
+        links, never a non-200 -- so exhausting retries on any page is
+        never how this listing says "that's everything"."""
+        f = BeschCannesFetcher()
+
+        class PagedSession:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                if "page=1" in url:
+                    return FakeResponse('<a href="/auctions/408-x">x</a>')
+                return FakeResponse("", status_code=500)
+
+        with self.assertRaisesRegex(RuntimeError, "listing page 2 never "
+                                                    "returned a readable "
+                                                    "response"):
+            f.discover(PagedSession())
+
+    @_patched_sleep
+    def test_discover_raises_when_page_1_itself_is_unreadable(
+            self, _mock_sleep):
+        """Dedicated coverage for page 1 specifically: the non-200
+        branch above is now one unconditional raise for every page,
+        not a page-1-only special case -- this confirms page 1 is
+        still covered by it, not just page 2+."""
+        f = BeschCannesFetcher()
+
+        class AlwaysFails:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                return FakeResponse("", status_code=500)
+
+        with self.assertRaisesRegex(RuntimeError, "listing page 1 never "
+                                                    "returned a readable "
+                                                    "response"):
+            f.discover(AlwaysFails())
+
+    def test_discover_raises_when_a_later_page_repeats_already_seen_ids(
+            self):
+        """A page that comes back non-empty but with nothing NEW in it
+        (e.g. ?page=N quietly re-serving an earlier page's content, the
+        same risk already confirmed real on this site's lot-listing
+        side -- see fetch()'s own repeated-lot check) looks exactly
+        like reaching the end to a check that only counts NEW ids --
+        it must be told apart from a genuinely empty page, confirmed
+        live to have zero links on it at all, not a page full of ids
+        already seen."""
+        f = BeschCannesFetcher()
+
+        class PagedSession:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                if "page=1" in url:
+                    return FakeResponse('<a href="/auctions/408-x">x</a>')
+                # page 2+: repeats page 1's own link, not actually empty
+                return FakeResponse('<a href="/auctions/408-x">x</a>')
+
+        with self.assertRaisesRegex(RuntimeError, "repeated only auction "
+                                                    "ids already seen"):
+            f.discover(PagedSession())
 
     def test_fetch_extracts_lots(self):
         f = BeschCannesFetcher()
