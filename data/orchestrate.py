@@ -139,7 +139,24 @@ def _store_parsed(provider, result, archive_path):
         src = os.path.join(d, f"input{suffix}")
         with open(src, "wb") as fh:
             fh.write(result.content)
-        parsed = parse(src)
+        # Review finding, confirmed real and reproduced directly: a
+        # parser (openpyxl, the PDF reader) raises whatever exception
+        # type its underlying library does for malformed content, not
+        # necessarily RuntimeError -- confirmed: openpyxl raises a
+        # bare OSError ("File contains no valid workbook part") for a
+        # structurally valid ZIP that passes every zipfile-level check
+        # a fetcher could reasonably do but still isn't a real
+        # workbook. Any non-RuntimeError here escapes uncaught past
+        # the one exception type run_provider's per-ref loop guards
+        # against, aborting the WHOLE provider run (and losing that
+        # run's own earlier, already-fetched refs' manifest update)
+        # instead of skipping just this one ref.
+        try:
+            parsed = parse(src)
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            raise RuntimeError(
+                f"{provider}/{result.auction_id}: parse failed "
+                f"({type(exc).__name__}): {exc}") from exc
     if not parsed.get("lots"):
         raise RuntimeError(
             f"{provider}/{result.auction_id}: empty parse result")
