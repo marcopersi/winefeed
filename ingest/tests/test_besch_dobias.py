@@ -10,6 +10,10 @@ from ingest.models import AuctionRef
 def _patched_sleep(test_method):
     return patch("ingest.fetchers.beschcannes.time.sleep")(test_method)
 
+
+def _patched_dobias_sleep(test_method):
+    return patch("ingest.fetchers.dobiaschofsky.time.sleep")(test_method)
+
 BESCH_LIST = ('<a href="/auctions/408-grands-vins-alcools">x</a>'
               '<a href="/auctions/407-grands-vins-alcools">y</a>'
               '<a href="/auctions/408-dup">z</a>')
@@ -60,6 +64,7 @@ class FakeResponse:
         self.text = text
         self.content = b""
         self.status_code = status_code
+        self.encoding = None
 
     def raise_for_status(self):
         return None
@@ -68,12 +73,17 @@ class FakeResponse:
 class FakeSession:
     def __init__(self, pages):
         self._pages = pages
+        self.responses = []
 
     def get(self, url, timeout=None):  # pylint: disable=unused-argument
         for key, text in self._pages.items():
             if key in url:
-                return FakeResponse(text)
-        return FakeResponse("", status_code=404)
+                resp = FakeResponse(text)
+                self.responses.append(resp)
+                return resp
+        resp = FakeResponse("", status_code=404)
+        self.responses.append(resp)
+        return resp
 
 
 class TestBeschCannes(unittest.TestCase):
@@ -473,6 +483,45 @@ class TestDobiaschofsky(unittest.TestCase):
         self.assertEqual(lot["vintage"], "1986")
         self.assertEqual(lot["hammer_chf"], 10000.0)
         self.assertEqual(lot["description"], "A129 | Romanee Conti, Grand Cru")
+
+    def test_fetch_sets_the_declared_charset_before_decoding(self):
+        """Confirmed live (2026-12-09): the page declares iso-8859-1 in
+        its own <meta charset>, but an HTTP client's own guess (utf-8)
+        corrupts every non-ASCII name -- "CHÂTEAU" comes back as
+        "CH�TEAU". The fake response here doesn't re-decode on an
+        encoding change, so this only confirms fetch() sets it; the
+        live probe is what confirms it matters."""
+        f = DobiaschofskyFetcher()
+        ref = AuctionRef("dobiaschofsky", "wein",
+                         url="https://www.dobiaschofsky.com/d346.html")
+        session = FakeSession({"d346.html": DOBIAS_PAGE})
+        f.fetch(session, ref)
+        self.assertEqual(session.responses[-1].encoding, "iso-8859-1")
+
+    @_patched_dobias_sleep
+    def test_fetch_raises_when_the_page_is_unreadable(self, _mock_sleep):
+        f = DobiaschofskyFetcher()
+        ref = AuctionRef("dobiaschofsky", "wein",
+                         url="https://www.dobiaschofsky.com/d346.html")
+
+        class AlwaysFails:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                return FakeResponse("", status_code=500)
+
+        with self.assertRaisesRegex(RuntimeError, "never returned a "
+                                                   "readable response"):
+            f.fetch(AlwaysFails(), ref)
+
+    def test_fetch_raises_on_zero_lots(self):
+        """An empty/changed page used to silently archive as a
+        legitimate (if tiny) sale -- indistinguishable from the real
+        highlights set briefly having zero entries."""
+        f = DobiaschofskyFetcher()
+        ref = AuctionRef("dobiaschofsky", "wein",
+                         url="https://www.dobiaschofsky.com/d346.html")
+        session = FakeSession({"d346.html": "<html></html>"})
+        with self.assertRaisesRegex(RuntimeError, "zero lots"):
+            f.fetch(session, ref)
 
 
 if __name__ == "__main__":
