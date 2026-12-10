@@ -46,7 +46,7 @@ class FakeResponse:
 
 
 class FakeSession:
-    def get(self, url):
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
         if "xlsx" in url:
             return FakeResponse(content=_xlsx_bytes())
         return FakeResponse(text=RESULTS_HTML)
