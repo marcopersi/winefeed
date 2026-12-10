@@ -6654,28 +6654,43 @@ def load_denz_wermuth(b, limit):
             date = _resolve_date(wz)
             if date and date in covered_dates:
                 continue
-            processed_wz.add(wz)
             with open(html_match, encoding="utf-8", errors="replace") as fh:
                 prices = _wermuth_parse_results_html(fh.read())
+            priced_lots = [{**lot, "hammer_price": prices.get(lot["lot_no"])}
+                           for lot in lots]
+            # Review finding, confirmed real: unlike the result-PDF
+            # loop above, this loop never ran its own candidate past
+            # _wermuth_is_already_loaded at all -- not a staleness gap
+            # introduced by that loop's own fix, a PRE-EXISTING one.
+            # The date-based check just above misses a sale resolved to
+            # the WRONG or a NULL date (the exact case
+            # _wermuth_is_already_loaded exists for -- see its own
+            # docstring); without this, a catalog+HTML pair filed under
+            # a mismatched WZ number for a sale already loaded (by
+            # either loop, this run or an earlier one) would still
+            # double-load here.
+            if _wermuth_is_already_loaded(priced_lots, existing_by_auction):
+                continue
+            processed_wz.add(wz)
             a_id = b.add_auction("wermuth-sa", f"denz-{wz}", f"WZ-{wz}",
                                  date, "CHF", "HAMMER")
             b.set_source(cat)
             seen_lots = set()
-            for lot in lots:
+            for lot in priced_lots:
                 if lot["lot_no"] in seen_lots:
                     continue
                 seen_lots.add(lot["lot_no"])
-                hammer = prices.get(lot["lot_no"])
+                hammer = lot["hammer_price"]
                 b.add_lot(a_id, {
-                    **lot, "hammer_price": hammer,
+                    **lot,
                     "price_basis": "HAMMER" if hammer else "UNKNOWN",
                     "currency": "CHF", "sold": 1 if hammer else 0,
                 })
                 # Same staleness fix as the result-PDF loop above --
                 # keeps existing_by_auction current for any later
                 # candidate compared against it in this same call.
-                if hammer is not None:
-                    existing_by_auction[a_id].add((lot["lot_no"], hammer))
+                _wermuth_record_existing(existing_by_auction, a_id,
+                                         lot["lot_no"], hammer)
             n += 1
             if limit and n >= limit:
                 return
