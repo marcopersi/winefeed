@@ -161,7 +161,16 @@ class SothebysFetcher:
                     f"sothebys/{auction_id}: {GRAPHQL_URL} returned a "
                     f"non-JSON response at offset {offset}"
                 ) from exc
-            data = body.get("data") or {}
+            if body.get("errors"):
+                raise RuntimeError(
+                    f"sothebys/{auction_id}: {GRAPHQL_URL} returned "
+                    f"GraphQL errors at offset {offset}: "
+                    f"{body['errors']!r}")
+            data = body.get("data")
+            if data is None:
+                raise RuntimeError(
+                    f"sothebys/{auction_id}: {GRAPHQL_URL} returned no "
+                    f"'data' field at offset {offset}: {body!r}")
             connection = ((data.get("auction") or {})
                           .get("lotCardsConnection") or {})
             page_lots = connection.get("lots") or []

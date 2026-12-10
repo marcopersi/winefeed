@@ -220,6 +220,32 @@ class TestSothebys(unittest.TestCase):
         self.assertEqual(
             result.data["lots"][0]["hammer_price"], "140000")
 
+    def test_fetch_raises_on_graphql_errors_in_an_http_200_response(self):
+        # Review finding: a GraphQL error payload still arrives with
+        # HTTP 200, so the status check alone passes it through. Without
+        # this guard, data.get("auction") on a {"data": null, "errors":
+        # [...]} body silently resolves to {}, which looks exactly like
+        # a genuine empty final page -- any lots already collected from
+        # earlier pages get archived and marked fetched, with no retry.
+        f = SothebysFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef("sothebys", "finest-whiskies-l26722",
+                         url="https://x/auction/x")
+        session = FakeSession(
+            {"auction/x": NEXT_DATA},
+            {"data": None, "errors": [{"message": "rate limited"}]})
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+
+    def test_fetch_raises_when_graphql_data_is_null_without_errors(self):
+        f = SothebysFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef("sothebys", "finest-whiskies-l26722",
+                         url="https://x/auction/x")
+        session = FakeSession({"auction/x": NEXT_DATA}, {"data": None})
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+
 
 if __name__ == "__main__":
     unittest.main()
