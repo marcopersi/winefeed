@@ -91,7 +91,17 @@ class MunichWineCompanyFetcher:
                 f"returned a readable response (last status: "
                 f"{getattr(resp, 'status_code', None)})")
         data = _parse_json(resp)
-        if not data.get("success"):
+        if "success" not in data:
+            # Review finding: an HTTP-200 JSON error body with no
+            # "success" field at all (e.g. {"message": "Internal
+            # server error"}) must not look like the legitimate
+            # explicit {"success": false} "no live auction right now"
+            # state -- both used to fall through to the same `return
+            # []`, reporting success on what was actually an API error.
+            raise RuntimeError(
+                f"{self.provider}/discover: {auctions_url} returned an "
+                f"unexpected response with no 'success' field: {data!r}")
+        if not data["success"]:
             return []
         slots = data.get("data") or {}
         refs = []
@@ -135,13 +145,17 @@ class MunichWineCompanyFetcher:
                 f"readable response (last status: "
                 f"{getattr(resp, 'status_code', None)})")
         data = _parse_json(resp)
+        if "success" not in data:
+            raise RuntimeError(
+                f"{self.provider}/fetch: {ref.url} returned an "
+                f"unexpected response with no 'success' field: {data!r}")
         # discover() only ever returns a ref for an auction already
         # confirmed closed and still within its aftersale window, so
         # this call should always succeed -- an explicit failure here
         # is a real problem (e.g. the aftersale window closed between
         # discover() and fetch(), or a transient API error), not a
         # legitimately empty auction.
-        if data.get("success") is False:
+        if data["success"] is False:
             raise RuntimeError(
                 f"{self.provider}/fetch: {ref.url} returned "
                 f"success=false: {data!r}")
