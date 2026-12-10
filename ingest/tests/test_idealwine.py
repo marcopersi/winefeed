@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.idealwine import IdealwineFetcher
 from ingest.models import AuctionRef
@@ -30,9 +31,10 @@ VARIANT_DATA = {
 
 # pylint: disable=too-few-public-methods
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200, text=""):
         self._payload = payload
-        self.text = ""
+        self.text = text
+        self.status_code = status_code
 
     def json(self):
         return self._payload
@@ -177,6 +179,93 @@ class TestIdealwine(unittest.TestCase):
             result.data["lastAdjudications"][0]["historicPrice"], 490620)
         self.assertEqual(result.data["meta"]["bottles"], 1)
         self.assertEqual(result.data["meta"]["format"], "BOUTEILLE")
+
+
+    @patch("ingest.fetchers.idealwine.time.sleep")
+    def test_read_build_id_raises_when_persistently_unreadable(
+            self, _mock_sleep):
+        from ingest.fetchers.idealwine import read_build_id
+
+        class AlwaysFailsSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, **kwargs):  # pylint: disable=unused-argument
+                self.calls += 1
+                return FakeResponse(None, status_code=503)
+
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            read_build_id(session)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.idealwine.time.sleep")
+    def test_read_build_id_recovers_from_a_transient_failure(
+            self, _mock_sleep):
+        from ingest.fetchers.idealwine import read_build_id
+
+        class FlakyOnceSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, **kwargs):  # pylint: disable=unused-argument
+                self.calls += 1
+                if self.calls == 1:
+                    return FakeResponse(None, status_code=503)
+                return FakeResponse(None, text='{"buildId":"b1"}')
+
+        self.assertEqual(read_build_id(FlakyOnceSession()), "b1")
+
+    @patch("ingest.fetchers.idealwine.time.sleep")
+    def test_fetch_raises_when_the_page_is_persistently_unreadable(
+            self, _mock_sleep):
+        f = IdealwineFetcher(build_id="b1")
+        ref = AuctionRef(
+            provider="idealwine", auction_id="112168-2023",
+            url="https://www.idealwine.com/_next/data/b1/de/"
+                "kaufen-ein-wein/2802611-morgon-cote-du-py.json",
+            title="Morgon Côte du Py", date="2023",
+            meta={"product_id": 112168, "vintage": 2023,
+                  "product_variant_id": 2802611})
+
+        class AlwaysFailsSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, **kwargs):  # pylint: disable=unused-argument
+                self.calls += 1
+                return FakeResponse(None, status_code=503)
+
+        session = AlwaysFailsSession()
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.idealwine.time.sleep")
+    def test_fetch_recovers_from_a_transient_page_failure(self, _mock_sleep):
+        f = IdealwineFetcher(build_id="b1")
+        ref = AuctionRef(
+            provider="idealwine", auction_id="112168-2023",
+            url="https://www.idealwine.com/_next/data/b1/de/"
+                "kaufen-ein-wein/2802611-morgon-cote-du-py.json",
+            title="Morgon Côte du Py", date="2023",
+            meta={"product_id": 112168, "vintage": 2023,
+                  "product_variant_id": 2802611})
+        real = FakeSession()
+
+        class FlakyOnceSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return FakeResponse(None, status_code=503)
+                return real.get(url, **kwargs)
+
+        result = f.fetch(FlakyOnceSession(), ref)
+        self.assertEqual(
+            result.data["lastAdjudications"][0]["historicPrice"], 490620)
 
 
 if __name__ == "__main__":
