@@ -56,6 +56,27 @@ PAGE_SIZE = 50
 # so this is a transient failure under sustained crawl load, not a
 # real end of pagination.
 _MAX_PAGE_RETRIES = 3
+# discover()'s own listing/year-filter requests and _fetch_detail()'s
+# per-lot request had no retry or status check at all -- a transient
+# HTTP failure there previously propagated as a raw exception instead
+# of a clear, fail-loud error. Separate from _MAX_PAGE_RETRIES above:
+# that one also tolerates a genuinely empty FINAL page as the real end
+# of pagination, which doesn't apply here.
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url, params=None):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url, params=params)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 # Collapses christies.py's own two-tier WINE_TITLE/AMBIGUOUS_TITLE idea
 # into one list: being over-inclusive here only costs one extra GET
@@ -136,7 +157,13 @@ class DrouotTemplateFetcher:
 
     def discover(self, session):
         listing_url = f"{self.base_url}{self.results_path}"
-        html = session.get(listing_url).text
+        resp = _get_retrying(session, listing_url)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/discover: {listing_url} never returned "
+                f"a readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        html = resp.text
         # The bare listing page's own ``?year=N`` links cover the site's
         # full archive range (confirmed: 1970 and 2005-2026 on Art
         # Richelieu) -- read from the page rather than hardcoding a
@@ -148,7 +175,13 @@ class DrouotTemplateFetcher:
         refs = []
         seen = set()
         for year in years:
-            page = session.get(listing_url, params={"year": year}).text
+            resp = _get_retrying(session, listing_url, params={"year": year})
+            if resp is None or getattr(resp, "status_code", 200) != 200:
+                raise RuntimeError(
+                    f"{self.provider}/discover: {listing_url}?year={year} "
+                    f"never returned a readable response (last status: "
+                    f"{getattr(resp, 'status_code', None)})")
+            page = resp.text
             soup = BeautifulSoup(page, "html.parser")
             for entry in soup.select(".calendrier.entry"):
                 link = entry.select_one('a[href^="/catalogue/"]')
@@ -230,26 +263,39 @@ class DrouotTemplateFetcher:
         )
 
     def _fetch_catalogue_page(self, session, ref, offset, expected_total):
+        status = None
         for attempt in range(_MAX_PAGE_RETRIES):
-            html = session.get(ref.url, params={
-                "offset": offset, "max": PAGE_SIZE}).text
-            soup = BeautifulSoup(html, "html.parser")
-            cards = soup.select("div.product.clearfix")
-            # An empty PAGE 0 (no "Lots X à Y sur N" ground truth yet
-            # either) is retried too -- confirmed real during a full
-            # historical crawl: several maisons-laffitte catalogues
-            # came back with zero cards on a plain page-0 fetch, but an
-            # isolated re-fetch of the exact same URL immediately
-            # afterwards returned the normal lot grid. Only a page at
-            # or past an ALREADY-KNOWN total is trusted as the genuine
-            # end of pagination without a retry.
-            if (cards
-                    or (expected_total is not None
-                        and offset >= expected_total)
-                    or attempt == _MAX_PAGE_RETRIES - 1):
-                return soup
+            try:
+                resp = session.get(ref.url, params={
+                    "offset": offset, "max": PAGE_SIZE})
+                status = getattr(resp, "status_code", 200)
+            except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+                resp = None
+                status = None
+            if resp is not None and status == 200:
+                soup = BeautifulSoup(resp.text, "html.parser")
+                cards = soup.select("div.product.clearfix")
+                # An empty PAGE 0 (no "Lots X à Y sur N" ground truth
+                # yet either) is retried too -- confirmed real during a
+                # full historical crawl: several maisons-laffitte
+                # catalogues came back with zero cards on a plain
+                # page-0 fetch, but an isolated re-fetch of the exact
+                # same URL immediately afterwards returned the normal
+                # lot grid. Only a page at or past an ALREADY-KNOWN
+                # total is trusted as the genuine end of pagination
+                # without a retry.
+                if (cards
+                        or (expected_total is not None
+                            and offset >= expected_total)
+                        or attempt == _MAX_PAGE_RETRIES - 1):
+                    return soup
+            elif attempt == _MAX_PAGE_RETRIES - 1:
+                raise RuntimeError(
+                    f"{self.provider}/{ref.auction_id}: catalogue page "
+                    f"at offset {offset} never returned a readable "
+                    f"response (last status: {status})")
             time.sleep(2 ** attempt)
-        return soup  # pragma: no cover -- loop always returns above
+        raise AssertionError("unreachable")  # pragma: no cover
 
     @staticmethod
     def _premium_rate(soup):
@@ -331,10 +377,14 @@ class DrouotTemplateFetcher:
             "sold": sold, "hammer_price": hammer_price,
         }
 
-    @staticmethod
-    def _fetch_detail(session, parsed):
-        html = session.get(parsed["detail_url"]).text
-        soup = BeautifulSoup(html, "html.parser")
+    def _fetch_detail(self, session, parsed):
+        resp = _get_retrying(session, parsed["detail_url"])
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}: {parsed['detail_url']} never "
+                f"returned a readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        soup = BeautifulSoup(resp.text, "html.parser")
         h1 = soup.select_one("h1")
         title = (h1.get_text(" ", strip=True) if h1 else None) \
             or parsed["grid_text"]
