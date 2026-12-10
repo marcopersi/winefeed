@@ -31,11 +31,36 @@ sets.
 """
 import datetime
 import json
+import time
 
 from ..models import AuctionRef, FetchResult
 
 API_BASE = "https://cms.munichwinecompany.eu/api"
 COOKIE_SEED_URL = "https://www.munichwinecompany.com/"
+# None of this fetcher's three session.get() calls (cookie seed,
+# /auctions listing, /auctions/{id}/wines) checked the response status
+# or retried a transient failure -- a non-200 would either be parsed as
+# if it were real JSON (crashing with an opaque JSONDecodeError) or, in
+# fetch()'s case, silently read as zero lots (review finding: an
+# in-scope auction -- one discover() already confirmed is past its
+# close and still within its aftersale window, so it should always
+# have real wine data -- would archive as "fetched" with no lots,
+# permanently losing it to dedup-by-id).
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 
 def _parse_json(resp):
@@ -51,8 +76,21 @@ class MunichWineCompanyFetcher:
     provider = "munich-wine-company"
 
     def discover(self, session):
-        session.get(COOKIE_SEED_URL)  # seeds PHPSESSID + CSRF-TOKEN cookies
-        data = _parse_json(session.get(f"{API_BASE}/auctions"))
+        # seeds PHPSESSID + CSRF-TOKEN cookies
+        seed_resp = _get_retrying(session, COOKIE_SEED_URL)
+        if seed_resp is None or getattr(seed_resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/discover: {COOKIE_SEED_URL} never "
+                f"returned a readable response (last status: "
+                f"{getattr(seed_resp, 'status_code', None)})")
+        auctions_url = f"{API_BASE}/auctions"
+        resp = _get_retrying(session, auctions_url)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/discover: {auctions_url} never "
+                f"returned a readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        data = _parse_json(resp)
         if not data.get("success"):
             return []
         slots = data.get("data") or {}
@@ -90,7 +128,23 @@ class MunichWineCompanyFetcher:
         return refs
 
     def fetch(self, session, ref):
-        data = _parse_json(session.get(ref.url))
+        resp = _get_retrying(session, ref.url)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/fetch: {ref.url} never returned a "
+                f"readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        data = _parse_json(resp)
+        # discover() only ever returns a ref for an auction already
+        # confirmed closed and still within its aftersale window, so
+        # this call should always succeed -- an explicit failure here
+        # is a real problem (e.g. the aftersale window closed between
+        # discover() and fetch(), or a transient API error), not a
+        # legitimately empty auction.
+        if data.get("success") is False:
+            raise RuntimeError(
+                f"{self.provider}/fetch: {ref.url} returned "
+                f"success=false: {data!r}")
         items = data.get("items") or []
         lots = []
         for it in items:
