@@ -11,11 +11,35 @@ automatically.
   ("Schätzwert"), ``preis3`` ("Startpreis") and ``beschreibung``.
 """
 import re
+import time
 from json.decoder import JSONDecoder
 
 from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://www.dorotheum.com"
+# Neither discover() nor fetch() checked the response status or
+# retried a transient failure -- a non-200 (or an unsolved Cloudflare
+# challenge page) would be parsed as if it were the real page: an
+# empty/garbled ``html`` string either yields zero auction-id matches
+# in discover() (silently returning too few auctions) or no "var
+# lots = " marker in fetch() (silently returning zero lots for an
+# auction that may well have real ones -- dedup-by-id means that bad
+# result is never retried on a future run).
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 
 class DorotheumFetcher:
@@ -25,8 +49,14 @@ class DorotheumFetcher:
         self.base_url = base_url.rstrip("/")
 
     def discover(self, session):
-        html = session.get(
-            f"{self.base_url}/de/auktionsergebnisse/").text
+        url = f"{self.base_url}/de/auktionsergebnisse/"
+        resp = _get_retrying(session, url)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/discover: {url} never returned a "
+                f"readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        html = resp.text
         refs = []
         seen = set()
         for match in re.finditer(r'/de/a/(\d+)/', html):
@@ -42,8 +72,13 @@ class DorotheumFetcher:
         return refs
 
     def fetch(self, session, ref):
-        html = session.get(ref.url).text
-        raw = self._extract_lots(html)
+        resp = _get_retrying(session, ref.url)
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"{self.provider}/{ref.auction_id}: {ref.url} never "
+                f"returned a readable response (last status: "
+                f"{getattr(resp, 'status_code', None)})")
+        raw = self._extract_lots(resp.text, ref.auction_id)
         return FetchResult(
             provider=self.provider,
             auction_id=ref.auction_id,
@@ -52,11 +87,13 @@ class DorotheumFetcher:
                   "lots": [self._map_lot(lot) for lot in raw.values()]},
         )
 
-    @staticmethod
-    def _extract_lots(html):
+    def _extract_lots(self, html, auction_id):
         marker = html.find("var lots = ")
         if marker == -1:
-            return {}
+            raise RuntimeError(
+                f"{self.provider}/{auction_id}: no 'var lots = ' marker "
+                f"found on the auction page (possibly an unsolved "
+                f"challenge page or a changed page structure)")
         start = html.find("{", marker)
         return JSONDecoder().raw_decode(html[start:])[0]
 
