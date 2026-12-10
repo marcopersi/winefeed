@@ -203,6 +203,23 @@ class TestWhiskyAuctionDiscover(unittest.TestCase):
         self.assertEqual(refs[0].title, "June 2026 - Fine & Rare Wines")
         self.assertEqual(refs[0].date, "23 Jun 2026")
 
+    def test_accepts_a_valid_page_with_the_sites_passive_cloudflare_script(
+            self):
+        # Second review finding: the site's own passive Cloudflare bot-
+        # management script (present on every real page here, per the
+        # module docstring) loads from a URL containing
+        # "challenge-platform" -- that must not be mistaken for the
+        # actual "Just a moment..." interstitial and rejected/retried.
+        f = WhiskyAuctionFetcher()
+        html = AUCTIONS_HTML + (
+            '<script src="https://whisky.auction/cdn-cgi/'
+            'challenge-platform/h/g/orchestrate/jsd/v1?ray=abc123">'
+            '</script>')
+        session = FakeSession({
+            ("https://whisky.auction/auctions", None): html})
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["198"])
+
     @patch("ingest.fetchers.whiskyauction.time.sleep")
     def test_raises_when_the_archive_is_unreadable(self, _mock_sleep):
         f = WhiskyAuctionFetcher()
