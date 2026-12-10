@@ -960,6 +960,63 @@ class TestLoaderRoundtrip(unittest.TestCase):
             "Koppe", "10.json", data, "load_koppe")
         self.assertEqual((count, hammer, wine), (1, 1, 1))
 
+    def test_koppe_flat_file_wins_over_dated_one_on_an_equal_lot_count(self):
+        """Review finding, confirmed real for id "3" specifically: an
+        accidental sort order (see _dedupe_auction_files/
+        _koppe_has_lot_no's own docstrings for the full story) makes
+        the dated path win the tie here on a plain sort, so this would
+        fail without the tie_break_key_fn fix."""
+        with tempfile.TemporaryDirectory() as d:
+            house_dir = os.path.join(d, "Koppe")
+            dated_dir = os.path.join(house_dir, "2026", "05_Mai")
+            os.makedirs(dated_dir, exist_ok=True)
+            # lot_no deliberately != its list position (1) below --
+            # load_koppe falls back to str(position) when lot_no is
+            # missing, which would otherwise coincidentally produce
+            # the same stored value from either file and mask the bug.
+            dated = {"auction": {"id": 3, "name": "Weine", "date": None},
+                      "lots": [{"name": "Chateau Haut-Brion",
+                                "hammer_price": 6000.0}]}
+            flat = {"auction": {"id": "3", "name": "Weine", "date": None},
+                    "lots": [{"lot_no": "5", "label": None,
+                              "name": "Chateau Haut-Brion",
+                              "hammer_price": 6000.0}]}
+            with open(os.path.join(dated_dir, "auction-3.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(dated, fh)
+            with open(os.path.join(house_dir, "3.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(flat, fh)
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                build_db.load_koppe(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+            conn.commit()
+            lot_no = conn.execute(
+                "SELECT lot_no FROM lots").fetchone()[0]
+            conn.close()
+        self.assertEqual(lot_no, "5")
+
+    def test_koppe_has_lot_no_checks_every_lot_not_just_the_first(self):
+        """Review finding: a first-lot-only check would silently
+        degenerate back to the accidental-sort-order bug whenever a
+        file's own first lot happens to lack lot_no -- summing across
+        every lot instead means a file that has it on ANY lot still
+        outranks one (like the dated captures) that never has it at
+        all."""
+        no_lot_no_at_all = {"lots": [{"name": "a"}, {"name": "b"}]}
+        first_lot_missing_it = {"lots": [{"name": "a"},
+                                         {"name": "b", "lot_no": "2"}]}
+        self.assertEqual(build_db._koppe_has_lot_no(no_lot_no_at_all), 0)
+        self.assertGreater(
+            build_db._koppe_has_lot_no(first_lot_missing_it),
+            build_db._koppe_has_lot_no(no_lot_no_at_all))
+
     def test_whiskyauction(self):
         data = {"auction": {"id": "198", "name": "June 2026 - Fine & "
                             "Rare Wines", "date": "23 Jun 2026"},
