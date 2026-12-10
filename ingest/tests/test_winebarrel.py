@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from ingest.fetchers import winebarrel
-from ingest.fetchers.winebarrel import WinebarrelFetcher
+from ingest.fetchers.winebarrel import PAGE_SIZE, WinebarrelFetcher
 
 LIST_PAGE_1 = """
 <div id="auctionItem1" data-position="1" data-auctionid="5372">
@@ -216,6 +216,35 @@ class TestWinebarrel(unittest.TestCase):
                 # anything.
         }):
             with self.assertRaises(RuntimeError):
+                f.discover(None)
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_raises_when_recovery_finds_a_full_page_with_no_end_link(
+            self, _mock_sleep):
+        """High-severity review finding, confirmed real: the
+        full-page-but-no-Ende-link guard used to run BEFORE the
+        empty-first-page recovery, against the (always empty, in
+        that branch) pre-recovery ids -- so a first page that
+        recovers a FULL PAGE_SIZE's worth of ids one at a time, still
+        with no Ende link, sailed straight past it and into the main
+        loop with no bound at all. Per the module's own confirmed
+        finding that a page past a known end repeats its trailing
+        ids forever rather than ever going empty, an unbounded
+        pagination loop here can run forever instead of terminating;
+        raising is the same safe choice as the pre-recovery case,
+        since nothing has been discovered yet to lose."""
+        f = WinebarrelFetcher()
+        # "archiv?start=0", not the bare "start=0" used elsewhere in
+        # this file: the latter is also a substring of every
+        # "limit=1&start=0" probe URL below, which would wrongly
+        # short-circuit that one probe to this same empty response.
+        pages = {"archiv?start=0": _page("")}
+        for offset in range(PAGE_SIZE):
+            pages[f"limit=1&start={offset}"] = _page(
+                f'<div data-auctionid="{200 + offset}"></div>')
+        with _patched_getter(pages):
+            with self.assertRaisesRegex(RuntimeError, "no 'Ende' "
+                                                       "pagination link"):
                 f.discover(None)
 
     @patch("ingest.fetchers.winebarrel.time.sleep")
