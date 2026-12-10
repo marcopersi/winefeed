@@ -161,6 +161,38 @@ class RaisesThenSucceedsSession:
         return self.real_session.get(url, params=params)
 
 
+CHALLENGE_HTML = (
+    "<html><head><title>Just a moment...</title></head>"
+    "<body>Enable JavaScript and cookies to continue</body></html>")
+
+
+class AlwaysChallengeSession:
+    """Every GET comes back HTTP 200 with a Cloudflare interstitial."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def get(self, url, params=None):  # pylint: disable=unused-argument
+        self.calls += 1
+        return FakeResponse(CHALLENGE_HTML, status_code=200)
+
+
+class ChallengeThenSucceedsSession:
+    """Serves a challenge page for the first ``n_failures`` calls, then
+    delegates to a real FakeSession."""
+
+    def __init__(self, n_failures, real_session):
+        self.n_failures = n_failures
+        self.real_session = real_session
+        self.calls = 0
+
+    def get(self, url, params=None):
+        self.calls += 1
+        if self.calls <= self.n_failures:
+            return FakeResponse(CHALLENGE_HTML, status_code=200)
+        return self.real_session.get(url, params=params)
+
+
 class TestWhiskyAuctionDiscover(unittest.TestCase):
     def test_filters_to_wine_titled_auctions(self):
         f = WhiskyAuctionFetcher()
@@ -185,6 +217,29 @@ class TestWhiskyAuctionDiscover(unittest.TestCase):
         real = FakeSession({
             ("https://whisky.auction/auctions", None): AUCTIONS_HTML})
         session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["198"])
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_raises_on_a_persistent_cloudflare_challenge_page(
+            self, _mock_sleep):
+        # Review finding: a Cloudflare interstitial still arrives as
+        # HTTP 200, with neither .auctionentry nor .lot.lotItem on it --
+        # that must not look like a genuine empty/too-few-auctions
+        # result.
+        f = WhiskyAuctionFetcher()
+        session = AlwaysChallengeSession()
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_recovers_from_a_transient_challenge_page(self, _mock_sleep):
+        f = WhiskyAuctionFetcher()
+        real = FakeSession({
+            ("https://whisky.auction/auctions", None): AUCTIONS_HTML})
+        session = ChallengeThenSucceedsSession(
+            n_failures=1, real_session=real)
         refs = f.discover(session)
         self.assertEqual([r.auction_id for r in refs], ["198"])
 
@@ -402,6 +457,38 @@ class TestWhiskyAuctionFetch(unittest.TestCase):
             ("https://whisky.auction/auctions/auction/198", 1): EMPTY_HTML,
         })
         session = RaisesThenSucceedsSession(n_failures=1, real_session=real)
+        result = f.fetch(session, ref)
+        self.assertEqual(len(result.data["lots"]), 3)
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_raises_on_a_persistent_cloudflare_challenge_page_on_page_0(
+            self, _mock_sleep):
+        # Review finding: page 0 is the worst case for a Cloudflare
+        # interstitial too -- neither cards nor expected_total get
+        # learned from it, so the auction would otherwise silently
+        # archive with zero lots instead of failing loud.
+        f = WhiskyAuctionFetcher()
+        ref = AuctionRef("whiskyauction", "198",
+                         url="https://whisky.auction/auctions/auction/198",
+                         title="June 2026 - Fine & Rare Wines")
+        session = AlwaysChallengeSession()
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+        self.assertEqual(session.calls, 3)
+
+    @patch("ingest.fetchers.whiskyauction.time.sleep")
+    def test_fetch_recovers_from_a_transient_challenge_page(
+            self, _mock_sleep):
+        f = WhiskyAuctionFetcher()
+        ref = AuctionRef("whiskyauction", "198",
+                         url="https://whisky.auction/auctions/auction/198",
+                         title="June 2026 - Fine & Rare Wines")
+        real = FakeSession({
+            ("https://whisky.auction/auctions/auction/198", 0): LOTS_HTML,
+            ("https://whisky.auction/auctions/auction/198", 1): EMPTY_HTML,
+        })
+        session = ChallengeThenSucceedsSession(
+            n_failures=1, real_session=real)
         result = f.fetch(session, ref)
         self.assertEqual(len(result.data["lots"]), 3)
 
