@@ -1082,6 +1082,21 @@ class TestLoaderRoundtrip(unittest.TestCase):
             conn.close()
         self.assertEqual(auction_count, 1)
 
+    def test_dedupe_auction_files_tolerates_an_explicit_lots_null(self):
+        """Review finding: d.get("lots", []) only falls back to [] when
+        the key is MISSING, not when it's present with an explicit
+        null -- which crashed len() before this guard."""
+        with tempfile.TemporaryDirectory() as d:
+            null_lots = os.path.join(d, "a.json")
+            real_lots = os.path.join(d, "b.json")
+            with open(null_lots, "w", encoding="utf-8") as fh:
+                json.dump({"id": "1", "lots": None}, fh)
+            with open(real_lots, "w", encoding="utf-8") as fh:
+                json.dump({"id": "1", "lots": [{"x": 1}]}, fh)
+            result = build_db._dedupe_auction_files(
+                [null_lots, real_lots], lambda data: data["id"])
+        self.assertEqual(result, [real_lots])
+
     def test_whiskyauction(self):
         data = {"auction": {"id": "198", "name": "June 2026 - Fine & "
                             "Rare Wines", "date": "23 Jun 2026"},

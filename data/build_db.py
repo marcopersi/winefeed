@@ -819,7 +819,10 @@ def _dedupe_auction_files(files, id_fn, tie_break_key_fn=None):
         # (hundreds of auctions, each file up to several MB), holding
         # every still-live candidate's full parsed JSON simultaneously
         # would needlessly multiply peak memory use.
-        key = (len(d.get("lots", [])),
+        # Review finding, confirmed real: .get("lots", []) only falls
+        # back to [] when the key is MISSING, not when it's present as
+        # an explicit null -- which len() then crashes on.
+        key = (len(d.get("lots") or []),
                tie_break_key_fn(d) if tie_break_key_fn else 0)
         if aid not in best or key > best[aid][1]:
             best[aid] = (f, key)
