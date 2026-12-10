@@ -120,6 +120,19 @@ class TestDorotheum(unittest.TestCase):
         refs = f.discover(session)
         self.assertEqual([r.auction_id for r in refs], ["127195", "125503"])
 
+    def test_discover_raises_on_an_http_200_page_with_no_auction_links(
+            self):
+        # Review finding: an HTTP-200 response with an empty body or an
+        # unsolved Cloudflare challenge page passes the status check but
+        # has no /de/a/{id}/ links at all -- that must not look like a
+        # genuine "no auctions" discovery, which never legitimately
+        # happens on this site's overview page.
+        f = DorotheumFetcher()
+        session = FakeSession({
+            "auktionsergebnisse": "<html>Just a moment...</html>"})
+        with self.assertRaises(RuntimeError):
+            f.discover(session)
+
     @patch("ingest.fetchers.dorotheum.time.sleep")
     def test_fetch_raises_when_the_auction_page_is_unreadable(
             self, _mock_sleep):
