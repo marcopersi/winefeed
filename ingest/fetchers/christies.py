@@ -80,7 +80,8 @@ class ChristiesFetcher:
         self.base_url = base_url.rstrip("/")
 
     def discover(self, session):
-        html = session.get(f"{self.base_url}/en/calendar").text
+        html = _get_text_or_raise(
+            session, f"{self.base_url}/en/calendar", "christies/discover")
         full = _rsc_payload(html)
         today = datetime.date.today().isoformat()
         refs = []
@@ -117,7 +118,8 @@ class ChristiesFetcher:
         ``{url, title, sale_id}`` dicts for titles that matched only the
         ambiguous heuristic.
         """
-        index = session.get(SITEMAP_INDEX_URL).text
+        index = _get_text_or_raise(
+            session, SITEMAP_INDEX_URL, "christies/backfill")
         subsites = re.findall(r"<loc>([^<]+)</loc>", index)
         past_sales = [u for u in subsites if "PastSales" in u]
         refs = []
@@ -125,7 +127,7 @@ class ChristiesFetcher:
         seen = set()
         consecutive = 0
         for subsite in past_sales:
-            xml = session.get(subsite).text
+            xml = _get_text_or_raise(session, subsite, "christies/backfill")
             for url in re.findall(r"<loc>([^<]+)</loc>", xml):
                 result = _get_retry(session, url)
                 if delay:
@@ -172,7 +174,8 @@ class ChristiesFetcher:
         return refs, ambiguous
 
     def fetch(self, session, ref):
-        html = session.get(ref.url).text
+        html = _get_text_or_raise(
+            session, ref.url, f"christies/{ref.auction_id}")
         meta = _auction_meta(html, ref)
         if str(meta.get("sale_id")) != str(ref.auction_id):
             # Confirmed real (2026-11-03): a backfill run archived lots
@@ -227,11 +230,22 @@ class ChristiesFetcher:
         page = 1
         total = None
         while True:
-            body = session.get(
-                LOTSEARCH_URL,
+            resp = _response_retrying(
+                session, LOTSEARCH_URL,
                 params=_lotsearch_params(meta, page),
                 headers={"Accept": "application/vnd.christies.v2+json"},
-            ).json()
+            )
+            if resp is None or resp is PERMANENT_SKIP:
+                raise MalformedResponse(
+                    f"christies/{meta.get('sale_id')}: {LOTSEARCH_URL} "
+                    "never returned a readable response")
+            try:
+                body = resp.json()
+            except ValueError as exc:
+                raise MalformedResponse(
+                    f"christies/{meta.get('sale_id')}: invalid JSON "
+                    "response"
+                ) from exc
             total = body.get("total_hits_filtered")
             page_lots = _map_lots(body.get("lots") or [])
             lots.extend(page_lots)
@@ -338,28 +352,59 @@ def _currency(text):
 PERMANENT_SKIP = object()
 
 
+def _response_retrying(session, url, max_retries=3, **kwargs):
+    """Returns the response object on success, PERMANENT_SKIP for a
+    permanent (4xx) client error, or None once ``max_retries`` is
+    exhausted on a retryable (429/5xx) status or a raised exception
+    (network/server error). Shared retry core behind _get_retry() (the
+    text-returning wrapper discover_backfill() already used) and the
+    other call sites below -- discover()'s calendar fetch, fetch()'s
+    landing-page fetch, and _all_lots()'s lotsearch API calls -- none
+    of which had ANY retry before (review finding): a transient
+    failure there either crashed with a raw exception or (for
+    discover()/fetch(), whose downstream regex/field extraction just
+    finds nothing on an empty/error body) silently produced an empty
+    result instead of raising."""
+    for attempt in range(max_retries):
+        try:
+            resp = session.get(url, **kwargs)
+            status = getattr(resp, "status_code", 200)
+            if status in (429, 500, 502, 503, 504):
+                print(f"christies: HTTP {status} retry {attempt + 1}/"
+                      f"{max_retries} für {url[-40:]}", flush=True)
+                time.sleep(2 ** attempt)
+                continue
+            if status >= 400:
+                print(f"christies: HTTP {status} für {url[-40:]}, "
+                      "übersprungen", flush=True)
+                return PERMANENT_SKIP
+            return resp
+        except Exception as exc:  # noqa: BLE001
+            print(f"christies: retry {attempt + 1}/{max_retries} für "
+                  f"{url[-40:]}: {exc}", flush=True)
+            time.sleep(2 ** attempt)
+    return None
+
+
 def _get_retry(session, url, max_retries=3):
     """Returns text on success, PERMANENT_SKIP for permanent 4xx, None on
     exhausted retries (network/server error)."""
-    for attempt in range(max_retries):
-        try:
-            resp = session.get(url)
-            if resp.status_code in (429, 500, 502, 503, 504):
-                print(f"christies/backfill: HTTP {resp.status_code} "
-                      f"retry {attempt + 1}/{max_retries} "
-                      f"für {url[-40:]}", flush=True)
-                time.sleep(2 ** attempt)
-                continue
-            if resp.status_code >= 400:
-                print(f"christies/backfill: HTTP {resp.status_code} "
-                      f"für {url[-40:]}, übersprungen", flush=True)
-                return PERMANENT_SKIP
-            return resp.text
-        except Exception as exc:  # noqa: BLE001
-            print(f"christies/backfill: retry {attempt + 1}/{max_retries} "
-                  f"für {url[-40:]}: {exc}", flush=True)
-            time.sleep(2 ** attempt)
-    return None
+    resp = _response_retrying(session, url, max_retries=max_retries)
+    if resp is PERMANENT_SKIP or resp is None:
+        return resp
+    return resp.text
+
+
+def _get_text_or_raise(session, url, context, max_retries=3, **kwargs):
+    resp = _response_retrying(session, url, max_retries=max_retries,
+                              **kwargs)
+    if resp is PERMANENT_SKIP:
+        raise RuntimeError(
+            f"{context}: {url} returned a permanent client error")
+    if resp is None:
+        raise RuntimeError(
+            f"{context}: {url} never returned a readable response")
+    return resp.text
 
 
 def _classify_title(title):
