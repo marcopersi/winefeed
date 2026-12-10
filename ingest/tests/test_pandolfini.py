@@ -1,6 +1,8 @@
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.pandolfini import PandolfiniFetcher
+from ingest.models import AuctionRef
 
 OVERVIEW_HTML = (
     '<a href="/uk/auction-1448/smartwine-2-0--fleurs-de-vigne.asp">x</a>'
@@ -24,10 +26,15 @@ LOT_PAGE = (
     ']}]}</script>')
 
 
+def _patched_sleep(test_method):
+    return patch("ingest.fetchers.pandolfini.time.sleep")(test_method)
+
+
 class FakeResponse:
-    def __init__(self, text):
+    def __init__(self, text, status_code=200):
         self.text = text
         self.content = b""
+        self.status_code = status_code
 
     def raise_for_status(self):
         return None
@@ -37,11 +44,16 @@ class FakeSession:
     def __init__(self, pages):
         self._pages = pages
 
-    def get(self, url):
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
         for key, text in self._pages.items():
             if key in url:
                 return FakeResponse(text)
-        return FakeResponse("")
+        return FakeResponse("", status_code=404)
+
+
+class AlwaysFails:
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        return FakeResponse("", status_code=500)
 
 
 class TestPandolfini(unittest.TestCase):
@@ -51,9 +63,26 @@ class TestPandolfini(unittest.TestCase):
                                       OVERVIEW_HTML}))
         self.assertEqual([r.auction_id for r in refs], ["1448", "1376"])
 
+    @_patched_sleep
+    def test_discover_raises_when_the_page_is_unreadable(self, _mock_sleep):
+        f = PandolfiniFetcher()
+        with self.assertRaisesRegex(RuntimeError, "never returned a "
+                                                    "readable response"):
+            f.discover(AlwaysFails())
+
+    def test_discover_raises_when_no_links_are_found(self):
+        """A block/expired-login page or a markup change would
+        otherwise silently return an empty list -- indistinguishable
+        from genuinely zero auctions ever existing."""
+        f = PandolfiniFetcher()
+        session = FakeSession(
+            {"fine-and-collectible-wines": "<html></html>"})
+        with self.assertRaisesRegex(RuntimeError, "no auction links "
+                                                    "at all"):
+            f.discover(session)
+
     def test_fetch_extracts_lots_and_meta(self):
         f = PandolfiniFetcher()
-        from ingest.models import AuctionRef
         ref = AuctionRef("pandolfini", "1448",
                          url="https://www.pandolfini.it/uk/auction-1448/x.asp")
         result = f.fetch(FakeSession({"auction-1448": LOT_PAGE}), ref)
@@ -67,6 +96,26 @@ class TestPandolfini(unittest.TestCase):
         self.assertEqual(lot["sold_price"]["value"], 20)
         self.assertEqual(lot["description"], "Champagne 1 bt")
         self.assertEqual(result.data["lots"][1]["sold_price"]["class"], "")
+
+    @_patched_sleep
+    def test_fetch_raises_when_the_page_is_unreadable(self, _mock_sleep):
+        f = PandolfiniFetcher()
+        ref = AuctionRef("pandolfini", "1448",
+                         url="https://www.pandolfini.it/uk/auction-1448/x.asp")
+        with self.assertRaisesRegex(RuntimeError, "never returned a "
+                                                    "readable response"):
+            f.fetch(AlwaysFails(), ref)
+
+    def test_fetch_raises_on_zero_lots(self):
+        """A block page, an expired login session, or a markup change
+        would otherwise be archived as a legitimate empty sale --
+        since dedup is by auction_id, it would never be re-fetched."""
+        f = PandolfiniFetcher()
+        ref = AuctionRef("pandolfini", "1448",
+                         url="https://www.pandolfini.it/uk/auction-1448/x.asp")
+        session = FakeSession({"auction-1448": "<html></html>"})
+        with self.assertRaisesRegex(RuntimeError, "zero lots"):
+            f.fetch(session, ref)
 
 
 if __name__ == "__main__":
