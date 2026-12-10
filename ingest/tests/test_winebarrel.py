@@ -1,3 +1,4 @@
+# pylint: disable=too-many-public-methods
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +26,15 @@ LIST_PAGE_1_WITH_END_LINK = LIST_PAGE_1 + """
 # no-Ende-link-but-full-page raise below.
 FULL_PAGE_NO_END_LINK = "".join(
     f'<div data-auctionid="{100 + i}"></div>' for i in range(20))
+
+# Same as above, but WITH an "Ende" link pointing to start=20 -- used
+# to test that a normal, successfully-read PARTIAL final page (the
+# expected shape whenever the archive's total isn't an exact multiple
+# of PAGE_SIZE) is not itself treated as a shortfall.
+FULL_PAGE_WITH_END_LINK = FULL_PAGE_NO_END_LINK + """
+<a title="Ende" href="/de/weinauktionen/auktionsarchiv?start=20"
+   class="hasTooltip pagenav">Ende</a>
+"""
 
 # An Ende link with no items on the same page at all -- used to test
 # the first-page one-by-one recovery path (a known nonempty listing,
@@ -366,6 +376,41 @@ class TestWinebarrel(unittest.TestCase):
                          ["5372", "5371", "9001"])
         self.assertTrue(any("##[warning]" in str(call)
                             for call in mock_print.call_args_list))
+
+    def test_discover_does_not_warn_about_the_normal_partial_last_page(
+            self):
+        """Review finding, confirmed real: a partial final page (fewer
+        than PAGE_SIZE ids) that reads successfully on the first try
+        is the normal, expected shape of pagination whenever the
+        archive's total isn't an exact multiple of PAGE_SIZE -- not an
+        anomaly, and must not fire the shortfall warning on every
+        single healthy run."""
+        f = WinebarrelFetcher()
+        with _patched_getter({
+                "start=0": _page(FULL_PAGE_WITH_END_LINK),
+                "start=20": _page(TAIL_PAGE),
+        }), patch("builtins.print") as mock_print:
+            refs = f.discover(None)
+        self.assertEqual(len(refs), 21)
+        self.assertEqual(refs[-1].auction_id, "9001")
+        self.assertFalse(any("##[warning]" in str(call)
+                             for call in mock_print.call_args_list))
+
+    @patch("ingest.fetchers.winebarrel.time.sleep")
+    def test_discover_raises_on_an_empty_first_page_with_no_end_link(
+            self, _mock_sleep):
+        """Review finding, confirmed real: a zero-id, non-full first
+        page with no 'Ende' link at all used to fall through every
+        guard (the full-page check doesn't apply, and the one-by-one
+        recovery was gated on end_offset being known) and silently
+        return [] for the whole archive -- indistinguishable from a
+        block/maintenance page that happens to omit the pagination
+        control too."""
+        f = WinebarrelFetcher()
+        with _patched_getter({"start=0": _page("")}):
+            with self.assertRaisesRegex(RuntimeError, "no 'Ende' "
+                                                       "pagination link"):
+                f.discover(None)
 
     @patch("ingest.fetchers.winebarrel.time.sleep")
     def test_discover_raises_when_the_very_first_page_is_unreadable(
