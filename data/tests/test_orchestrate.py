@@ -8,6 +8,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 import openpyxl
@@ -108,6 +109,35 @@ class TestOrchestrate(unittest.TestCase):
                 parsed = json.load(fh)
             self.assertEqual(len(parsed["lots"]), 1)
             self.assertEqual(parsed["lots"][0]["region"], "Alsace")
+
+    def test_run_provider_skips_a_ref_whose_parser_raises_non_runtimeerror(
+            self):
+        """Review finding, confirmed real and reproduced directly:
+        openpyxl raises a bare OSError ("File contains no valid
+        workbook part"), not RuntimeError, for a ZIP that is
+        structurally valid (opens fine, passes testzip()) but just
+        isn't a real workbook. Before this fix, that escaped
+        run_provider's per-ref `except RuntimeError` uncaught,
+        aborting the whole provider run instead of skipping just this
+        one ref."""
+        class BrokenXlsxSession:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                if "xlsx" in url:
+                    buf = io.BytesIO()
+                    with zipfile.ZipFile(buf, "w") as zf:
+                        zf.writestr("[Content_Types].xml", "<Types/>")
+                        zf.writestr("dummy.txt", "hello world")
+                    return FakeResponse(content=buf.getvalue())
+                return FakeResponse(text=RESULTS_HTML)
+
+        with tempfile.TemporaryDirectory() as d:
+            manifest = os.path.join(d, "manifest.json")
+            archive = os.path.join(d, "archive")
+            with mock.patch.dict("sys.modules", {}):
+                fetched = orchestrate.run_provider(
+                    "weinauktionator", BrokenXlsxSession(), manifest,
+                    archive)
+            self.assertEqual(fetched, 0)
 
     def test_is_valid_guard(self):
         from ingest.models import FetchResult
