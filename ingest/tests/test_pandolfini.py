@@ -1,7 +1,8 @@
 import unittest
 from unittest.mock import patch
 
-from ingest.fetchers.pandolfini import PandolfiniFetcher, _get_retrying
+from ingest.fetchers.pandolfini import (
+    _MAX_RETRIES, PandolfiniFetcher, _get_retrying)
 from ingest.models import AuctionRef
 
 OVERVIEW_HTML = (
@@ -54,6 +55,24 @@ class FakeSession:
 class AlwaysFails:
     def get(self, url, timeout=None):  # pylint: disable=unused-argument
         return FakeResponse("", status_code=500)
+
+
+class AlwaysFailsDistinctly:
+    """Like AlwaysFails, but every response is its own distinct object
+    with a different status code -- for the exhaustion test below,
+    where asserting only a status shared by every response would
+    still pass even if _get_retrying made a different number of
+    attempts, or returned the first failed response instead of the
+    last."""
+    def __init__(self):
+        self.calls = 0
+        self.responses = []
+
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        self.calls += 1
+        resp = FakeResponse("", status_code=500 + self.calls)
+        self.responses.append(resp)
+        return resp
 
 
 class FlakyThenSucceeds:
@@ -159,9 +178,16 @@ class TestPandolfini(unittest.TestCase):
     @_patched_sleep
     def test_get_retrying_returns_the_last_response_once_exhausted(
             self, _mock_sleep):
-        session = AlwaysFails()
+        """Low-severity review finding, confirmed real: asserting only
+        a status shared by every response would still pass even if
+        _get_retrying made a different number of attempts, or
+        returned the first failed response rather than the last --
+        AlwaysFailsDistinctly's distinct per-call objects close that
+        gap."""
+        session = AlwaysFailsDistinctly()
         resp = _get_retrying(session, "https://x/y")
-        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(session.calls, _MAX_RETRIES)
+        self.assertIs(resp, session.responses[-1])
 
     def test_fetch_raises_on_zero_lots(self):
         """A block page, an expired login session, or a markup change
