@@ -149,6 +149,39 @@ class TestDenzauktionen(unittest.TestCase):
         refs = f.discover(session)
         self.assertEqual([r.auction_id for r in refs], ["298"])
 
+    def test_discover_excludes_auction_exactly_at_the_21_day_boundary(self):
+        """_is_past_revision_window is a strict `<`: an auction dated
+        exactly _POST_SALE_DAYS ago has end + 21 days == today, which
+        is NOT < today -- still within the window, not yet due for a
+        revised Resultate PDF."""
+        html = f"""
+        <h3><a href="#">Wein Auktion #298 vom {_german_date(21)}</a></h3>
+        <div class="download-pdf">
+            <ul><li><a href="https://denzauktionen.ch/298-Resultate.pdf"
+            download>Resultate</a></li></ul>
+        </div>
+        """
+        f = DenzauktionenFetcher()
+        session = FakeSession({"vergangene-auktionen": FakeResponse(html)})
+        refs = f.discover(session)
+        self.assertEqual(refs, [])
+
+    def test_discover_includes_auction_one_day_past_the_21_day_boundary(self):
+        """The other side of the same strict `<` boundary: one day
+        later, end + 21 days is one day BEFORE today, so the window has
+        genuinely passed."""
+        html = f"""
+        <h3><a href="#">Wein Auktion #298 vom {_german_date(22)}</a></h3>
+        <div class="download-pdf">
+            <ul><li><a href="https://denzauktionen.ch/298-Resultate.pdf"
+            download>Resultate</a></li></ul>
+        </div>
+        """
+        f = DenzauktionenFetcher()
+        session = FakeSession({"vergangene-auktionen": FakeResponse(html)})
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["298"])
+
     def test_discover_unrecognised_month_name_raises(self):
         html = """
         <h3><a href="#">Wein Auktion #299 vom 3. Floober 2027</a></h3>
