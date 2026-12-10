@@ -60,6 +60,7 @@ The ``build_id`` is deployment-specific and changes with every release; it is
 read from ``__NEXT_DATA__`` in the site HTML.
 """
 import re
+import time
 import unicodedata
 
 from ..models import AuctionRef, FetchResult
@@ -70,6 +71,27 @@ VARIANT_QUERY_KEY = "syliusApiShopProductVariantGet"
 DEFAULT_LOCALE = "de"
 NEXT_DATA_PAGE = "kaufen-ein-wein"
 NEXT_DATA_HOST = "https://www.idealwine.com"
+# Neither read_build_id() nor _load_page() checked the response status
+# or retried a transient failure -- a non-200 response was parsed as
+# if it were the real page, either crashing with a raw
+# ValueError/JSONDecodeError (_load_page's .json() call) or falling
+# through to read_build_id()'s own "buildId not found" raise without
+# ever getting a chance to recover from a one-off blip.
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url, headers=None):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url, headers=headers)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
 
 
 def slugify(value):
@@ -82,8 +104,13 @@ def slugify(value):
 
 def read_build_id(session, host=NEXT_DATA_HOST):
     """Read the current Next.js ``buildId`` from the site HTML."""
-    html = session.get(host + "/", headers={"accept": "text/html"}).text
-    match = re.search(r'"buildId":"([^"]+)"', html)
+    url = host + "/"
+    resp = _get_retrying(session, url, headers={"accept": "text/html"})
+    if resp is None or getattr(resp, "status_code", 200) != 200:
+        raise RuntimeError(
+            f"idealwine: {url} never returned a readable response "
+            f"(last status: {getattr(resp, 'status_code', None)})")
+    match = re.search(r'"buildId":"([^"]+)"', resp.text)
     if not match:
         raise RuntimeError("buildId not found in iDealwine homepage HTML")
     return match.group(1)
@@ -223,4 +250,15 @@ class IdealwineFetcher:
 
     @staticmethod
     def _load_page(session, url):
-        return session.get(url, headers=IdealwineFetcher._next_headers()).json()
+        resp = _get_retrying(
+            session, url, headers=IdealwineFetcher._next_headers())
+        if resp is None or getattr(resp, "status_code", 200) != 200:
+            raise RuntimeError(
+                f"idealwine: {url} never returned a readable response "
+                f"(last status: {getattr(resp, 'status_code', None)})")
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                f"idealwine: {url} returned a non-JSON response"
+            ) from exc
