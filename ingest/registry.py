@@ -76,19 +76,33 @@ def sequence_gaps(manifest, provider):
     first place (no id ever has a "month" part outside 01-12), so this
     fired on every single run, forever, for a provider with no actual
     gap -- exactly the kind of permanent noise that trains a human to
-    stop reading this warning at all. Detected (not assumed) the same
-    way as the corrupt-data guard above: when every id in the set
-    fits the YYMM shape, the set isn't a plain sequential counter, so
-    there's nothing meaningful to diff it against.
+    stop reading this warning at all.
+
+    Review finding (Copilot, 2026-12-11): the first version of this fix
+    *inferred* the YYMM shape from the fetched id subset itself (every
+    id's last two digits landing in 01-12) rather than being told which
+    providers actually use it -- a real sequential-counter provider
+    whose range happens to fall where every id's last two digits are
+    also 01-12 (e.g. ids 1101 and 1103, a totally ordinary small range)
+    would have the exact same shape, silently suppressing an actually
+    missing id (1102) instead of reporting it. Keying this on an
+    explicit, known allowlist instead removes that risk entirely: it
+    can never silently swallow a real gap for a provider not on it.
     """
     entries = manifest.get(provider, {})
     ids = sorted(int(k) for k in entries if k != LAST_RUN_KEY and k.isdigit())
     if len(ids) < 2 or ids[-1] - ids[0] > _MAX_SEQUENCE_SPAN:
         return []
-    if all(1000 <= i <= 9999 and 1 <= i % 100 <= 12 for i in ids):
+    if provider in _DATE_CODED_PROVIDERS:
         return []
     full_range = set(range(ids[0], ids[-1] + 1))
     return sorted(full_range - set(ids))
+
+
+# Providers whose auction_id is a YYMM-style sale code, not a flat
+# sequential counter -- sequence_gaps() has nothing meaningful to diff
+# a date code against (see its own docstring for hdh's confirmed case).
+_DATE_CODED_PROVIDERS = {"hdh"}
 
 
 def get_last_run(manifest, provider):

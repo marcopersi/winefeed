@@ -230,7 +230,11 @@ class BestwineauctionsFetcher:
             cat_html = self._render(
                 url, "body", timeout=15000,
                 settle_js=self._CLOSED_LOTS_SETTLED_JS, attempts=4)
-            cards = parse_lot_cards(cat_html)
+            # Review finding (Copilot): parsing the full page here (not
+            # just the closed grid) let an unrelated "Active lots" card
+            # mask a broken closed grid and corrupted the pagination-stop
+            # clamp below -- see _closed_grid_html's own docstring.
+            cards = parse_lot_cards(_closed_grid_html(cat_html))
             if cards or _closed_grid_shows_nothing(cat_html):
                 return cat_html, cards
             if attempt < self._AMBIGUOUS_EMPTY_RETRIES - 1:
@@ -300,6 +304,30 @@ def parse_categories(html):
     return list(seen.items())
 
 
+def _closed_grid_html(html):
+    """Return just the LAST ".row.lot-grid" element's own HTML -- the
+    closed-lots grid, confirmed always last in DOM order -- or "" if the
+    page has none at all.
+
+    Review finding (Copilot, 2026-12-11): running parse_lot_cards on the
+    FULL page instead of this scoped HTML picks up the separate "Active
+    lots" grid's cards too (it shares the same card class). That can
+    mask a genuinely broken closed grid (the active grid alone having
+    real cards makes the overall result look non-empty even when the
+    closed grid itself has zero), and -- worse -- corrupts
+    _iter_category_cards' own pagination-stop clamp: cards[0] would be
+    an ACTIVE lot, which can repeat identically across every "closed
+    lots" page (the active section isn't itself paginated), stopping
+    pagination after page 2 regardless of how many real closed-lot
+    pages remain.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    grids = soup.find_all(class_="lot-grid")
+    if not grids:
+        return ""
+    return str(grids[-1])
+
+
 def _closed_grid_shows_nothing(html):
     """Confirmed real, live (2026-12-11): a raw document-wide "Nothing to
     show" substring check matches even on a FULLY POPULATED page, because
@@ -308,15 +336,13 @@ def _closed_grid_shows_nothing(html):
     lots -- which is true of almost every category page. That would have
     let a genuine markup break in the CLOSED grid (parse_lot_cards finding
     zero cards there) through as a false "legitimate empty page" every
-    time, defeating the whole point of this check. Mirrors the JS
-    settle_js condition above: only the LAST ".row.lot-grid" (the closed
-    one, confirmed always last in DOM order) counts.
+    time, defeating the whole point of this check.
     """
-    soup = BeautifulSoup(html, "html.parser")
-    grids = soup.find_all(class_="lot-grid")
-    if not grids:
+    grid_html = _closed_grid_html(html)
+    if not grid_html:
         return False
-    return "Nothing to show" in grids[-1].get_text()
+    return "Nothing to show" in BeautifulSoup(
+        grid_html, "html.parser").get_text()
 
 
 def parse_lot_cards(html):

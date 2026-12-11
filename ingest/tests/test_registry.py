@@ -90,6 +90,19 @@ class TestSequenceGaps(unittest.TestCase):
                             [1109, 1112, 1810, 2609, 2611]}}
         self.assertEqual(sequence_gaps(manifest, "hdh"), [])
 
+    def test_does_not_infer_date_codes_from_shape_for_an_unlisted_provider(
+            self):
+        """Review finding (Copilot, 2026-12-11): an earlier version
+        inferred the YYMM shape from the fetched ids themselves (every
+        id's last two digits landing in 01-12), not from a known
+        allowlist -- an ordinary sequential-counter provider whose
+        small range happens to fit that same shape (ids 1101 and 1103,
+        missing 1102) would have had its real gap silently swallowed.
+        Only a provider actually on the allowlist (hdh) gets the
+        date-code exemption."""
+        manifest = {"someprovider": {str(n): {} for n in [1101, 1103]}}
+        self.assertEqual(sequence_gaps(manifest, "someprovider"), [1102])
+
 
 if __name__ == "__main__":
     unittest.main()
