@@ -319,6 +319,9 @@ class _AlwaysRaisingPage:
     def goto(self, url, timeout=60000):
         raise TimeoutError("boom")
 
+    def wait_for_function(self, js, timeout=20000):
+        pass
+
     def close(self):
         pass
 
@@ -339,6 +342,9 @@ class _PageFailingAfterPage1:
     def wait_for_selector(self, selector, timeout=30000):
         if "page=1" not in self._url:
             raise TimeoutError("boom")
+
+    def wait_for_function(self, js, timeout=20000):
+        pass
 
     def content(self):
         return self._page1_html
