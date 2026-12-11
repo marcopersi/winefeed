@@ -233,13 +233,24 @@ def _card_html(lot_id, closed_label):
         '</div></div></div>')
 
 
+def _closed_grid(cards_html):
+    """Wrap card HTML in a ".row.lot-grid" the way the real page always
+    does -- _render_category_page only parses the LAST such grid now
+    (Copilot review finding: an unrelated "Active lots" grid, sharing
+    the same card class, can otherwise leak into the result)."""
+    return f'<div class="row lot-grid">{cards_html}</div>'
+
+
 class IterCategoryCardsTest(unittest.TestCase):
     def test_stops_once_a_page_is_entirely_older_than_cutoff(self):
         f = BestwineauctionsFetcher()
         pages = {
-            1: "".join(_card_html(i, "Closed 01 Jul 2026") for i in (1, 2)),
-            2: "".join(_card_html(i, "Closed 01 Jan 2020") for i in (3, 4)),
-            3: "".join(_card_html(i, "Closed 01 Jan 2019") for i in (5, 6)),
+            1: _closed_grid("".join(_card_html(i, "Closed 01 Jul 2026")
+                           for i in (1, 2))),
+            2: _closed_grid("".join(_card_html(i, "Closed 01 Jan 2020")
+                           for i in (3, 4))),
+            3: _closed_grid("".join(_card_html(i, "Closed 01 Jan 2019")
+                           for i in (5, 6))),
         }
         rendered = []
 
@@ -259,8 +270,10 @@ class IterCategoryCardsTest(unittest.TestCase):
         server re-serves that same last page instead of going empty --
         "stop on empty" alone would loop forever."""
         f = BestwineauctionsFetcher()
-        page1 = "".join(_card_html(i, "Closed 01 Jan 2020") for i in (1, 2))
-        page2 = "".join(_card_html(i, "Closed 01 Jan 2019") for i in (3, 4))
+        page1 = _closed_grid("".join(
+            _card_html(i, "Closed 01 Jan 2020") for i in (1, 2)))
+        page2 = _closed_grid("".join(
+            _card_html(i, "Closed 01 Jan 2019") for i in (3, 4)))
 
         def fake_render(url, selector, timeout=15000, settle_js=None, attempts=2):
             n = int(re.search(r"page=(\d+)", url).group(1))
@@ -269,6 +282,54 @@ class IterCategoryCardsTest(unittest.TestCase):
         f._render = fake_render
         cards = list(f._iter_category_cards("128", "bordeaux-red", None))
         self.assertEqual([c["lot_id"] for c in cards], ["1", "2", "3", "4"])
+
+    def test_an_active_lot_repeating_across_pages_does_not_stop_pagination(self):
+        # Review finding (Copilot, 2026-12-11): an unrelated "Active
+        # lots" card shares the same card class as a closed one. If it
+        # were included in the parsed result, it being the SAME active
+        # lot on every page (that section isn't itself paginated) would
+        # make the id-repeat-clamp (cards[0] == prev_first_id) fire on
+        # page 2 already, stopping pagination far short of the real
+        # last page.
+        f = BestwineauctionsFetcher()
+        active_card = _card_html("999", "is-open-not-closed").replace(
+            'class="lot-countdown is-closed"', 'class="lot-countdown is-open"')
+        active_grid = f'<div class="row lot-grid">{active_card}</div>'
+        page1 = active_grid + _closed_grid(
+            "".join(_card_html(i, "Closed 01 Jan 2020") for i in (1, 2)))
+        page2 = active_grid + _closed_grid(
+            "".join(_card_html(i, "Closed 01 Jan 2019") for i in (3, 4)))
+        page3 = active_grid + '<div class="row lot-grid"><p>Nothing to '\
+            'show</p></div>'
+
+        def fake_render(url, selector, timeout=15000, settle_js=None,
+                        attempts=2):
+            n = int(re.search(r"page=(\d+)", url).group(1))
+            return {1: page1, 2: page2, 3: page3}[n]
+
+        f._render = fake_render
+        cards = list(f._iter_category_cards("128", "bordeaux-red", None))
+        self.assertEqual([c["lot_id"] for c in cards], ["1", "2", "3", "4"])
+
+    def test_active_grid_with_real_cards_does_not_mask_a_broken_closed_grid(
+            self):
+        # Review finding (Copilot, 2026-12-11): parsing the full page
+        # (not just the closed grid) meant a populated "Active lots"
+        # grid alone made "cards" look non-empty even when the CLOSED
+        # grid itself was unparseable (and not a legitimate "Nothing
+        # to show" either) -- silently returning the active lot's data
+        # instead of raising on the real markup break.
+        f = BestwineauctionsFetcher()
+        active_card = _card_html("999", "is-open-not-closed").replace(
+            'class="lot-countdown is-closed"', 'class="lot-countdown is-open"')
+        page = (f'<div class="row lot-grid">{active_card}</div>'
+                '<div class="row lot-grid">'
+                '<div>markup changed, no cards here</div></div>')
+        f._render = lambda url, selector, timeout=15000, settle_js=None, \
+            attempts=2: page
+        with patch("ingest.fetchers.bestwineauctions.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                list(f._iter_category_cards("128", "bordeaux-red", None))
 
     def test_raises_rather_than_silently_truncating_on_a_render_failure(self):
         # Review finding: a mid-pagination render failure (after all of
@@ -280,7 +341,8 @@ class IterCategoryCardsTest(unittest.TestCase):
         # the real _render (not a fake_render stand-in) so this actually
         # exercises _render's own old swallow-and-return-None behaviour.
         f = BestwineauctionsFetcher()
-        page1 = "".join(_card_html(i, "Closed 01 Jan 2020") for i in (1, 2))
+        page1 = _closed_grid("".join(
+            _card_html(i, "Closed 01 Jan 2020") for i in (1, 2)))
         f._ensure_browser = lambda: _BrowserFailingAfterPage1(page1)
         with self.assertRaises(RuntimeError):
             list(f._iter_category_cards("128", "bordeaux-red", None))
@@ -296,7 +358,8 @@ class IterCategoryCardsTest(unittest.TestCase):
         # repeat). Must stop quietly, not raise, same as brentwoodwine.py's
         # own "stop on empty" convention.
         f = BestwineauctionsFetcher()
-        page1 = "".join(_card_html(i, "Closed 01 Jan 2020") for i in (1, 2))
+        page1 = _closed_grid("".join(
+            _card_html(i, "Closed 01 Jan 2020") for i in (1, 2)))
         empty_page = '<div class="row lot-grid"><p>Nothing to show</p></div>'
 
         def fake_render(url, selector, timeout=15000, settle_js=None, attempts=2):
