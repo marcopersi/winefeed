@@ -81,6 +81,15 @@ class TestSequenceGaps(unittest.TestCase):
         manifest = {"steinfels": {"34": {}, "99999999": {}}}
         self.assertEqual(sequence_gaps(manifest, "steinfels"), [])
 
+    def test_yymm_sale_codes_are_not_a_false_positive(self):
+        """Confirmed real finding (2026-12-11): hdh's auction_id is a
+        YYMM sale code (e.g. 2609 = Sept 2026), all-digit but not a flat
+        counter -- this fired "1406 missing ids" on every single run,
+        forever, for a provider with no actual gap at all."""
+        manifest = {"hdh": {str(n): {} for n in
+                            [1109, 1112, 1810, 2609, 2611]}}
+        self.assertEqual(sequence_gaps(manifest, "hdh"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

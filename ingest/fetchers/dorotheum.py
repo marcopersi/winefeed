@@ -5,14 +5,29 @@ must use browser impersonation (``curl_cffi``) so the challenge is solved
 automatically.
 
 - discover: parse ``/de/auktionsergebnisse/`` for ``/de/a/{id}/`` links.
-- fetch: load the auction page and extract the inline ``var lots = {...}``
-  JSON (keyed by lot uid). Each lot carries ``titel``, ``postennummer``,
-  ``preisFloat`` (hammer), ``preis1`` ("Erzielter Preis"), ``preis2``
-  ("Schätzwert"), ``preis3`` ("Startpreis") and ``beschreibung``.
+- fetch: load the auction page and extract the lot data (keyed by lot uid).
+  Confirmed real, live (2026-12-11): the site migrated from an inline
+  ``var lots = {...}`` JS assignment to a ``<script type="application/
+  json" id="auction-data">`` block with the lots nested under a "lots"
+  key -- confirmed this broke EVERY currently-discoverable auction (20
+  of 20, live), not merely the 13 non-wine ones a narrower check first
+  suggested; none of the 20 happened to be wine THIS run (pure
+  scheduling, confirmed by title), but the next wine auction this house
+  runs would have been lost the same way. ``titel``, ``postennummer``
+  and ``beschreibung`` are unchanged, but the price fields are NOT: the
+  new format adds an explicit ``verkauft`` (sold) flag and per-field
+  ``preisNLabel`` text, and which preisN slot holds "Realized price" /
+  "Estimate" / "Starting bid" shifts depending on sold state (confirmed
+  real, live) -- see _map_lot's own label-driven lookup. The old marker
+  is still checked first in case any page still uses the old format
+  (and, with it, the old fixed preis2-is-always-the-estimate reading).
 """
+import json
 import re
 import time
 from json.decoder import JSONDecoder
+
+from bs4 import BeautifulSoup
 
 from ..models import AuctionRef, FetchResult
 
@@ -100,26 +115,79 @@ class DorotheumFetcher:
 
     def _extract_lots(self, html, auction_id):
         marker = html.find("var lots = ")
-        if marker == -1:
-            raise RuntimeError(
-                f"{self.provider}/{auction_id}: no 'var lots = ' marker "
-                f"found on the auction page (possibly an unsolved "
-                f"challenge page or a changed page structure)")
-        start = html.find("{", marker)
-        return JSONDecoder().raw_decode(html[start:])[0]
+        if marker != -1:
+            start = html.find("{", marker)
+            return JSONDecoder().raw_decode(html[start:])[0]
+        soup = BeautifulSoup(html, "html.parser")
+        tag = soup.find("script", id="auction-data")
+        if tag and tag.string:
+            try:
+                data = json.loads(tag.string)
+            except ValueError:
+                pass
+            else:
+                # Review finding: a bare .get("lots") assumes the parsed
+                # JSON root is a dict -- a future format change landing
+                # on e.g. a list root would raise an uncaught
+                # AttributeError here instead of the intended, clearer
+                # RuntimeError below.
+                lots = data.get("lots") if isinstance(data, dict) else None
+                if isinstance(lots, dict):
+                    return lots
+        raise RuntimeError(
+            f"{self.provider}/{auction_id}: no 'var lots = ' marker and no "
+            f"'auction-data' JSON block found on the auction page "
+            f"(possibly an unsolved challenge page or a changed page "
+            f"structure)")
 
     @staticmethod
     def _map_lot(lot):
-        price = lot.get("preisFloat")
+        verkauft = lot.get("verkauft")
+        if verkauft is None:
+            # Old "var lots = " format (no longer seen on any currently
+            # live page, but a page could still use it -- see
+            # _extract_lots): no explicit sold flag or price labels at
+            # all, just preisFloat (hammer price when sold) and a
+            # fixed preis2 = "Schätzwert" (estimate).
+            realized = lot.get("preisFloat")
+            sold = 1 if realized else 0
+            estimate_text = lot.get("preis2")
+        else:
+            # New "auction-data" JSON format (confirmed real, live,
+            # 2026-12-11): verkauft is authoritative, and which preisN
+            # slot holds "Realized price"/"Estimate"/"Starting bid"
+            # SHIFTS depending on sold state (preis2 is "Estimate"
+            # when sold but "Starting bid" when not) -- a positional
+            # read, inherited unchanged from the old format, recorded
+            # an unsold lot's starting bid as if it were its realized
+            # price. Label-driven lookup is the only safe way to find
+            # each one; preisFloat equals whichever one is this lot's
+            # own single headline number (realized price when sold,
+            # otherwise the starting bid), so it's still correct for
+            # realized_price once gated on verkauft.
+            sold = 1 if verkauft else 0
+            realized = lot.get("preisFloat") if verkauft else None
+            estimate_text = _price_field_by_label(lot, "estimate")
         return {
             "lot_nr": lot.get("postennummer"),
             "name": lot.get("titel"),
-            "estimate": _parse_price(lot.get("preis2")),
-            "realized_price": price,
-            "sold": 1 if price else 0,
+            "estimate": _parse_price(estimate_text),
+            "realized_price": realized,
+            "sold": sold,
             "currency": "EUR",
             "description": lot.get("beschreibung"),
         }
+
+
+def _price_field_by_label(lot, keyword):
+    """Find the preisN field whose own preisNLabel contains ``keyword``
+    (case-insensitive), since the new auction-data format's price
+    slots aren't fixed -- see _map_lot."""
+    for n in (1, 2, 3):
+        label = (lot.get(f"preis{n}Label") or "").lower()
+        if keyword in label:
+            return lot.get(f"preis{n}")
+    return None
 
 
 def _parse_price(text):

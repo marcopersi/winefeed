@@ -168,6 +168,74 @@ class TestDorotheum(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             f.fetch(session, ref)
 
+    def test_fetch_extracts_a_sold_lot_from_the_new_json_script_block(self):
+        # Confirmed real, live (2026-12-11): the site migrated from the
+        # inline "var lots = {...}" assignment to a
+        # <script type="application/json" id="auction-data"> block with
+        # the lots nested under a "lots" key -- this broke EVERY
+        # currently-discoverable auction, not just non-wine ones.
+        f = DorotheumFetcher()
+        ref = AuctionRef("dorotheum", "127195",
+                         url="https://www.dorotheum.com/de/a/127195/")
+        page = (
+            '<script type="application/json" id="auction-data">'
+            '{"hasResult": true, "lots": {"9515777": {"uid": 9515777, '
+            '"titel": "Ch\\u00e2teau Mouton Rothschild", '
+            '"postennummer": "139-131145/0001", "verkauft": true, '
+            '"preisFloat": 3900, '
+            '"preis1Label": "Realized price: ", "preis1": "EUR 3.900,-", '
+            '"preis2Label": "Estimate: ", '
+            '"preis2": "EUR 3.000,- to EUR 5.000,-", '
+            '"preis3Label": "Starting bid: ", "preis3": "EUR 3.000,-"'
+            '}}}'
+            '</script>')
+        result = f.fetch(FakeSession({"/de/a/127195/": page}), ref)
+        lots = result.data["lots"]
+        self.assertEqual(len(lots), 1)
+        lot = lots[0]
+        self.assertEqual(lot["name"], "Château Mouton Rothschild")
+        self.assertEqual(lot["lot_nr"], "139-131145/0001")
+        self.assertEqual(lot["sold"], 1)
+        self.assertEqual(lot["realized_price"], 3900)
+        self.assertEqual(lot["estimate"], 3000)
+
+    def test_fetch_extracts_an_unsold_lot_from_the_new_json_script_block(self):
+        # Confirmed real, live (2026-12-11): an UNSOLD lot's price slots
+        # shift -- preis1 is "Estimate" and preis2 is "Starting bid"
+        # (the reverse of a sold lot), and preisFloat holds the
+        # starting bid, not a realized price. A positional read
+        # (inherited from the old format) would have recorded this
+        # lot as sold at its starting bid.
+        f = DorotheumFetcher()
+        ref = AuctionRef("dorotheum", "127195",
+                         url="https://www.dorotheum.com/de/a/127195/")
+        page = (
+            '<script type="application/json" id="auction-data">'
+            '{"hasResult": true, "lots": {"10411159": {"uid": 10411159, '
+            '"titel": "Amethystring", "postennummer": "045-197591/0000", '
+            '"verkauft": false, "preisFloat": 2800, '
+            '"preis1Label": "Estimate: ", '
+            '"preis1": "EUR 3.600,- to EUR 4.500,-", '
+            '"preis2Label": "Starting bid: ", "preis2": "EUR 2.800,-", '
+            '"preis3Label": "", "preis3": ""'
+            '}}}'
+            '</script>')
+        result = f.fetch(FakeSession({"/de/a/127195/": page}), ref)
+        lot = result.data["lots"][0]
+        self.assertEqual(lot["sold"], 0)
+        self.assertIsNone(lot["realized_price"])
+        self.assertEqual(lot["estimate"], 3600)
+
+    def test_fetch_raises_when_the_json_block_has_no_lots_key(self):
+        f = DorotheumFetcher()
+        ref = AuctionRef("dorotheum", "127195",
+                         url="https://www.dorotheum.com/de/a/127195/")
+        page = ('<script type="application/json" id="auction-data">'
+                '{"hasResult": false}</script>')
+        session = FakeSession({"/de/a/127195/": page})
+        with self.assertRaises(RuntimeError):
+            f.fetch(session, ref)
+
 
 if __name__ == "__main__":
     unittest.main()

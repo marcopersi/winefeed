@@ -66,10 +66,26 @@ def sequence_gaps(manifest, provider):
     never span more than a few thousand, so a span past
     ``_MAX_SEQUENCE_SPAN`` is treated as corrupt manifest data rather
     than a real gap to report.
+
+    Confirmed real false positive, live (2026-12-11): hdh's auction_id
+    is a ``YYMM`` sale code (e.g. ``2609`` = Sept 2026), not a flat
+    counter -- it's all-digit, so the ``.isdigit()`` filter above
+    doesn't exclude it, but treating the gap between e.g. 1109 (Sep
+    2011) and 2611 (Nov 2026) as ">1400 missing ids" is meaningless:
+    almost every integer in that span was never a valid id in the
+    first place (no id ever has a "month" part outside 01-12), so this
+    fired on every single run, forever, for a provider with no actual
+    gap -- exactly the kind of permanent noise that trains a human to
+    stop reading this warning at all. Detected (not assumed) the same
+    way as the corrupt-data guard above: when every id in the set
+    fits the YYMM shape, the set isn't a plain sequential counter, so
+    there's nothing meaningful to diff it against.
     """
     entries = manifest.get(provider, {})
     ids = sorted(int(k) for k in entries if k != LAST_RUN_KEY and k.isdigit())
     if len(ids) < 2 or ids[-1] - ids[0] > _MAX_SEQUENCE_SPAN:
+        return []
+    if all(1000 <= i <= 9999 and 1 <= i % 100 <= 12 for i in ids):
         return []
     full_range = set(range(ids[0], ids[-1] + 1))
     return sorted(full_range - set(ids))

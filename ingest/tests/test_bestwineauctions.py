@@ -6,6 +6,7 @@
 import datetime
 import re
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.bestwineauctions import (
     BestwineauctionsFetcher, _eur_amount, _volume_dl, parse_categories,
@@ -284,21 +285,63 @@ class IterCategoryCardsTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             list(f._iter_category_cards("128", "bordeaux-red", None))
 
-    def test_raises_rather_than_silently_truncating_on_an_empty_page(self):
-        # Review finding: a render that succeeded but parsed to zero
-        # cards (e.g. a markup change) also just stopped the generator,
-        # indistinguishable from a legitimate end-of-category -- same
-        # silent-truncation risk as the render-failure case above.
+    def test_stops_quietly_on_a_render_that_legitimately_has_no_cards(self):
+        # Live-verified correction (2026-12-11): an earlier version of
+        # this fix raised here instead, on the assumption that a
+        # successful render always means >=1 real card. Confirmed real on
+        # category 132 (Alsace) live: past its own real last page, the
+        # site renders a well-formed, genuinely empty "Nothing to show"
+        # page with zero cards -- not a markup change, and not the
+        # id-repeat-clamp case either (there's no previous page to
+        # repeat). Must stop quietly, not raise, same as brentwoodwine.py's
+        # own "stop on empty" convention.
         f = BestwineauctionsFetcher()
         page1 = "".join(_card_html(i, "Closed 01 Jan 2020") for i in (1, 2))
+        empty_page = '<div class="row lot-grid"><p>Nothing to show</p></div>'
 
         def fake_render(url, selector, timeout=15000, settle_js=None, attempts=2):
             n = int(re.search(r"page=(\d+)", url).group(1))
-            return page1 if n == 1 else "<div>no cards here</div>"
+            return page1 if n == 1 else empty_page
 
         f._render = fake_render
-        with self.assertRaises(RuntimeError):
-            list(f._iter_category_cards("128", "bordeaux-red", None))
+        cards = list(f._iter_category_cards("132", "alsace", None))
+        self.assertEqual([c["lot_id"] for c in cards], ["1", "2"])
+
+    def test_raises_on_empty_cards_without_the_sites_own_empty_marker(self):
+        # Review finding: "not cards" alone is ambiguous -- settle_js
+        # only confirms the page loaded real content (cards OR the
+        # site's own "Nothing to show" text), not that parse_lot_cards'
+        # own separate extraction still matches it. A markup change
+        # narrow enough to pass settle_js but break parse_lot_cards
+        # (e.g. a changed lot-details href format) must still raise,
+        # exactly the original PR #184 bug -- only the site's own
+        # explicit "Nothing to show" text is a legitimate empty page.
+        f = BestwineauctionsFetcher()
+        f._render = lambda url, selector, timeout=15000, settle_js=None, \
+            attempts=2: "<div>page loaded but markup changed</div>"
+        with patch("ingest.fetchers.bestwineauctions.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                list(f._iter_category_cards("132", "alsace", None))
+
+    def test_raises_even_if_the_unrelated_active_grid_says_nothing_to_show(self):
+        # Review finding: an unscoped, document-wide "Nothing to show"
+        # substring check matches even on a page with real closed-lot
+        # content, because the SEPARATE "Active lots" grid (always first
+        # in DOM order, confirmed live) carries the exact same text
+        # whenever a category simply has no active lots -- true of
+        # nearly every category. That would make a genuine markup break
+        # in the CLOSED grid specifically look like a legitimate empty
+        # page every time. Only the LAST ".row.lot-grid" (the closed one)
+        # counts, matching settle_js's own scoping.
+        f = BestwineauctionsFetcher()
+        page_with_broken_closed_grid = (
+            '<div class="row lot-grid"><p>Nothing to show</p></div>'
+            '<div class="row lot-grid"><p>markup changed here</p></div>')
+        f._render = lambda url, selector, timeout=15000, settle_js=None, \
+            attempts=2: page_with_broken_closed_grid
+        with patch("ingest.fetchers.bestwineauctions.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                list(f._iter_category_cards("132", "alsace", None))
 
 
 class RenderTest(unittest.TestCase):

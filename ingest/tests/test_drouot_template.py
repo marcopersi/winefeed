@@ -293,12 +293,47 @@ class TestFetch(unittest.TestCase):
         # Same failure class as whiskyauction.py's "Showing N of TOTAL"
         # check -- a page returning fewer cards than advertised could
         # otherwise be a silently truncated (blocked/challenge) fetch.
+        # On this tiny 3-lot catalogue, 1 missing lot is 25%, nowhere
+        # near the small-shortfall tolerance -- must still raise.
         mismatched = CATALOGUE_PAGE0_HTML.replace(
             "Lots 1 à 3 sur 3", "Lots 1 à 3 sur 4")
         with self.assertRaises(RuntimeError):
             self._fetch({
                 (CATALOGUE_URL, (("max", 50), ("offset", 0))): mismatched,
             })
+
+    def test_raises_on_an_excess_over_the_advertised_total(self):
+        # Review finding: the shortfall-only tolerance let an EXCESS of
+        # cards over the page's own advertised total through unbounded
+        # -- there's no "site undercounted" phenomenon to tolerate it
+        # for (unlike a withdrawn-lot shortfall), so this must still
+        # raise exactly as the old exact-match check did.
+        mismatched = CATALOGUE_PAGE0_HTML.replace(
+            "Lots 1 à 3 sur 3", "Lots 1 à 3 sur 2")
+        with self.assertRaises(RuntimeError):
+            self._fetch({
+                (CATALOGUE_URL, (("max", 50), ("offset", 0))): mismatched,
+            })
+
+    def test_tolerates_a_small_shortfall_from_withdrawn_lots(self):
+        # Confirmed real, live (2026-12-11, maisons-laffitte/181441): a
+        # catalogue can have withdrawn lots leaving permanent gaps in its
+        # own lot numbering without the page's own total text ever being
+        # corrected for it (there: 1047 vs 1045 real cards, 0.2%) -- an
+        # exact-match requirement raised on this entirely legitimate,
+        # fully-paginated catalogue. A large, 50-card page with just 1
+        # lot "withdrawn" from the advertised total (2%, right at this
+        # check's own tolerance) must not raise -- unlike the tiny,
+        # 25%-off catalogue above.
+        extra_cards = "".join(
+            _card(n, f"9{n}", "Bague en or jaune...", "10 - 20")
+            for n in range(4, 51))
+        big_page = CATALOGUE_PAGE0_HTML.replace(
+            "Lots 1 à 3 sur 3", "Lots 1 à 50 sur 51") + extra_cards
+        result, _ = self._fetch({
+            (CATALOGUE_URL, (("max", 50), ("offset", 0))): big_page,
+        })
+        self.assertEqual(len(result.data["lots"]), 2)
 
     def test_raises_when_result_label_is_not_sans_frais(self):
         unexpected = CATALOGUE_PAGE0_HTML.replace(

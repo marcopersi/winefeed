@@ -239,10 +239,38 @@ class DrouotTemplateFetcher:
         # transient empty page, so reaching this with a mismatch means
         # the retries themselves were exhausted -- a real problem worth
         # failing loud on, not a page-count-off-by-one to paper over.
-        if expected_total is not None and len(cards) != expected_total:
-            raise RuntimeError(
-                f"{self.provider}/{ref.auction_id}: expected "
-                f"{expected_total} lots, got {len(cards)}")
+        #
+        # Confirmed real, live (2026-12-11, maisons-laffitte/181441): an
+        # exact-match requirement is itself a false positive -- withdrawn
+        # lots leave real, permanent gaps in the catalogue's own lot
+        # numbering (confirmed live: numbers 624, 636, 660, 664-667
+        # missing from a 1-1052 sequence) without the page's own "Lots X
+        # à Y sur N" total text ever being corrected for it, so N
+        # overcounts by a small amount on an otherwise fully, correctly
+        # paginated catalogue (there: 1047 vs 1045 real cards -- a
+        # shortfall of 2). The only confirmed real case is this small, so
+        # the tolerance is kept tight and absolute (<=5), not a
+        # percentage that would open an ever-wider silent blind spot on
+        # a bigger catalogue -- it's ALSO required to be a small fraction
+        # (<=5%) so this stays tight on a small catalogue too (a review
+        # finding: 5 lots missing. from a tiny 10-lot sale is not the
+        # same kind of "a few withdrawn" event as 5 from a 1000-lot one).
+        # An EXCESS over the advertised total (review finding: an
+        # earlier, shortfall-only version of this check let this through
+        # unbounded) is never legitimate -- there is no equivalent "the
+        # site undercounted" phenomenon to tolerate it for -- so that
+        # still raises exactly as before.
+        if expected_total is not None:
+            shortfall = expected_total - len(cards)
+            if shortfall < 0 or shortfall > min(5, expected_total * 0.05):
+                raise RuntimeError(
+                    f"{self.provider}/{ref.auction_id}: expected "
+                    f"{expected_total} lots, got {len(cards)}")
+            if shortfall > 0:
+                print(f"##[warning] {self.provider}/{ref.auction_id}: "
+                      f"tolerating a small lot-count shortfall ({shortfall} "
+                      f"of {expected_total}) as withdrawn lots, not a "
+                      "truncated fetch")
 
         lots = []
         for card in cards:
