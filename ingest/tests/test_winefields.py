@@ -128,6 +128,25 @@ class TestWinefields(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             f.fetch(AlwaysRaisingSession(), ref)
 
+    @patch("ingest.fetchers.winefields.time.sleep")
+    def test_fetch_raises_with_the_transport_exception_preserved(
+            self, _mock_sleep):
+        # Review finding (idealwine.py's own #179 precedent): discarding
+        # the transport exception on every exhausted attempt left all
+        # such failures indistinguishable in the logs ("last status:
+        # None") -- a timeout, a DNS failure and a TLS error all looked
+        # the same. The final exception's message must survive into the
+        # raised error, and as its __cause__.
+        f = WinefieldsFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef(
+            "winefields", "1-AO56VE",
+            url="https://auctions.winefields.com/auctions/1-AO56VE/wf77")
+        with self.assertRaises(RuntimeError) as ctx:
+            f.fetch(AlwaysRaisingSession(), ref)
+        self.assertIn("connect timed out", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
     def test_discover_follows_highlights(self):
         f = WinefieldsFetcher()
         session = FakeSession({
