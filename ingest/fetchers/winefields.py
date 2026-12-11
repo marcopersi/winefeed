@@ -86,17 +86,31 @@ AUCTIONS_BASE = "https://auctions.winefields.com"
 _MAX_RETRIES = 3
 
 
-def _get_retrying(session, url):
+def _get_retrying(session, url, context):
+    """Returns the response on success (including a non-200 one, left for
+    the caller's own status check) or raises RuntimeError -- with the
+    final transport exception as its cause -- once every attempt raised.
+    Review finding (idealwine.py's own #179 precedent): silently
+    discarding that exception left every exhausted-by-exceptions failure
+    indistinguishable in the logs ("last status: None"), losing the
+    timeout/DNS/TLS diagnostics a bare status code can't carry."""
     resp = None
+    last_exc = None
     for attempt in range(_MAX_RETRIES):
         try:
             resp = session.get(url, timeout=30)
+            last_exc = None
             if getattr(resp, "status_code", 200) == 200:
                 return resp
-        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             resp = None
+            last_exc = exc
         if attempt < _MAX_RETRIES - 1:
             time.sleep(2 ** attempt)
+    if last_exc is not None:
+        raise RuntimeError(
+            f"{context} never returned a readable response "
+            f"({last_exc})") from last_exc
     return resp
 
 
@@ -114,8 +128,9 @@ class WinefieldsFetcher:
         self.overview_url = overview_url
 
     def discover(self, session):
-        resp = _get_retrying(session, self.overview_url)
-        _raise_if_unreadable(resp, f"winefields: {self.overview_url}")
+        context = f"winefields: {self.overview_url}"
+        resp = _get_retrying(session, self.overview_url, context)
+        _raise_if_unreadable(resp, context)
         html = resp.text
         highlights = sorted(set(re.findall(
             r'href="(https://www\.winefields\.com/auction-highlight/[^"]+)"',
@@ -123,8 +138,9 @@ class WinefieldsFetcher:
         refs = []
         seen = set()
         for highlight_url in highlights:
-            post_resp = _get_retrying(session, highlight_url)
-            _raise_if_unreadable(post_resp, f"winefields: {highlight_url}")
+            post_context = f"winefields: {highlight_url}"
+            post_resp = _get_retrying(session, highlight_url, post_context)
+            _raise_if_unreadable(post_resp, post_context)
             post_html = post_resp.text
             match = re.search(
                 r'https://auctions\.winefields\.com/auctions/'
@@ -154,8 +170,9 @@ class WinefieldsFetcher:
             url = f"{AUCTIONS_BASE}/auctions/past"
             if page > 1:
                 url += f"?page={page}"
-            resp = _get_retrying(session, url)
-            _raise_if_unreadable(resp, f"winefields: {url}")
+            context = f"winefields: {url}"
+            resp = _get_retrying(session, url, context)
+            _raise_if_unreadable(resp, context)
             vv = _extract_viewvars(resp.text)
             if vv is None:
                 raise RuntimeError(
@@ -178,8 +195,9 @@ class WinefieldsFetcher:
 
     def fetch(self, session, ref):
         url = f"{ref.url}?limit=9999"
-        resp = _get_retrying(session, url)
-        _raise_if_unreadable(resp, f"winefields/{ref.auction_id}: {url}")
+        context = f"winefields/{ref.auction_id}: {url}"
+        resp = _get_retrying(session, url, context)
+        _raise_if_unreadable(resp, context)
         vv = _extract_viewvars(resp.text)
         if vv is None:
             raise RuntimeError(
