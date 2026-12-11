@@ -67,6 +67,7 @@
 """
 import datetime
 import re
+import time
 
 from ._auction_mobility import extract_viewvars as _extract_viewvars
 from ._auction_mobility import parse_dt as _parse_dt
@@ -75,6 +76,35 @@ from ..models import AuctionRef, FetchResult
 
 OVERVIEW_URL = "https://www.winefields.com/auctions/"
 AUCTIONS_BASE = "https://auctions.winefields.com"
+# Review finding: every session.get() here was bare -- no status check, no
+# retry, and (unlike every other fetcher in this registry) a raw transport
+# exception from the underlying library would escape uncaught, past the
+# one exception type orchestrate.py's per-ref loop guards against
+# (RuntimeError), aborting the WHOLE provider run on a single transient
+# blip instead of just retrying that one call. Same _get_retrying shape as
+# brentwoodwine.py (this platform's other tenant fetcher).
+_MAX_RETRIES = 3
+
+
+def _get_retrying(session, url):
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.get(url, timeout=30)
+            if getattr(resp, "status_code", 200) == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
+
+
+def _raise_if_unreadable(resp, context):
+    if resp is None or getattr(resp, "status_code", 200) != 200:
+        raise RuntimeError(
+            f"{context} never returned a readable response (last "
+            f"status: {getattr(resp, 'status_code', None)})")
 
 
 class WinefieldsFetcher:
@@ -84,14 +114,18 @@ class WinefieldsFetcher:
         self.overview_url = overview_url
 
     def discover(self, session):
-        html = session.get(self.overview_url).text
+        resp = _get_retrying(session, self.overview_url)
+        _raise_if_unreadable(resp, f"winefields: {self.overview_url}")
+        html = resp.text
         highlights = sorted(set(re.findall(
             r'href="(https://www\.winefields\.com/auction-highlight/[^"]+)"',
             html)))
         refs = []
         seen = set()
         for highlight_url in highlights:
-            post_html = session.get(highlight_url).text
+            post_resp = _get_retrying(session, highlight_url)
+            _raise_if_unreadable(post_resp, f"winefields: {highlight_url}")
+            post_html = post_resp.text
             match = re.search(
                 r'https://auctions\.winefields\.com/auctions/'
                 r'([A-Z0-9\-]+)/[a-z0-9\-]+', post_html)
@@ -120,7 +154,8 @@ class WinefieldsFetcher:
             url = f"{AUCTIONS_BASE}/auctions/past"
             if page > 1:
                 url += f"?page={page}"
-            resp = session.get(url, timeout=30)
+            resp = _get_retrying(session, url)
+            _raise_if_unreadable(resp, f"winefields: {url}")
             vv = _extract_viewvars(resp.text)
             if vv is None:
                 raise RuntimeError(
@@ -142,8 +177,10 @@ class WinefieldsFetcher:
         return refs
 
     def fetch(self, session, ref):
-        html = session.get(f"{ref.url}?limit=9999", timeout=30).text
-        vv = _extract_viewvars(html)
+        url = f"{ref.url}?limit=9999"
+        resp = _get_retrying(session, url)
+        _raise_if_unreadable(resp, f"winefields/{ref.auction_id}: {url}")
+        vv = _extract_viewvars(resp.text)
         if vv is None:
             raise RuntimeError(
                 f"winefields/{ref.auction_id}: viewVars not found")

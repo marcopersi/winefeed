@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.winefields import WinefieldsFetcher
 
@@ -64,7 +65,69 @@ class FakeSession:
         return FakeResponse("")
 
 
+class AlwaysRaisingSession:
+    """Every call raises a transport-level exception (DNS/timeout/...),
+    never returns a response at all."""
+
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        raise TimeoutError("connect timed out")
+
+
+class RaisesThenSucceedsSession:
+    """First call raises, the rest are served from the real FakeSession --
+    confirms a transient blip is retried and recovered from, not just
+    turned into a (still-fatal) RuntimeError."""
+
+    def __init__(self, real_session, n_failures=1):
+        self._real = real_session
+        self._n_failures = n_failures
+        self.calls = 0
+
+    def get(self, url, timeout=None):
+        self.calls += 1
+        if self.calls <= self._n_failures:
+            raise TimeoutError("connect timed out")
+        return self._real.get(url, timeout=timeout)
+
+
 class TestWinefields(unittest.TestCase):
+    @patch("ingest.fetchers.winefields.time.sleep")
+    def test_discover_raises_rather_than_escaping_as_a_raw_exception(
+            self, _mock_sleep):
+        # Review finding: every session.get() here was bare -- no retry,
+        # no status check, and (unlike every other fetcher in this
+        # registry) a raw transport exception would escape uncaught past
+        # the one exception type orchestrate.py's per-ref loop guards
+        # against (RuntimeError), aborting the WHOLE provider run on a
+        # single transient blip instead of degrading to a clean,
+        # retriable failure.
+        f = WinefieldsFetcher()
+        with self.assertRaises(RuntimeError):
+            f.discover(AlwaysRaisingSession())
+
+    @patch("ingest.fetchers.winefields.time.sleep")
+    def test_discover_recovers_from_a_transient_transport_failure(
+            self, _mock_sleep):
+        f = WinefieldsFetcher()
+        real = FakeSession({
+            "winefields.com/auctions/": OVERVIEW_HTML,
+            "auction-highlight": POST_HTML,
+        })
+        session = RaisesThenSucceedsSession(real, n_failures=1)
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["1-AO56VE"])
+
+    @patch("ingest.fetchers.winefields.time.sleep")
+    def test_fetch_raises_rather_than_escaping_as_a_raw_exception(
+            self, _mock_sleep):
+        f = WinefieldsFetcher()
+        from ingest.models import AuctionRef
+        ref = AuctionRef(
+            "winefields", "1-AO56VE",
+            url="https://auctions.winefields.com/auctions/1-AO56VE/wf77")
+        with self.assertRaises(RuntimeError):
+            f.fetch(AlwaysRaisingSession(), ref)
+
     def test_discover_follows_highlights(self):
         f = WinefieldsFetcher()
         session = FakeSession({
