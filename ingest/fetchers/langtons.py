@@ -12,7 +12,10 @@ is currently not accessible from this location" for langtons.com.au
 (confirmed via its own ``/cdn-cgi/trace``: this Mac's IP geolocates to
 CH, not AU). This is specific to this Mac, not a general "langtons is
 unreachable outside Australia" constraint -- CI's own scheduled run on
-2026-12-01 fetched new langtons auctions successfully. Everything below
+2026-12-01 fetched new langtons auctions successfully. Set
+``LANGTONS_PROXY_URL`` to route around this Mac's own block for local
+verification (e.g. a proxy/VPN exit that isn't geo-blocked) -- every
+request goes through it when set, CI needs it unset. Everything below
 is an OFFLINE finding (manifest + local archive only), not a
 live-confirmed one:
 
@@ -41,6 +44,7 @@ live-confirmed one:
   produced it, so its data source can't be reconstructed from the code
   alone either.
 """
+import os
 import re
 import time
 from urllib.parse import unquote
@@ -54,6 +58,16 @@ BASE_URL = ("https://www.langtons.com.au/on/demandware.store/"
 
 _MAX_RETRIES = 3
 
+
+def _proxies():
+    """Read LANGTONS_PROXY_URL fresh on every call (not cached at
+    import time) so a test can patch os.environ around a single call
+    without import-order surprises. Returns None (no proxies kwarg at
+    all, not an empty dict) when unset, so existing fake-session test
+    doubles that don't accept a proxies= keyword keep working."""
+    url = os.environ.get("LANGTONS_PROXY_URL")
+    return {"http": url, "https": url} if url else None
+
 SHOW_LINK = re.compile(
     r'Auction-ShowDetails\?id=(\d+)&(?:amp;)?name=([^&"]+)'
     r'&(?:amp;)?title=([^"&]+)')
@@ -66,10 +80,14 @@ def _get_retrying(session, url):
     attempt raised -- callers must still check ``.status_code``
     themselves; this only guards against the call never returning
     anything to check at all."""
+    kwargs = {"timeout": 30}
+    proxies = _proxies()
+    if proxies:
+        kwargs["proxies"] = proxies
     resp = None
     for attempt in range(_MAX_RETRIES):
         try:
-            resp = session.get(url, timeout=30)
+            resp = session.get(url, **kwargs)
             if resp.status_code == 200:
                 return resp
         except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001

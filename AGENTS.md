@@ -45,6 +45,12 @@
   ID-basierten Standard-Dedup — die Cote-Seiten ändern sich über Zeit,
   ein einmal "erledigter" Eintrag wäre hier falsch.
 - **christies** (Backfill): `data/run_christies_backfill.py` (lokal).
+- **langtons**: dieser Mac ist von langtons.com.au geo-geblockt
+  (Cloudflare 403 "not accessible from this location", `/cdn-cgi/trace`
+  zeigt `loc=CH`) — CI selbst ist NICHT betroffen (letzter erfolgreicher
+  CI-Lauf: 2026-12-01). Für lokale Verifikation `LANGTONS_PROXY_URL` auf
+  einen Proxy/VPN-Exit setzen, der nicht geblockt ist; CI braucht das
+  nicht gesetzt.
 
 ## Daten-Pipeline (Überblick)
 
