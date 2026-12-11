@@ -269,6 +269,91 @@ class IterCategoryCardsTest(unittest.TestCase):
         cards = list(f._iter_category_cards("128", "bordeaux-red", None))
         self.assertEqual([c["lot_id"] for c in cards], ["1", "2", "3", "4"])
 
+    def test_raises_rather_than_silently_truncating_on_a_render_failure(self):
+        # Review finding: a mid-pagination render failure (after all of
+        # _render's own retries) used to just stop the generator -- that
+        # looked exactly like a legitimate end-of-category (the real end
+        # signal is the id-repeat clamp, confirmed in _render's docstring
+        # to never fail to render instead), silently dropping every later
+        # page of this category with no error raised at all. Goes through
+        # the real _render (not a fake_render stand-in) so this actually
+        # exercises _render's own old swallow-and-return-None behaviour.
+        f = BestwineauctionsFetcher()
+        page1 = "".join(_card_html(i, "Closed 01 Jan 2020") for i in (1, 2))
+        f._ensure_browser = lambda: _BrowserFailingAfterPage1(page1)
+        with self.assertRaises(RuntimeError):
+            list(f._iter_category_cards("128", "bordeaux-red", None))
+
+    def test_raises_rather_than_silently_truncating_on_an_empty_page(self):
+        # Review finding: a render that succeeded but parsed to zero
+        # cards (e.g. a markup change) also just stopped the generator,
+        # indistinguishable from a legitimate end-of-category -- same
+        # silent-truncation risk as the render-failure case above.
+        f = BestwineauctionsFetcher()
+        page1 = "".join(_card_html(i, "Closed 01 Jan 2020") for i in (1, 2))
+
+        def fake_render(url, selector, timeout=15000, settle_js=None, attempts=2):
+            n = int(re.search(r"page=(\d+)", url).group(1))
+            return page1 if n == 1 else "<div>no cards here</div>"
+
+        f._render = fake_render
+        with self.assertRaises(RuntimeError):
+            list(f._iter_category_cards("128", "bordeaux-red", None))
+
+
+class RenderTest(unittest.TestCase):
+    def test_raises_with_the_last_exception_preserved_after_all_retries(self):
+        # Review finding: the underlying Playwright exception (timeout,
+        # navigation error, ...) used to be discarded entirely -- the
+        # caller only ever saw a bare "did not render", with no actual
+        # diagnostic content about why.
+        f = BestwineauctionsFetcher()
+        f._ensure_browser = _AlwaysRaisingBrowser
+        with self.assertRaises(RuntimeError) as ctx:
+            f._render("https://x/en/categories", "a", attempts=2)
+        self.assertIn("boom", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
+
+class _AlwaysRaisingPage:
+    def goto(self, url, timeout=60000):
+        raise TimeoutError("boom")
+
+    def close(self):
+        pass
+
+
+class _AlwaysRaisingBrowser:
+    def new_page(self):
+        return _AlwaysRaisingPage()
+
+
+class _PageFailingAfterPage1:
+    def __init__(self, page1_html):
+        self._page1_html = page1_html
+        self._url = None
+
+    def goto(self, url, timeout=60000):
+        self._url = url
+
+    def wait_for_selector(self, selector, timeout=30000):
+        if "page=1" not in self._url:
+            raise TimeoutError("boom")
+
+    def content(self):
+        return self._page1_html
+
+    def close(self):
+        pass
+
+
+class _BrowserFailingAfterPage1:
+    def __init__(self, page1_html):
+        self._page1_html = page1_html
+
+    def new_page(self):
+        return _PageFailingAfterPage1(self._page1_html)
+
 
 if __name__ == "__main__":
     unittest.main()

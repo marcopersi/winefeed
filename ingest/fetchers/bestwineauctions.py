@@ -105,12 +105,18 @@ class BestwineauctionsFetcher:
 
     def _render(self, url, wait_selector, timeout=30000, settle_js=None,
                attempts=2):
-        """Render ``url`` in a fresh page and return its HTML, or None if
-        ``wait_selector`` never appeared after ``attempts`` tries (used as
-        "page has no more content" for pagination, not necessarily an
-        error -- retried first since a transient slow/empty first render
-        was observed live, which would otherwise look identical to a
-        real end-of-pagination and silently drop a whole category).
+        """Render ``url`` in a fresh page and return its HTML.
+
+        Retried up to ``attempts`` times before raising -- a transient
+        slow/empty first render was observed live, which would otherwise
+        look identical to a real failure. The site's own real "no more
+        content" signal for pagination is a SEPARATE, explicit check in
+        ``_iter_category_cards`` (the repeated-first-id clamp): past the
+        real last page the server re-serves that page rather than ever
+        failing to render, so an exhausted retry here is always a genuine
+        failure, never legitimate end-of-pagination -- it must raise, not
+        silently look like one (that would truncate discovery of a whole
+        category's later pages with no error at all).
 
         ``settle_js`` is an extra condition polled (via
         ``wait_for_function``) after ``wait_selector`` -- confirmed real
@@ -122,7 +128,8 @@ class BestwineauctionsFetcher:
         carry real content by the time the selector itself resolves.
         """
         browser = self._ensure_browser()
-        for attempt in range(attempts):
+        last_exc = None
+        for _ in range(attempts):
             page = browser.new_page()
             try:
                 page.goto(url, timeout=60000)
@@ -130,12 +137,14 @@ class BestwineauctionsFetcher:
                 if settle_js:
                     page.wait_for_function(settle_js, timeout=20000)
                 return page.content()
-            except Exception:  # noqa: BLE001
-                if attempt + 1 >= attempts:
-                    return None
+            except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+                last_exc = exc
             finally:
                 page.close()
-        return None
+        raise RuntimeError(
+            f"bestwineauctions: {url} never rendered "
+            f"({wait_selector!r} after {attempts} attempts): "
+            f"{last_exc}") from last_exc
 
     def discover(self, session):  # pylint: disable=unused-argument
         # -- _render() opens its own Playwright/Chromium page per call,
@@ -145,9 +154,6 @@ class BestwineauctionsFetcher:
                   if self.cutoff_days else None)
         html = self._render(f"{BASE_URL}/en/categories",
                             'a[href*="/en/category/"]')
-        if html is None:
-            raise RuntimeError(
-                "bestwineauctions: /en/categories did not render")
         categories = parse_categories(html)
         if not categories:
             raise RuntimeError(
@@ -180,23 +186,26 @@ class BestwineauctionsFetcher:
         prev_first_id = None
         while True:
             url = f"{BASE_URL}/en/category/{cat_id}/{slug}?page={page_num}"
-            # _render()'s own retries (default attempts=2) distinguish a
-            # transient render failure from genuine end-of-pagination
-            # (empty .product.lot-card) by trying again first -- but its
-            # own docstring admits that's a heuristic, not a certainty.
             # More attempts here cost nothing in the common case (a real
-            # end-of-category still returns None/empty every time) and
-            # meaningfully lower the odds of mistaking "the host hiccuped
-            # twice in a row" for "there's no more content", which would
-            # otherwise truncate discovery of this category's later pages
-            # with no error raised at all.
+            # end-of-category never fails to render -- see _render's
+            # docstring) and meaningfully lower the odds of a transient
+            # double-hiccup raising unnecessarily.
             cat_html = self._render(url, ".product.lot-card", timeout=15000,
                                     attempts=4)
-            if cat_html is None:
-                return
             cards = parse_lot_cards(cat_html)
             if not cards:
-                return
+                # Review finding: a successful render always means the
+                # ".product.lot-card" wait_selector matched at least one
+                # element (that's what "rendered" means here), so
+                # parse_lot_cards finding none is never the real
+                # end-of-pagination signal (that's the id-repeat clamp
+                # below) -- it's a markup change parse_lot_cards' own
+                # "div.lot-card" selector no longer matches, which would
+                # otherwise silently truncate this category right here
+                # with no error at all.
+                raise RuntimeError(
+                    f"bestwineauctions/category {cat_id}: {url} rendered "
+                    "but parse_lot_cards found no cards (markup change?)")
             if cards[0]["lot_id"] == prev_first_id:
                 # Past the real last page: the server re-serves it instead
                 # of going empty (confirmed real, category 128 pages
@@ -219,10 +228,6 @@ class BestwineauctionsFetcher:
             settle_js="() => { const el = "
                      "document.querySelector('.bwa-hero-countdown'); "
                      "return el && el.textContent.trim().length > 0; }")
-        if html is None:
-            raise RuntimeError(
-                f"bestwineauctions/{ref.auction_id}: lot page did not "
-                "render")
         lot = parse_lot_detail(html, ref)
         if lot is None:
             raise RuntimeError(
