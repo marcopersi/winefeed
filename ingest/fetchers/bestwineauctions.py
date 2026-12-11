@@ -57,6 +57,7 @@ simplest working) tool; camoufox is not needed here.
 import atexit
 import datetime
 import re
+import time
 
 from bs4 import BeautifulSoup
 
@@ -124,8 +125,12 @@ class BestwineauctionsFetcher:
         container immediately (so ``wait_selector`` resolves right away)
         but with placeholder content ("0", empty countdown); the real
         values stream in moments later over the SignalR circuit. Category
-        listing pages don't need this -- confirmed their cards already
-        carry real content by the time the selector itself resolves.
+        listing pages also need this now (2026-12-11 live correction):
+        their own section headers ("Closed lots (N)") can likewise render
+        a stale/placeholder count before the SignalR circuit delivers the
+        real cards -- confirmed real on category 229, whose page 1 first
+        rendered as "Closed lots (0)" with a spinner still showing, then
+        settled to 133 real cards moments later.
         """
         browser = self._ensure_browser()
         last_exc = None
@@ -181,31 +186,80 @@ class BestwineauctionsFetcher:
         finally:
             self.cutoff_days = saved
 
+    # Live-verified (2026-12-11): a category page's own "Closed lots"
+    # section can still show a loading spinner, or a stale "(0)" count,
+    # well after any static selector (the heading, a pagination nav)
+    # has already resolved -- the real cards stream in afterwards over
+    # the SignalR circuit. Targeting the LAST ".row.lot-grid" specifically
+    # (confirmed real: this class is shared with the "Active lots" grid
+    # above it, always first in DOM order) and waiting for it to contain
+    # either a real card or the site's own "Nothing to show" text is the
+    # only condition confirmed to distinguish "still loading" from a
+    # genuine, final empty state.
+    # Live-verified correction (2026-12-11): the first condition below
+    # used to check ".product.lot-card" globally (document-wide), not
+    # scoped to the closed grid -- a race, confirmed real on a live
+    # discover() run, where a category's separate "Active lots" section
+    # (sharing the same card class) had already rendered real cards
+    # while the CLOSED grid below it was still mid-load, making settle_js
+    # return true (and parse_lot_cards then find zero CLOSED cards) well
+    # before the content this fetcher actually paginates had settled.
+    _CLOSED_LOTS_SETTLED_JS = """() => {
+        const grids = document.querySelectorAll(".row.lot-grid");
+        const closedGrid = grids[grids.length - 1];
+        if (!closedGrid) { return false; }
+        if (closedGrid.querySelectorAll(".product.lot-card").length > 0) {
+            return true;
+        }
+        return closedGrid.innerText.includes("Nothing to show");
+    }"""
+
+    # Confirmed real, live (2026-12-11): the ambiguous "rendered, but
+    # zero cards and no 'Nothing to show' either" state can itself be a
+    # one-off transient render hiccup, not a real markup change -- an
+    # isolated re-fetch of the exact same URL immediately afterwards
+    # returned the normal card grid (seen on two different categories'
+    # pages in two separate live runs). The same "retry a weird page
+    # before trusting it" convention drouot_template.py's own
+    # _fetch_catalogue_page already uses for its transient-empty-page
+    # case.
+    _AMBIGUOUS_EMPTY_RETRIES = 3
+
+    def _render_category_page(self, url):
+        for attempt in range(self._AMBIGUOUS_EMPTY_RETRIES):
+            cat_html = self._render(
+                url, "body", timeout=15000,
+                settle_js=self._CLOSED_LOTS_SETTLED_JS, attempts=4)
+            cards = parse_lot_cards(cat_html)
+            if cards or _closed_grid_shows_nothing(cat_html):
+                return cat_html, cards
+            if attempt < self._AMBIGUOUS_EMPTY_RETRIES - 1:
+                time.sleep(2)
+        # Review finding: "not cards" alone is ambiguous -- settle_js
+        # only confirms the page *loaded* real content (either cards or
+        # the site's own "Nothing to show" text), not that
+        # parse_lot_cards' own, separate "div.product.lot-card" +
+        # lot-details-href extraction still matches it. A markup change
+        # narrow enough to pass settle_js but break parse_lot_cards
+        # (e.g. a changed lot-details href format) would otherwise
+        # silently stop here with no error, exactly the PR #184 bug this
+        # file was already fixed for. Only the site's own explicit,
+        # confirmed-real "Nothing to show" text counts as a legitimate
+        # empty page, and only after the retries above ruled out a
+        # one-off render hiccup.
+        raise RuntimeError(
+            f"bestwineauctions/category: {url} rendered but "
+            "parse_lot_cards found no cards after "
+            f"{self._AMBIGUOUS_EMPTY_RETRIES} attempts (markup change?)")
+
     def _iter_category_cards(self, cat_id, slug, cutoff):
         page_num = 1
         prev_first_id = None
         while True:
             url = f"{BASE_URL}/en/category/{cat_id}/{slug}?page={page_num}"
-            # More attempts here cost nothing in the common case (a real
-            # end-of-category never fails to render -- see _render's
-            # docstring) and meaningfully lower the odds of a transient
-            # double-hiccup raising unnecessarily.
-            cat_html = self._render(url, ".product.lot-card", timeout=15000,
-                                    attempts=4)
-            cards = parse_lot_cards(cat_html)
+            _, cards = self._render_category_page(url)
             if not cards:
-                # Review finding: a successful render always means the
-                # ".product.lot-card" wait_selector matched at least one
-                # element (that's what "rendered" means here), so
-                # parse_lot_cards finding none is never the real
-                # end-of-pagination signal (that's the id-repeat clamp
-                # below) -- it's a markup change parse_lot_cards' own
-                # "div.lot-card" selector no longer matches, which would
-                # otherwise silently truncate this category right here
-                # with no error at all.
-                raise RuntimeError(
-                    f"bestwineauctions/category {cat_id}: {url} rendered "
-                    "but parse_lot_cards found no cards (markup change?)")
+                return
             if cards[0]["lot_id"] == prev_first_id:
                 # Past the real last page: the server re-serves it instead
                 # of going empty (confirmed real, category 128 pages
@@ -244,6 +298,25 @@ def parse_categories(html):
         cat_id, slug = m.group(1), m.group(2)
         seen.setdefault(cat_id, slug)
     return list(seen.items())
+
+
+def _closed_grid_shows_nothing(html):
+    """Confirmed real, live (2026-12-11): a raw document-wide "Nothing to
+    show" substring check matches even on a FULLY POPULATED page, because
+    the separate "Active lots" grid above the closed one uses the exact
+    same text whenever a category simply has no active (not-yet-closed)
+    lots -- which is true of almost every category page. That would have
+    let a genuine markup break in the CLOSED grid (parse_lot_cards finding
+    zero cards there) through as a false "legitimate empty page" every
+    time, defeating the whole point of this check. Mirrors the JS
+    settle_js condition above: only the LAST ".row.lot-grid" (the closed
+    one, confirmed always last in DOM order) counts.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    grids = soup.find_all(class_="lot-grid")
+    if not grids:
+        return False
+    return "Nothing to show" in grids[-1].get_text()
 
 
 def parse_lot_cards(html):
