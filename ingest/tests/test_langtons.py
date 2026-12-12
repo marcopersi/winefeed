@@ -1,7 +1,8 @@
+import os
 import unittest
 from unittest.mock import patch
 
-from ingest.fetchers.langtons import LangtonsFetcher
+from ingest.fetchers.langtons import LangtonsFetcher, _get_retrying
 from ingest.models import AuctionRef
 
 
@@ -88,7 +89,33 @@ class FakeSession:
         return FakeResponse("", status_code=404)
 
 
+class RecordingSession:
+    """Records every kwarg get() was called with, so a test can assert
+    on whether/how a proxy was passed through."""
+
+    def __init__(self, response):
+        self._response = response
+        self.calls = []
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return self._response
+
+
 class TestLangtons(unittest.TestCase):
+    def setUp(self):
+        # Review finding (code-review this PR): without this, an
+        # ambient LANGTONS_PROXY_URL already set in the shell (exactly
+        # the scenario the new module docstring tells a developer to
+        # set up for local verification) would make _get_retrying pass
+        # a proxies= kwarg every one of the OTHER fake Session doubles
+        # in this file doesn't accept, breaking most of this suite with
+        # a confusing, unrelated-looking error.
+        self._env_patcher = patch.dict(os.environ, {}, clear=False)
+        self._env_patcher.start()
+        os.environ.pop("LANGTONS_PROXY_URL", None)
+        self.addCleanup(self._env_patcher.stop)
+
     def test_discover_parses_closed_auctions(self):
         f = LangtonsFetcher()
         session = FakeSession({"Auction-ClosedAuction": CLOSED_HTML})
@@ -238,6 +265,28 @@ class TestLangtons(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "identical to the one "
                                                    "before it"):
             f.fetch(IgnoresOffset(), ref)
+
+    def test_no_proxy_kwarg_is_sent_when_langtons_proxy_url_is_unset(self):
+        session = RecordingSession(FakeResponse("ok"))
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("LANGTONS_PROXY_URL", None)
+            _get_retrying(session, "https://x/y")
+        self.assertEqual(len(session.calls), 1)
+        self.assertNotIn("proxies", session.calls[0][1])
+
+    def test_routes_through_langtons_proxy_url_when_set(self):
+        # Confirmed real, live (2026-12-12): this development machine's
+        # own egress IP is geo-blocked by Cloudflare for langtons.com.au
+        # -- LANGTONS_PROXY_URL lets a local run route around that
+        # (e.g. a VPN/proxy exit) without CI (which isn't blocked)
+        # needing to set anything at all.
+        session = RecordingSession(FakeResponse("ok"))
+        with patch.dict(os.environ,
+                        {"LANGTONS_PROXY_URL": "http://proxy.example:8080"}):
+            _get_retrying(session, "https://x/y")
+        self.assertEqual(session.calls[0][1]["proxies"],
+                         {"http": "http://proxy.example:8080",
+                          "https": "http://proxy.example:8080"})
 
 
 if __name__ == "__main__":
