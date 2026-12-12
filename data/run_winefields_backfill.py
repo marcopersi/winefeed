@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Winefield's Auctioneers (auctions.winefields.com) historical backfill:
-discover_backfill() unbounded (every /auctions/past page) across all 152
-closed auctions, then fetch and archive every one of them. Analogous to
+discover_backfill() unbounded (every /auctions/past page, no cutoff) across
+every closed auction, then fetch and archive every one of them. Analogous to
 run_brentwoodwine_backfill.py -- same "Auction Mobility" white-label
 platform, just a different tenant.
 
 The regular monthly CI step (run_ingest.py's "winefields" entry) uses the
-same fetcher's own discover() instead, which only ever follows whatever
-WordPress "auction-highlight" posts happen to be live right now -- fine for
-catching new closes, useless for the full back catalog. This script calls
-discover_backfill() once to find every closed auction ever held. Fetched
-auctions are checked off in the SAME shared manifest the monthly step uses,
-so the two never double-fetch.
+same fetcher's own discover() instead, which paginates the same
+/auctions/past pages but stops once a whole page is older than its
+cutoff_days (fine for catching new closes without re-walking the full
+multi-hundred-auction history every run). This script calls
+discover_backfill() once to find every closed auction ever held -- useful
+for an occasional full-history re-verification, not just the one-time
+initial pull. Fetched auctions are checked off in the SAME shared manifest
+the monthly step uses, so the two never double-fetch.
 """
 import argparse
 import json
