@@ -1,28 +1,37 @@
 """Fetcher for Winefields (Auction Mobility) auction results.
 
-- discover: follow the WordPress ``/auction-highlight/`` posts on the overview
-  page to the underlying ``auctions.winefields.com/auctions/{id}/{slug}`` URLs.
-  Only ever surfaces recent/currently-promoted auctions (whatever WordPress
-  happens to be linking to right now), fine for the monthly CI step.
-- discover_backfill: for the one-time full historical crawl
-  (``data/run_winefields_backfill.py``), paginate
-  ``auctions.winefields.com/auctions/past?page=N`` (1-indexed) instead --
-  same platform/mechanism as brentwoodwine.py's own ``discover_backfill``
-  (this house runs the SAME white-label "Auction Mobility" platform, just a
+- discover: paginate ``auctions.winefields.com/auctions/past?page=N``
+  (1-indexed), cutoff-gated by ``cutoff_days`` for the regular monthly run
+  -- same platform/mechanism as brentwoodwine.py's own ``discover()`` (this
+  house runs the SAME white-label "Auction Mobility" platform, just a
   different tenant). The page server-renders its own complete state as a
   ``viewVars = {...}`` JSON blob; the past-auction list lives under
-  ``viewVars["auctions"]["result_page"]``, newest-closed-first, 152 total as
-  of 2026-12-04 (``viewVars["auctions"]["query_info"]["total_num_results"]``,
+  ``viewVars["auctions"]["result_page"]``, newest-closed-first, 153 total as
+  of 2026-12-12 (``viewVars["auctions"]["query_info"]["total_num_results"]``,
   not used directly here -- empty-page termination is both simpler and, per
   brentwoodwine.py's own comment, confirmed safe on this exact platform: a
   page past the real last one returns a genuinely empty ``result_page``,
   unlike bestwineauctions.py's platform which re-serves the last page
-  forever). Confirmed real 2026-12-04: page 8 of 8 returns the final 12
-  entries (152 total / 20 per page), page 9 returns ``[]``. Each entry's own
-  ``_detail_url`` is the ready-made frontend-relative auction URL
-  (``/auctions/{row_id}/{slug}``), fed straight into the SAME ``fetch()``
-  used by the regular discover() -- fetch() itself needs no changes, since
-  it only cares about the ref, never how it was discovered.
+  forever). Each entry's own ``_detail_url`` is the ready-made
+  frontend-relative auction URL (``/auctions/{row_id}/{slug}``), fed
+  straight into the SAME ``fetch()`` regardless of cutoff -- fetch() itself
+  needs no changes, since it only cares about the ref, never how it was
+  discovered.
+
+  Review finding, confirmed real and fixed (2026-12-12): discover() used
+  to instead follow the WordPress ``/auction-highlight/`` posts on the
+  overview page to find auction URLs -- "fine for the monthly CI step" per
+  this docstring's own prior claim, which was wrong: confirmed live that
+  auction WF84 Part I (983 real lots, genuinely closed) was NEVER a
+  WordPress highlight at any point and so was never seen by the regular
+  monthly discover() despite sitting right there in ``/auctions/past`` the
+  whole time -- a real, silent, indefinite data-loss gap, since nothing
+  but a one-off manual backfill run could ever have found it. Confirmed
+  every highlight-derived id the old implementation could find was already
+  a strict subset of the ``/auctions/past`` listing, so this fix only
+  gains coverage, it doesn't lose any auction the old path could see.
+  ``discover_backfill()`` is now just ``discover()`` with the cutoff
+  disabled, exactly like brentwoodwine.py's own.
 - fetch: load the auction page with ``?limit=<large>`` so all lots are
   rendered server-side, then read ``viewVars["auction"]`` (meta: title,
   time_start, location, currency, buyer's premium) and
@@ -66,16 +75,22 @@
   a real sale with nothing sold.
 """
 import datetime
-import re
 import time
 
+from ._auction_mobility import cutoff_from_days as _cutoff_from_days
 from ._auction_mobility import extract_viewvars as _extract_viewvars
+from ._auction_mobility import page_entirely_before_cutoff as _page_stale
 from ._auction_mobility import parse_dt as _parse_dt
 from ._auction_mobility import total_num_results as _total_num_results
 from ..models import AuctionRef, FetchResult
 
-OVERVIEW_URL = "https://www.winefields.com/auctions/"
 AUCTIONS_BASE = "https://auctions.winefields.com"
+# This house closes roughly one auction a week (152 -> 153 total over 8
+# days, 2026-12-04 to 2026-12-12) -- a generous-but-bounded window (same
+# default as brentwoodwine.py's own) so a monthly job that's a bit late
+# still sees everything newly closed, without re-walking the full
+# multi-hundred-auction history every single run.
+DEFAULT_CUTOFF_DAYS = 60
 # Review finding: every session.get() here was bare -- no status check, no
 # retry, and (unlike every other fetcher in this registry) a raw transport
 # exception from the underlying library would escape uncaught, past the
@@ -124,45 +139,28 @@ def _raise_if_unreadable(resp, context):
 class WinefieldsFetcher:
     provider = "winefields"
 
-    def __init__(self, overview_url=OVERVIEW_URL):
-        self.overview_url = overview_url
+    def __init__(self, cutoff_days=DEFAULT_CUTOFF_DAYS):
+        self.cutoff_days = cutoff_days
 
     def discover(self, session):
-        context = f"winefields: {self.overview_url}"
-        resp = _get_retrying(session, self.overview_url, context)
-        _raise_if_unreadable(resp, context)
-        html = resp.text
-        highlights = sorted(set(re.findall(
-            r'href="(https://www\.winefields\.com/auction-highlight/[^"]+)"',
-            html)))
-        refs = []
-        seen = set()
-        for highlight_url in highlights:
-            post_context = f"winefields: {highlight_url}"
-            post_resp = _get_retrying(session, highlight_url, post_context)
-            _raise_if_unreadable(post_resp, post_context)
-            post_html = post_resp.text
-            match = re.search(
-                r'https://auctions\.winefields\.com/auctions/'
-                r'([A-Z0-9\-]+)/[a-z0-9\-]+', post_html)
-            if not match:
-                continue
-            auction_id = match.group(1)
-            if auction_id in seen:
-                continue
-            seen.add(auction_id)
-            refs.append(AuctionRef(
-                provider=self.provider,
-                auction_id=auction_id,
-                url=match.group(0),
-            ))
-        return refs
+        """Paginate ``/auctions/past`` (newest-closed-first), same as
+        brentwoodwine.py's own ``discover()`` -- this platform's OTHER
+        tenant, confirmed to already use this exact approach.
 
-    def discover_backfill(self, session):
-        """Unbounded crawl of every closed auction ever held, via
-        ``/auctions/past`` pagination -- see module docstring. Used only by
-        ``data/run_winefields_backfill.py``; the regular monthly ``discover()``
-        is unaffected."""
+        Review finding, confirmed real and fixed (2026-12-12): this used
+        to follow the WordPress ``/auction-highlight/`` posts instead --
+        whatever a human happened to currently promote on the overview
+        page. Confirmed live: WF84 Part I (a real, closed, 983-lot
+        auction) was NEVER a WordPress highlight at any point and so was
+        never seen by this discover() despite being real, closed,
+        fetchable data sitting right there in ``/auctions/past`` --
+        exactly the kind of silent loss ``discover_backfill()`` could
+        always see but the regular monthly job never ran. Cross-checked:
+        every highlight-derived id found by the old implementation was
+        already a strict subset of the ``/auctions/past`` listing, so
+        this isn't losing anything the old path could see, only gaining
+        what it couldn't."""
+        cutoff = _cutoff_from_days(self.cutoff_days)
         refs = []
         seen = set()
         page = 1
@@ -190,8 +188,20 @@ class WinefieldsFetcher:
                 refs.append(AuctionRef(
                     provider=self.provider, auction_id=row_id,
                     url=AUCTIONS_BASE + detail, title=entry.get("title")))
+            if _page_stale(entries, cutoff):
+                break
             page += 1
         return refs
+
+    def discover_backfill(self, session):
+        """Unbounded ``discover()`` for the one-time full historical crawl
+        -- see ``data/run_winefields_backfill.py``."""
+        saved = self.cutoff_days
+        self.cutoff_days = None
+        try:
+            return self.discover(session)
+        finally:
+            self.cutoff_days = saved
 
     def fetch(self, session, ref):
         url = f"{ref.url}?limit=9999"
@@ -206,17 +216,13 @@ class WinefieldsFetcher:
         if not auction_meta:
             raise RuntimeError(
                 f"winefields/{ref.auction_id}: no auction block")
-        # Review finding: discover()'s regular (non-backfill) path follows
-        # whatever WordPress "auction-highlight" post happens to be live
-        # right now -- own docstring above, "whatever WordPress happens to
-        # be linking to right now" -- with no guarantee that only promotes
-        # already-closed sales. discover_backfill() only ever lists
-        # /auctions/past entries so this can't fire there, but fetch()
-        # itself has no way to know which path found it. Same
-        # effective_end_time gate as brentwoodwine.py's fetch(): an
-        # in-progress auction's lot statuses/sold_price aren't final yet,
-        # and once mark_fetched() records the auction_id it would never be
-        # re-fetched (registry.py's dedup() is keyed on auction_id alone).
+        # Same effective_end_time gate as brentwoodwine.py's fetch(): even
+        # though discover() now lists /auctions/past (so this should
+        # rarely fire), that endpoint's own "past" classification isn't
+        # a guarantee every listed auction's lot statuses/sold_price are
+        # already final -- and once mark_fetched() records the
+        # auction_id it would never be re-fetched (registry.py's dedup()
+        # is keyed on auction_id alone).
         end_dt = _parse_dt(auction_meta.get("effective_end_time"))
         if end_dt is None:
             raise RuntimeError(

@@ -70,7 +70,9 @@ import datetime
 import re
 import time
 
+from ._auction_mobility import cutoff_from_days as _cutoff_from_days
 from ._auction_mobility import extract_viewvars as _extract_viewvars
+from ._auction_mobility import page_entirely_before_cutoff as _page_stale
 from ._auction_mobility import parse_dt as _parse_dt
 from ._auction_mobility import total_num_results as _total_num_results
 from ..models import AuctionRef, FetchResult
@@ -140,9 +142,7 @@ class BrentwoodwineFetcher:
         self.cutoff_days = cutoff_days
 
     def discover(self, session):
-        cutoff = (datetime.datetime.now(datetime.timezone.utc)
-                  - datetime.timedelta(days=self.cutoff_days)
-                  if self.cutoff_days else None)
+        cutoff = _cutoff_from_days(self.cutoff_days)
         refs = []
         page = 1
         while True:
@@ -169,11 +169,8 @@ class BrentwoodwineFetcher:
                 refs.append(AuctionRef(
                     provider=self.provider, auction_id=row_id,
                     url=BASE_URL + detail, title=entry.get("title")))
-            if cutoff is not None:
-                starts = [d for d in (_parse_dt(e.get("time_start"))
-                                      for e in entries) if d is not None]
-                if starts and max(starts) < cutoff:
-                    break
+            if _page_stale(entries, cutoff):
+                break
             page += 1
         return refs
 
