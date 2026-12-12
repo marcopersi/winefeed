@@ -1,6 +1,7 @@
 # pylint: disable=protected-access,unused-argument
 import datetime
 import unittest
+from unittest.mock import patch
 
 from ingest.fetchers.weinauktion import WeinauktionFetcher
 from ingest.models import AuctionRef
@@ -32,20 +33,25 @@ LOTS_PAGE = {
 
 
 class FakeSession:
-    def __init__(self, pages):
+    def __init__(self, pages, archived_auctions=None):
         self.pages = pages  # list of lots pages
         self.requests = []
+        self.archived_auctions = (archived_auctions
+                                 if archived_auctions is not None else [])
 
     def get(self, url, headers=None):
         self.requests.append(url)
+        if "archived=true" in url:
+            return FakeResponse(self.archived_auctions)
         if "/api/auctions" in url:
             return FakeResponse(AUCTIONS)
         return FakeResponse(self.pages.pop(0))
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200):
         self._payload = payload
+        self.status_code = status_code
 
     def json(self):
         return self._payload
@@ -66,6 +72,99 @@ class TestWeinauktion(unittest.TestCase):
         self.assertEqual(len(refs), 1)
         self.assertEqual(refs[0].auction_id, "627")
         self.assertEqual(refs[0].title, "eAuktion 116")
+
+    def test_discover_includes_the_archived_catalogue(self):
+        # Confirmed real, MAJOR data-loss finding, live (2026-12-12):
+        # plain GET /api/auctions only ever returns the current/most-
+        # recent auction(s) -- GET /api/auctions?archived=true holds
+        # almost the entire rest of the history (151/154 steinfels ids,
+        # 16/16 weinboerse ids had never been fetched before this fix).
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        archived = [{
+            "id": 1, "title": "eAuktion 1",
+            "startDate": "2019-01-01T00:00:00+00:00",
+            "catalogs": [{"id": 2, "title": "eAuktion 1"}],
+        }]
+        refs = f.discover(FakeSession([], archived_auctions=archived))
+        self.assertEqual(sorted(r.auction_id for r in refs), ["2", "627"])
+
+    def test_discover_dedupes_if_the_two_lists_ever_overlap(self):
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        refs = f.discover(FakeSession([], archived_auctions=AUCTIONS))
+        self.assertEqual([r.auction_id for r in refs], ["627"])
+
+    def test_discover_prefers_the_current_entry_on_a_collision(self):
+        # Review finding: the docstring's "don't overlap today" claim
+        # could stop holding right as a catalog transitions from
+        # current to archived -- the live (current) title must win
+        # over a potentially-stale archived one, not whichever list
+        # happens to be processed last.
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        stale_archived = [{
+            "id": 617, "title": "STALE eAuktion 116",
+            "startDate": "2019-01-01T00:00:00+00:00",
+            "catalogs": [{"id": 627, "title": "STALE eAuktion 116"}],
+        }]
+        refs = f.discover(FakeSession([], archived_auctions=stale_archived))
+        self.assertEqual(len(refs), 1)
+        self.assertEqual(refs[0].title, "eAuktion 116")
+
+    def test_discover_normalizes_catalog_id_type_across_the_two_lists(self):
+        # Review finding: /api/auctions and /api/auctions?archived=true
+        # are different endpoints on the same platform and could
+        # plausibly disagree on int vs. str for the same catalog id --
+        # without normalizing, that would dedupe-key it twice and
+        # fetch() the same catalog twice in one run.
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        archived_as_str = [{
+            "id": 617, "title": "eAuktion 116",
+            "startDate": "2026-01-31T00:00:00+00:00",
+            "catalogs": [{"id": "627", "title": "eAuktion 116"}],
+        }]
+        refs = f.discover(FakeSession([], archived_auctions=archived_as_str))
+        self.assertEqual(len(refs), 1)
+
+    def test_discover_treats_a_null_archived_body_as_empty_not_an_error(self):
+        # Review finding: a bare `None` body is a plausible way for
+        # this API to spell "nothing archived yet" for a house with no
+        # history -- it must stay as harmless as it was pre-fix, not
+        # turn into a hard discover() failure.
+        class NullArchived:
+            def get(self, url, headers=None):
+                if "archived=true" in url:
+                    return FakeResponse(None)
+                return FakeResponse(AUCTIONS)
+
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        refs = f.discover(NullArchived())
+        self.assertEqual([r.auction_id for r in refs], ["627"])
+
+    def test_discover_raises_after_retries_on_a_non_200(self):
+        class Blocked:
+            def get(self, url, headers=None):
+                return FakeResponse(None, status_code=403)
+
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        with patch("ingest.fetchers.weinauktion.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                f.discover(Blocked())
+
+    def test_discover_retries_a_transient_failure_then_succeeds(self):
+        calls = {"n": 0}
+
+        class FlakyThenOk:
+            def get(self, url, headers=None):
+                if "archived=true" not in url:
+                    return FakeResponse(AUCTIONS)
+                calls["n"] += 1
+                if calls["n"] < 2:
+                    raise ConnectionError("transient")
+                return FakeResponse([])
+
+        f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")
+        with patch("ingest.fetchers.weinauktion.time.sleep"):
+            refs = f.discover(FlakyThenOk())
+        self.assertEqual([r.auction_id for r in refs], ["627"])
 
     def test_fetch_paginates(self):
         f = WeinauktionFetcher("steinfels", "https://auktionen.steinfelsweine.ch")

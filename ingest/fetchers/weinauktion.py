@@ -16,14 +16,39 @@ them -- and since ``registry.py``'s ``dedup()`` is keyed on auction_id
 alone, they would never be re-fetched once archived. ``_meta()`` already
 extracted the auction's own ``endDate``; it just wasn't checked before
 archiving. Gated the same way as the other two fetchers now.
+
+Confirmed real, MAJOR data-loss finding, live (2026-12-12): plain
+``GET /api/auctions`` only ever returns the current/most-recent auction(s)
+(2 for steinfels, 1 for weinboerse) -- it is NOT the full catalogue despite
+having no pagination marker at all, so discover() had been missing almost
+the entire history. ``GET /api/auctions?archived=true`` returns the rest
+(154 catalogs for steinfels, 16 for weinboerse, confirmed by cross-checking
+every one of those ids against the manifest: 151/154 and 16/16 respectively
+had NEVER been fetched). The two lists don't overlap (verified: neither of
+steinfels' 2 current catalog ids appears in its own archived list), so
+discover() now combines both rather than switching to just the archived
+one.
+
+Live-verified end to end (2026-12-12): with this fix, steinfels discover()
+went from 2 refs to 156, and fetching all of them succeeded for 152 with
+102554 lots total; weinboerse went from 1 ref to 17, all 17 fetched with
+24180 lots. The remaining 4 steinfels ids (158, 161, 163, 326) each come
+back from /api/lots with an empty "@related" (no auction metadata at all,
+$totalCount 0) despite having a title in the archived list -- these look
+like cancelled/never-held auctions whose catalog shell survived in the
+archive index. fetch()'s existing "endDate missing" guard already fails
+closed on them (raises rather than archiving a fabricated 0-lot result),
+which is the right behaviour here -- nothing to fix.
 """
 import datetime
 import re
+import time
 
 from ..models import AuctionRef, FetchResult
 
 API_VERSION = "2.3"
 PAGE_SIZE = 50
+_MAX_RETRIES = 3
 
 
 class WeinauktionFetcher:
@@ -38,24 +63,71 @@ class WeinauktionFetcher:
         }
 
     def discover(self, session):
-        refs = []
-        url = f"{self.base_url}/api/auctions"
-        auctions = session.get(url, headers=self._headers()).json()
-        if not isinstance(auctions, list):
-            auctions = []
-        for auction in auctions:
-            for catalog in auction.get("catalogs", []):
-                cat_id = catalog.get("id")
-                if cat_id is None:
-                    continue
-                refs.append(AuctionRef(
-                    provider=self.provider,
-                    auction_id=str(cat_id),
-                    url=f"{self.base_url}/api/lots?cat_id={cat_id}",
-                    title=auction.get("title") or catalog.get("title") or "",
-                    date=(auction.get("startDate") or "")[:10],
-                ))
-        return refs
+        refs = {}
+        # Review finding: the archived list is processed FIRST and the
+        # current list SECOND so that, if a catalog id ever appears in
+        # both (the module docstring's "don't overlap today" claim could
+        # stop holding right as a catalog transitions from current to
+        # archived), the live current-auctions entry wins the dict
+        # overwrite rather than a potentially-stale archived one.
+        for url in (f"{self.base_url}/api/auctions?archived=true",
+                   f"{self.base_url}/api/auctions"):
+            auctions = self._get_json(session, url, list)
+            for auction in auctions:
+                for catalog in auction.get("catalogs", []):
+                    cat_id = catalog.get("id")
+                    if cat_id is None:
+                        continue
+                    # Review finding: normalize to str -- the two
+                    # endpoints are different code paths on the same
+                    # platform and could plausibly disagree on whether
+                    # this comes back as an int or a str, which would
+                    # otherwise dedupe-key the same catalog twice and
+                    # fetch() it twice in one run.
+                    cat_id = str(cat_id)
+                    refs[cat_id] = AuctionRef(
+                        provider=self.provider,
+                        auction_id=cat_id,
+                        url=f"{self.base_url}/api/lots?cat_id={cat_id}",
+                        title=(auction.get("title") or catalog.get("title")
+                              or ""),
+                        date=(auction.get("startDate") or "")[:10],
+                    )
+        return list(refs.values())
+
+    def _get_json(self, session, url, expected_type):
+        """GET -> parsed JSON (``expected_type`` list or dict), retried
+        up to _MAX_RETRIES times on a non-200, an unparseable/wrongly-
+        shaped body, or the call itself raising -- confirmed this
+        platform's API had no status/retry handling at all, so a
+        transient hiccup would silently produce an empty result,
+        indistinguishable from "genuinely nothing here" instead of a
+        real fetch problem. A bare ``None`` body is treated as "empty",
+        not an error -- a plausible way for this API to spell "nothing
+        archived yet" for a house with no history, which must stay as
+        harmless as it was before this helper existed."""
+        errors = []
+        for attempt in range(_MAX_RETRIES):
+            try:
+                resp = session.get(url, headers=self._headers())
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if data is None:
+                        return expected_type()
+                    if isinstance(data, expected_type):
+                        return data
+                    errors.append(ValueError(
+                        f"expected a JSON {expected_type.__name__}, got "
+                        f"{type(data).__name__}"))
+                else:
+                    errors.append(RuntimeError(f"HTTP {resp.status_code}"))
+            except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+                errors.append(exc)
+            if attempt < _MAX_RETRIES - 1:
+                time.sleep(2 ** attempt)
+        raise RuntimeError(
+            f"{self.provider}: {url} never returned a readable response "
+            f"after {_MAX_RETRIES} attempts ({errors!r})")
 
     def fetch(self, session, ref):
         lots = []
@@ -68,7 +140,7 @@ class WeinauktionFetcher:
                    f"&my=false&s=&consignments_only=false"
                    f"&$sortby=lot_number&$sortdir=asc"
                    f"&$page={page}&$maxpagesize={PAGE_SIZE}")
-            body = session.get(url, headers=self._headers()).json()
+            body = self._get_json(session, url, dict)
             lots.extend(body.get("items", []))
             total_pages = int(body.get("$totalPages") or 1)
             if page == 1:
