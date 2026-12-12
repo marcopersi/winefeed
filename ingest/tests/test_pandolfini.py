@@ -2,10 +2,10 @@ import unittest
 from unittest.mock import patch
 
 from ingest.fetchers.pandolfini import (
-    _MAX_RETRIES, PandolfiniFetcher, _get_retrying)
+    _MAX_DISCOVER_PAGES, _MAX_RETRIES, PandolfiniFetcher, _get_retrying)
 from ingest.models import AuctionRef
 
-OVERVIEW_HTML = (
+CALENDAR_PAGE_1 = (
     '<a href="/uk/auction-1448/smartwine-2-0--fleurs-de-vigne.asp">x</a>'
     '<a href="/uk/auction-1376/spring.asp">y</a>'
     '<a href="/uk/auction-1448/dup.asp">z</a>')
@@ -98,9 +98,80 @@ class FlakyThenSucceeds:
 class TestPandolfini(unittest.TestCase):
     def test_discover_dedupes_auction_ids(self):
         f = PandolfiniFetcher()
-        refs = f.discover(FakeSession({"fine-and-collectible-wines":
-                                      OVERVIEW_HTML}))
+        refs = f.discover(FakeSession({
+            "pag=1": CALENDAR_PAGE_1, "pag=2": "<html></html>"}))
         self.assertEqual([r.auction_id for r in refs], ["1448", "1376"])
+
+    def test_discover_paginates_until_an_empty_page(self):
+        # Review finding, confirmed real and fixed (2026-12-12):
+        # discover() used to only scrape the department overview page,
+        # which lists a handful of the most recent auctions (5, at the
+        # time) -- not the full history, see module docstring. It now
+        # paginates the site's own wine-filtered "past auctions"
+        # calendar instead.
+        f = PandolfiniFetcher()
+        session = FakeSession({
+            "pag=1": CALENDAR_PAGE_1,
+            "pag=2": '<a href="/uk/auction-0006/old-auction.asp">x</a>',
+            "pag=3": "<html></html>",
+        })
+        refs = f.discover(session)
+        self.assertEqual(sorted(r.auction_id for r in refs),
+                         ["1376", "1448", "6"])
+
+    def test_discover_excludes_the_known_miscategorized_auction(self):
+        # Confirmed real (2026-12-12): auction 24 ("Masterpieces from
+        # Italian Collections") is tagged under the wine department on
+        # Pandolfini's own site despite being a pure fine-art sale --
+        # must never be archived as wine data.
+        f = PandolfiniFetcher()
+        session = FakeSession({
+            "pag=1": '<a href="/uk/auction-0024/masterpieces.asp">x</a>'
+                    '<a href="/uk/auction-1448/real-wine.asp">y</a>',
+            "pag=2": "<html></html>",
+        })
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["1448"])
+
+    def test_discover_matches_an_uppercase_slug(self):
+        # Review finding: the auction-link regex used to be case-
+        # sensitive with no fallback -- a slug with any uppercase
+        # character would be silently dropped rather than raising
+        # (the "zero links" guard only fires on total emptiness per
+        # page, not partial under-matching).
+        f = PandolfiniFetcher()
+        session = FakeSession({
+            "pag=1": '<a href="/uk/auction-1448/Smartwine-2-0.asp">x</a>',
+            "pag=2": "<html></html>",
+        })
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["1448"])
+
+    @_patched_sleep
+    def test_discover_raises_if_it_never_sees_a_terminating_empty_page(
+            self, _mock_sleep):
+        # Review finding, confirmed real: discover()'s pagination had no
+        # upper bound and relied entirely on the server eventually
+        # returning an empty page to stop -- live-confirmed this
+        # platform does (page 9999 still returns zero links, not a
+        # clamp to the last real page), but a future change in that
+        # behavior must degrade to a loud, diagnosable failure instead
+        # of silently hanging the whole monthly cron run forever.
+        class NeverEmpty:
+            def get(self, url, timeout=None):  # pylint: disable=unused-argument
+                return FakeResponse(
+                    '<a href="/uk/auction-1448/x.asp">x</a>')
+
+        f = PandolfiniFetcher()
+        with self.assertRaisesRegex(RuntimeError, "still finding auction "
+                                                    "links"):
+            f.discover(NeverEmpty())
+
+    def test_max_discover_pages_is_generous_but_bounded(self):
+        # Guards the cap itself against being silently dropped back to
+        # something that would clip the real 2026-12-12 history (60
+        # wine auctions, 8/page -- see module docstring).
+        self.assertGreaterEqual(_MAX_DISCOVER_PAGES, 20)
 
     @_patched_sleep
     def test_discover_raises_when_the_page_is_unreadable(self, _mock_sleep):
@@ -114,8 +185,7 @@ class TestPandolfini(unittest.TestCase):
         otherwise silently return an empty list -- indistinguishable
         from genuinely zero auctions ever existing."""
         f = PandolfiniFetcher()
-        session = FakeSession(
-            {"fine-and-collectible-wines": "<html></html>"})
+        session = FakeSession({"pag=1": "<html></html>"})
         with self.assertRaisesRegex(RuntimeError, "no auction links "
                                                     "at all"):
             f.discover(session)

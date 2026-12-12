@@ -4,8 +4,10 @@ Pandolfini requires a logged-in session (``codiceutente_pandolfini`` cookie)
 to reveal results; the results are server-side rendered with the lots embedded
 as JSON-LD (``ItemList``).
 
-- discover: parse ``/uk/departments/fine-and-collectible-wines.asp`` for
-  ``/uk/auction-{id}/{slug}.asp`` links.
+- discover: paginate ``/uk/calendar/calendar.asp?astePass=true&dip=47&pag={n}``
+  (1-indexed, ``dip=47`` is the site's own "wine" department filter, confirmed
+  via the department page's own markup) for ``/uk/auction-{id}/{slug}.asp``
+  links, stopping on the first page with none.
 - fetch: load the auction page and extract the JSON-LD ``SaleEvent`` (meta)
   and ``ItemList`` (lots: ``name``, ``offers.price`` = sold price incl.
   buyer's premium, ``offers.priceCurrency``, ``availability``).
@@ -20,6 +22,37 @@ archived a zero-lot sale as a legitimate one, indistinguishable from
 there genuinely being nothing. Both now go through the same
 ``_get_retrying`` pattern and fail loud on an empty result, matching
 the rest of the package.
+
+Confirmed real, MAJOR data-loss finding, live (2026-12-12): discover()
+used to instead parse ``/uk/departments/fine-and-collectible-wines.asp``,
+which (like several other houses fixed in this campaign) only ever lists
+a handful of the most recent auctions -- 5, at the time this was checked
+-- not the full history. The site's own "past auctions" calendar, filtered
+to the wine department (``dip=47``) and paginated, lists 60 wine auctions
+spanning id 6 through 1480; 53 of those had never been fetched at all.
+Every one of the 59 genuinely wine auctions sampled (full fetch, first
+lots inspected by hand) returned real, plausible wine lots. The one
+exception, auction 24 ("Masterpieces from Italian Collections"), is
+miscategorized under ``dip=47`` on Pandolfini's own site despite being a
+pure fine-art/decorative-objects sale (lots like "COPPA BACCELLATA",
+"GRANDE SCULTURA DI MORO") -- excluded explicitly below rather than
+archived as wine data, since ``load_pandolfini()`` in build_db.py takes
+every lot's raw ``name`` as its wine field with no content filtering at
+all. The several "charity auction" sales (ids 1108/1192/1264/1341) do
+mix in a handful of non-wine donated items (seen: "Cuccinelli", "Doriani
+Cashmere") alongside mostly-wine lots -- NOT excluded, since they're
+still overwhelmingly real wine data and this is the same kind of
+occasional off-category lot any auction house's own listings can contain,
+not a wholesale miscategorization like auction 24's.
+
+Live-verified end to end: of the 52 newly-discovered auctions actually
+fetched (full run, not just the inspection sample above), 51 succeeded;
+auction 155 ("Vini pregiati e da collezione") is old enough that the
+server no longer returns any ``ItemList`` lots on its own detail page at
+all (confirmed: the page itself loads fine, 200, with other JSON-LD
+present) -- correctly rejected by fetch()'s existing "zero lots" guard
+rather than archived as an empty sale, same failure shape as winefields'
+own "header_only" back-catalog auctions.
 """
 import json
 import re
@@ -30,8 +63,24 @@ from ..models import AuctionRef, FetchResult
 BASE_URL = "https://www.pandolfini.it"
 LOGIN_PAGE = f"{BASE_URL}/uk/my-panel/index.asp"
 LOGIN_URL = f"{BASE_URL}/uk/controller.asp?action=community-login"
+WINE_DEPARTMENT_ID = 47
+# Confirmed real (2026-12-12): auction 24 is tagged under the wine
+# department (dip=47) on Pandolfini's own site but is a pure fine-art
+# sale -- see module docstring. A manual, explicit exclusion rather than
+# a content heuristic, since this is a one-off site miscategorization,
+# not a pattern worth guessing at generically.
+_MISCATEGORIZED_AUCTION_IDS = {"24"}
 
 _MAX_RETRIES = 3
+# Review finding: discover()'s pagination has no upper bound otherwise,
+# relying entirely on an empty page to stop -- confirmed live that a
+# page far past the real last one (tried 50 and 9999) still correctly
+# returns zero links rather than clamping to repeat the last real page,
+# but a safety cap means a future change in that behavior degrades to a
+# loud, diagnosable failure instead of an infinite loop hanging the
+# whole monthly cron run. 8 pages cover the full history as of
+# 2026-12-12 (60 wine auctions, 8/page); this leaves generous headroom.
+_MAX_DISCOVER_PAGES = 50
 
 
 def _get_retrying(session, url):
@@ -81,36 +130,50 @@ class PandolfiniFetcher:
         return bool(session.cookies.get("codiceutente_pandolfini"))
 
     def discover(self, session):
-        resp = _get_retrying(
-            session,
-            f"{self.base_url}/uk/departments/"
-            "fine-and-collectible-wines.asp")
-        if resp is None or resp.status_code != 200:
-            status = getattr(resp, "status_code", None)
+        refs = {}
+        page = 1
+        while page <= _MAX_DISCOVER_PAGES:
+            url = (f"{self.base_url}/uk/calendar/calendar.asp"
+                   f"?astePass=true&dip={WINE_DEPARTMENT_ID}&pag={page}")
+            resp = _get_retrying(session, url)
+            if resp is None or resp.status_code != 200:
+                status = getattr(resp, "status_code", None)
+                raise RuntimeError(
+                    f"pandolfini/discover: {url} never returned a "
+                    f"readable response (last status: {status})")
+            matches = list(re.finditer(
+                r'/uk/auction-(\d+)/([a-z0-9\-]+)\.asp', resp.text,
+                re.IGNORECASE))
+            if not matches:
+                break
+            for match in matches:
+                # The calendar's own markup zero-pads small ids
+                # ("auction-0024"); normalized to match the un-padded
+                # ids already recorded in the manifest (e.g. "1376").
+                aid = str(int(match.group(1)))
+                if aid in _MISCATEGORIZED_AUCTION_IDS:
+                    continue
+                refs[aid] = AuctionRef(
+                    provider=self.provider,
+                    auction_id=aid,
+                    url=(f"{self.base_url}/uk/auction-{match.group(1)}/"
+                         f"{match.group(2)}.asp?action=reset"),
+                )
+            page += 1
+        else:
             raise RuntimeError(
-                "pandolfini/discover: departments page never returned "
-                f"a readable response (last status: {status})")
-        html = resp.text
-        refs = []
-        seen = set()
-        for match in re.finditer(r'/uk/auction-(\d+)/([a-z0-9\-]+)\.asp',
-                                 html):
-            aid = match.group(1)
-            if aid in seen:
-                continue
-            seen.add(aid)
-            refs.append(AuctionRef(
-                provider=self.provider,
-                auction_id=aid,
-                url=(f"{self.base_url}/uk/auction-{aid}/"
-                     f"{match.group(2)}.asp?action=reset"),
-            ))
+                f"pandolfini/discover: still finding auction links after "
+                f"{_MAX_DISCOVER_PAGES} pages -- either the real history "
+                "has grown far past what this cap expects, or the "
+                "calendar stopped returning an empty terminating page "
+                "(e.g. clamping to repeat the last page); investigate "
+                "before raising the cap blindly")
         if not refs:
             raise RuntimeError(
-                "pandolfini/discover: departments page had no auction "
+                "pandolfini/discover: wine calendar had no auction "
                 "links at all -- investigate before assuming there is "
                 "genuinely nothing to report")
-        return refs
+        return list(refs.values())
 
     def fetch(self, session, ref):
         resp = _get_retrying(session, ref.url)
