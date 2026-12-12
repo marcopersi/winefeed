@@ -1,15 +1,8 @@
+import datetime
 import unittest
 from unittest.mock import patch
 
 from ingest.fetchers.winefields import WinefieldsFetcher
-
-OVERVIEW_HTML = (
-    '<a href="https://www.winefields.com/auction-highlight/'
-    'highlights-wf77-fine-rare-wines-auction/">x</a>')
-
-POST_HTML = (
-    '<a href="https://auctions.winefields.com/auctions/1-AO56VE/'
-    'wf77-fine-rare-wines-part-i">y</a>')
 
 PAST_PAGE_1 = (
     'viewVars = {"auctions":{"result_page":['
@@ -57,8 +50,10 @@ class FakeResponse:
 class FakeSession:
     def __init__(self, pages):
         self._pages = pages
+        self.requested = []
 
     def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        self.requested.append(url)
         for key, text in self._pages.items():
             if key in url:
                 return FakeResponse(text)
@@ -109,9 +104,12 @@ class TestWinefields(unittest.TestCase):
     def test_discover_recovers_from_a_transient_transport_failure(
             self, _mock_sleep):
         f = WinefieldsFetcher()
+        recent = (datetime.datetime.now(datetime.timezone.utc)
+                  - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         real = FakeSession({
-            "winefields.com/auctions/": OVERVIEW_HTML,
-            "auction-highlight": POST_HTML,
+            "auctions/past?page=2": PAST_PAGE_EMPTY,
+            "auctions/past": PAST_PAGE_1.replace(
+                "2026-09-22T16:00:00Z", recent),
         })
         session = RaisesThenSucceedsSession(real, n_failures=1)
         refs = f.discover(session)
@@ -147,14 +145,55 @@ class TestWinefields(unittest.TestCase):
         self.assertIn("connect timed out", str(ctx.exception))
         self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
 
-    def test_discover_follows_highlights(self):
+    def test_discover_paginates_past_until_empty(self):
+        # Review finding, confirmed real and fixed (2026-12-12): discover()
+        # used to only follow whatever WordPress "auction-highlight" posts
+        # happened to be live, and so could never see a real, closed
+        # auction (confirmed live: WF84 Part I, 983 lots) that simply
+        # wasn't ever promoted that way. It now paginates /auctions/past
+        # directly, same mechanism (and same bug-fix precedent) as
+        # brentwoodwine.py's own discover().
         f = WinefieldsFetcher()
+        recent = (datetime.datetime.now(datetime.timezone.utc)
+                  - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         session = FakeSession({
-            "winefields.com/auctions/": OVERVIEW_HTML,
-            "auction-highlight": POST_HTML,
+            "auctions/past?page=2": PAST_PAGE_EMPTY,
+            "auctions/past": PAST_PAGE_1.replace(
+                "2026-09-22T16:00:00Z", recent),
         })
         refs = f.discover(session)
         self.assertEqual([r.auction_id for r in refs], ["1-AO56VE"])
+        self.assertEqual(
+            refs[0].url,
+            "https://auctions.winefields.com/auctions/1-AO56VE/"
+            "wf83-finest-rarest-wines")
+
+    def test_discover_stops_once_a_whole_page_is_older_than_cutoff(self):
+        # Same cutoff-gating as brentwoodwine.py's own discover(), and the
+        # same regression shape: page 3 would reveal a 3rd auction if
+        # pagination wrongly continued past a page that's entirely older
+        # than the cutoff.
+        now = datetime.datetime.now(datetime.timezone.utc)
+        recent = (now - datetime.timedelta(days=1)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+        old = (now - datetime.timedelta(days=200)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+        page_3_url = "https://auctions.winefields.com/auctions/past?page=3"
+        pages = {
+            # Page 1 has no "?page=" suffix at all -- see discover()'s
+            # own "if page > 1" guard.
+            "auctions/past?page=2": PAST_PAGE_1.replace(
+                "1-AO56VE", "1-B").replace("2026-09-22T16:00:00Z", old),
+            page_3_url: PAST_PAGE_1.replace(
+                "1-AO56VE", "1-C").replace("2026-09-22T16:00:00Z", old),
+            "auctions/past": PAST_PAGE_1.replace(
+                "2026-09-22T16:00:00Z", recent),
+        }
+        f = WinefieldsFetcher(cutoff_days=60)
+        session = FakeSession(pages)
+        refs = f.discover(session)
+        self.assertEqual([r.auction_id for r in refs], ["1-AO56VE", "1-B"])
+        self.assertFalse(any(page_3_url in u for u in session.requested))
 
     def test_discover_backfill_paginates_past_until_empty(self):
         f = WinefieldsFetcher()
@@ -223,13 +262,10 @@ class TestWinefields(unittest.TestCase):
             f.fetch(FakeSession({"auctions": page}), ref)
 
     def test_fetch_raises_if_not_closed_yet(self):
-        """Review finding: discover()'s regular path follows whatever
-        WordPress highlight post is currently live, with no guarantee it
-        only promotes already-closed sales -- an in-progress auction's lot
-        statuses/sold_price aren't final, and once archived the auction_id
-        would never be re-fetched (registry.py's dedup() is keyed on
-        auction_id alone). Same effective_end_time gate as
-        brentwoodwine.py's fetch()."""
+        """An in-progress auction's lot statuses/sold_price aren't final
+        yet, and once archived the auction_id would never be re-fetched
+        (registry.py's dedup() is keyed on auction_id alone). Same
+        effective_end_time gate as brentwoodwine.py's fetch()."""
         f = WinefieldsFetcher()
         from ingest.models import AuctionRef
         ref = AuctionRef(
