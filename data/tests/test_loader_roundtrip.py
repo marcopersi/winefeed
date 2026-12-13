@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import build_db
 import build_wines
+from ingest.fetchers.dobiaschofsky import _description as _dobias_description
 
 
 def _run_loader(house_dir, filename, data, loader_name):
@@ -1657,6 +1658,69 @@ class TestLoaderRoundtrip(unittest.TestCase):
         count, hammer, wine = _run_loader(
             "Dobiaschofsky", "auktion-wein.json", data, "load_dobiaschofsky")
         self.assertEqual((count, hammer, wine), (1, 1, 1))
+
+    def test_dobiaschofsky_drops_a_highlight_already_captured_for_real(
+            self):
+        """The highlights fetcher (still running) and the real
+        per-auction capture pipeline (data/run_dobiaschofsky_capture.py)
+        can both cover the same auction once the latter catches up to
+        one the former already showcased -- the highlight lot must be
+        dropped (not archived twice), while a highlight for an auction
+        NOT yet captured that way stays, since it's the only data this
+        DB will ever have for it.
+
+        Builds each highlight's description via the highlights fetcher's
+        own ``_description()`` rather than a hand-written "A<n> | ..."
+        string, so a future change to that prefix's exact format breaks
+        THIS test immediately instead of silently stopping the dedup
+        below from ever matching anything again."""
+        highlights = {
+            "auction": {"id": "wein", "name": None, "date": None},
+            "lots": [
+                {"lot_nr": "11001", "name": "ALREADY CAPTURED",
+                 "vintage": "1997", "estimate_chf": None,
+                 "hammer_chf": 100.0,
+                 "description": _dobias_description(
+                     "already captured for real", "A129")},
+                {"lot_nr": "9001", "name": "NOT YET CAPTURED",
+                 "vintage": "1990", "estimate_chf": None,
+                 "hammer_chf": 50.0,
+                 "description": _dobias_description(
+                     "still only a highlight", "A999")},
+            ],
+        }
+        real = {"auction": {"id": "A129", "name": None, "date": None},
+               "lots": [{"lot_nr": "1001", "name": "ALREADY CAPTURED",
+                         "vintage": "1997", "estimate_chf": 250.0,
+                         "hammer_chf": 100.0,
+                         "description": "Pessac, 1997."}]}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "Dobiaschofsky"), exist_ok=True)
+            for filename, data in (("auktion-wein.json", highlights),
+                                   ("auktion-A129.json", real)):
+                with open(os.path.join(d, "Dobiaschofsky", filename), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(data, fh)
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                build_db.load_dobiaschofsky(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+            conn.commit()
+            rows = conn.execute(
+                "SELECT auctions.auction_id, lots.wine FROM lots "
+                "JOIN auctions ON auctions.id = lots.auction_id").fetchall()
+            conn.close()
+        # Exactly 2 lots total (not 3): the highlight for A129 is
+        # dropped, and ALREADY CAPTURED survives only under its real
+        # auction id, not under "wein".
+        self.assertEqual(sorted(rows),
+                         [("A129", "ALREADY CAPTURED"),
+                          ("wein", "NOT YET CAPTURED")])
 
     def test_steinfels_staging_dedupes_exact_row_repeats(self):
         """Confirmed real case: the 04.05.2002 sheet in

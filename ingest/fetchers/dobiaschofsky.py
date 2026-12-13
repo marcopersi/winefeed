@@ -7,16 +7,31 @@ auctions), a small, largely static set of ~14 all-time showcase lots
 scraped here only because it is the one source currently wired into this
 pipeline; it is NOT auction results coverage for this house.
 
-Confirmed separately (live site, 2026-12-09) and NOT acted on in this
-fetcher: the real per-auction results exist at ``/d112.html?auktion=N``
-(lot number + final hammer price, every closed auction back to A-100) and
-the real wine-only lot listing with full name/description/estimate exists
-at ``/d147.html`` (Katalog, POST ``kat=415``) -- but only for whichever
-auction is currently open, with no equivalent for already-closed ones
-found. Building real results coverage needs a capture-while-open /
-finalize-once-closed design (name+estimate from Katalog while current,
-final hammer from the Ergebnisliste once closed) that is well beyond a
-hardening fix -- flagged to the user rather than guessed at here.
+Real per-auction results coverage (2026-12-13, see
+``data/run_dobiaschofsky_capture.py``): neither the Katalog
+(``/d147.html``, name + description + estimate, but only for whichever
+auction is CURRENTLY live -- an already-closed edition's catalog is gone,
+replaced by the next one's) nor the Ergebnisliste (``/d112.html``, lot
+number + final hammer price for every auction back to A-100, but with NO
+name at all) is complete on its own. ``fetch_current_wine_catalog``/
+``fetch_results`` below are the two halves a capture-while-open /
+finalize-once-closed pipeline joins by lot number: capture the live
+auction's wine catalog now (while it's still reachable at all), then once
+its own Ergebnisliste stops being marked "Vorläufige Ergebnisliste, ohne
+Gewähr" (confirmed live: present only for the currently-running auction,
+absent on every already-finalized one checked), merge the two by lot
+number and archive. The run script owns the cross-run state (which
+auction's catalog is pending finalization) -- this module only knows how
+to fetch each half for a given auction, not when to combine them.
+
+Confirmed live (2026-12-13), load-bearing for the join: the lot number
+that must be used is the catalog's own DISPLAYED ``<h4>`` number (e.g.
+"1001"), not the lot's internal id embedded in its detail-page URL slug
+(``/d147-A142-11001-...`` -- "11001"). Verified directly: A-142 lot 1001
+already showed a preliminary "Zuschlag CHF 100" in the Katalog, and
+``/d112.html``'s own results list for A-142 has exactly one entry with
+that shape -- ``lot=1001, CHF=100`` -- confirming the Ergebnisliste's
+"LOT" column is the same displayed number, not the internal slug id.
 
 - discover: return the single highlights page as one auction ref.
 - fetch: scrape the lots (``<form>`` cards) for name, hammer, lot number
@@ -31,6 +46,18 @@ from ..models import AuctionRef, FetchResult
 
 BASE_URL = "https://www.dobiaschofsky.com"
 WINE_PAGE = "/d346.html"
+CATALOG_PAGE = "/d147.html"
+RESULTS_PAGE = "/d112.html"
+# "Wein" department id (confirmed live, stable across auctions: the same
+# <select name="kat"> option id picks the wine department on every
+# edition of the Katalog page).
+WINE_DEPARTMENT_ID = "415"
+_CATALOG_PAGE_SIZE = 100
+# Generous safety cap on Katalog pagination -- no single auction has come
+# close to this many wine lots; exists only so a markup change that broke
+# the "empty page" stop condition degrades to a loud failure instead of
+# an unbounded loop.
+_MAX_CATALOG_PAGES = 20
 
 _MAX_RETRIES = 3
 # The page declares iso-8859-1 (confirmed via its own <meta charset>); the
@@ -57,6 +84,250 @@ def _get_retrying(session, url):
         if attempt < _MAX_RETRIES - 1:
             time.sleep(2 ** attempt)
     return resp
+
+
+def _post_retrying(session, url, data):
+    """Same contract as ``_get_retrying``, for the Katalog's POST-only
+    department filter (confirmed live: filtering by ``kat`` via a plain
+    GET query string is silently ignored -- it keeps returning the
+    default unfiltered page -- only a POST with the same fields the
+    site's own form submits actually applies it)."""
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = session.post(url, data=data, timeout=30)
+            if resp.status_code == 200:
+                return resp
+        except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
+            resp = None
+        if attempt < _MAX_RETRIES - 1:
+            time.sleep(2 ** attempt)
+    return resp
+
+
+def resolve_current_auction_id(session):
+    """The site-wide currently-live auction's A-number (e.g. "142"), read
+    off the unfiltered Katalog's own lot URLs -- independent of whether
+    this edition has any wine lots at all, so a wine-less edition still
+    resolves an id instead of returning nothing."""
+    url = f"{BASE_URL}{CATALOG_PAGE}?phase=2"
+    resp = _get_retrying(session, url)
+    if resp is None or resp.status_code != 200:
+        status = getattr(resp, "status_code", None)
+        raise RuntimeError(
+            f"dobiaschofsky/resolve_current_auction_id: {url} never "
+            f"returned a readable response (last status: {status})")
+    resp.encoding = _ENCODING
+    match = re.search(r"/d147-A(\d+)-", resp.text)
+    if not match:
+        raise RuntimeError(
+            "dobiaschofsky/resolve_current_auction_id: no auction lot "
+            "link found at all -- investigate before assuming there is "
+            "genuinely nothing live")
+    return match.group(1)
+
+
+def fetch_current_wine_catalog(session):
+    """The currently-live auction's wine-department (kat=415) Katalog,
+    paginated. Returns ``(auction_id, {lot_nr: {name, vintage,
+    estimate_chf, description}})`` for whichever auction is live
+    site-wide right now, or ``(auction_id, {})`` if that edition simply
+    has no wine department at all -- confirmed live this is a real,
+    legitimate state (the department <option> itself is absent from the
+    filter's own menu, not merely unselected), not an error.
+    """
+    auction_id = resolve_current_auction_id(session)
+    lots = {}
+    for page in range(1, _MAX_CATALOG_PAGES + 1):
+        url = f"{BASE_URL}{CATALOG_PAGE}?setp={page}"
+        resp = _post_retrying(session, url, {
+            "searchstart": "1", "kat": WINE_DEPARTMENT_ID,
+            "setn": str(_CATALOG_PAGE_SIZE), "phase": "2"})
+        if resp is None or resp.status_code != 200:
+            status = getattr(resp, "status_code", None)
+            raise RuntimeError(
+                f"dobiaschofsky/fetch_current_wine_catalog({auction_id}): "
+                f"{url} never returned a readable response (last "
+                f"status: {status})")
+        resp.encoding = _ENCODING
+        if f'VALUE="{WINE_DEPARTMENT_ID}"' not in resp.text:
+            if page == 1:
+                # No wine department option at all this edition -- a
+                # real, expected state, not every auction includes wine.
+                return auction_id, {}
+            raise RuntimeError(
+                f"dobiaschofsky/fetch_current_wine_catalog({auction_id}): "
+                f"the wine department option disappeared on page {page} "
+                "after being present on page 1 -- investigate before "
+                "trusting any lot already captured from earlier pages")
+        if f'VALUE="{WINE_DEPARTMENT_ID}" SELECTED' not in resp.text:
+            raise RuntimeError(
+                f"dobiaschofsky/fetch_current_wine_catalog"
+                f"({auction_id}): the wine department filter did not "
+                f"take on page {page} (option present but not marked "
+                "SELECTED in the response) -- would otherwise silently "
+                "capture a different department's lots as wine")
+        soup = BeautifulSoup(resp.text, "html.parser")
+        forms = soup.select('form[action*="/d147-A"]')
+        if not forms:
+            break
+        for form in forms:
+            action = form.get("action") or ""
+            match = re.search(r"/d147-A(\d+)-", action)
+            if not match or match.group(1) != auction_id:
+                raise RuntimeError(
+                    f"dobiaschofsky/fetch_current_wine_catalog: a lot on "
+                    f"the kat={WINE_DEPARTMENT_ID} page belongs to a "
+                    f"different auction than the one just resolved "
+                    f"({auction_id}) -- the site-wide current auction "
+                    "likely rotated mid-crawl")
+            li = form.find_parent("li")
+            if li is None:
+                continue
+            h4 = li.select_one("h4")
+            lot_nr = h4.get_text(strip=True) if h4 else None
+            if not lot_nr:
+                continue
+            h3 = li.select_one("h3")
+            name = h3.get_text(strip=True) if h3 else None
+            p = li.select_one("p")
+            description = p.get_text(" ", strip=True) if p else None
+            lots[lot_nr] = {
+                "name": name,
+                "vintage": _year_in_text(description) or _year_in_text(name),
+                "estimate_chf": _swiss_number(_schaetzung_chf(li)),
+                "description": description,
+            }
+    else:
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_current_wine_catalog({auction_id}): "
+            f"still finding wine lots after {_MAX_CATALOG_PAGES} pages -- "
+            "either the real catalog has grown far past what this cap "
+            "expects, or the 'no forms left' stop condition broke "
+            "(e.g. a markup change); investigate before raising the cap "
+            "blindly or trusting a catalog this loop never finished")
+    return auction_id, lots
+
+
+def _schaetzung_chf(li):
+    """The ``Schätzung`` (estimate) row's CHF value from a lot's price
+    table -- the table also lists EUR/USD conversions and, once sold, a
+    separate ``Zuschlag`` (hammer) row; only the first CHF row under the
+    "Schätzung" label is the estimate."""
+    table = li.select_one("table")
+    if table is None:
+        return None
+    for tr in table.select("tr"):
+        tds = [td.get_text(strip=True) for td in tr.select("td")]
+        if len(tds) >= 3 and tds[0] == "Schätzung" and "CHF" in tds[1]:
+            return tds[2]
+    return None
+
+
+def _year_in_text(text):
+    if not text:
+        return None
+    match = re.search(r"(?:19|20)\d{2}", text)
+    return match.group(0) if match else None
+
+
+def resolve_results_nav(session):
+    """``{auction_id: positional index}`` for every auction
+    ``/d112.html``'s own nav currently lists -- one GET, reusable across
+    every pending auction in a single caller's run instead of each
+    resolving it separately (the mapping is identical for all of them
+    within one page load; see ``resolve_results_index``'s docstring for
+    why it can never be cached ACROSS runs)."""
+    url = f"{BASE_URL}{RESULTS_PAGE}"
+    resp = _get_retrying(session, url)
+    if resp is None or resp.status_code != 200:
+        status = getattr(resp, "status_code", None)
+        raise RuntimeError(
+            f"dobiaschofsky/resolve_results_nav: {url} never returned "
+            f"a readable response (last status: {status})")
+    resp.encoding = _ENCODING
+    return {aid: index for index, aid in re.findall(
+        rf"{re.escape(RESULTS_PAGE)}\?auktion=(\d+)#erg(\d+)", resp.text)}
+
+
+def resolve_results_index(session, auction_id):
+    """The current positional index (e.g. "3") ``/d112.html?auktion=N``
+    needs to show ``auction_id``'s own results -- confirmed live this
+    index is NOT the A-number itself and shifts every time a new auction
+    is added (A-142 was index "2" on 2026-12-13; it becomes "3" once
+    A-143 goes live), so it must be re-resolved from the page's own nav
+    links every call rather than ever cached by auction_id. Returns
+    ``None`` if ``auction_id`` has no Ergebnisliste entry at all (not yet
+    reached that far back / not yet created).
+
+    A thin single-id convenience wrapper over ``resolve_results_nav`` --
+    callers resolving more than one id in the same run should call that
+    directly once and reuse its mapping instead of calling this
+    repeatedly (each call re-fetches the same page)."""
+    return resolve_results_nav(session).get(auction_id)
+
+
+def fetch_results(session, auction_id, nav=None):
+    """``auction_id``'s own Ergebnisliste: ``(is_final, {lot_nr:
+    hammer_chf})`` across every department (callers intersect against
+    their own wine lot numbers -- see module docstring). ``is_final`` is
+    False while the list is still marked "Vorläufige Ergebnisliste, ohne
+    Gewähr" (confirmed live: present only for the currently-running
+    auction); callers must not archive a non-final result as the
+    auction's finished one.
+
+    ``nav``, if given, is a pre-fetched ``resolve_results_nav`` mapping
+    -- pass one in when resolving several auctions in the same run to
+    avoid a redundant nav-page fetch per auction; left as ``None`` this
+    resolves its own (single-auction callers, tests).
+
+    Raises if ``auction_id`` has no Ergebnisliste entry at all yet (not
+    in ``nav``/``resolve_results_nav``) -- a pending catalog snapshot
+    with nothing to join against yet is a caller bug (this auction can't
+    have been seen as "live" -- the only way a snapshot is ever taken --
+    without also already having an Ergebnisliste entry; confirmed live,
+    A-142 had one while still the live auction).
+    """
+    index = (nav if nav is not None else resolve_results_nav(session)) \
+        .get(auction_id)
+    if index is None:
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_results(A{auction_id}): no "
+            "Ergebnisliste entry at all for this auction -- a pending "
+            "catalog snapshot should never exist for an auction that "
+            "was never live")
+    url = f"{BASE_URL}{RESULTS_PAGE}?auktion={index}"
+    resp = _get_retrying(session, url)
+    if resp is None or resp.status_code != 200:
+        status = getattr(resp, "status_code", None)
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_results(A{auction_id}): {url} never "
+            f"returned a readable response (last status: {status})")
+    resp.encoding = _ENCODING
+    text = resp.text
+    start = text.find('class="DIV7132right"')
+    if start == -1 or f'NAME="erg{auction_id}"' not in text[start:start + 200]:
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_results(A{auction_id}): results block "
+            "not found, or anchor doesn't match the requested auction -- "
+            "resolve_results_index's positional mapping may be stale")
+    end = text.find("</ul>", start)
+    block = text[start:end if end != -1 else len(text)]
+    # "Vorläufige Ergebnisliste, ohne Gewähr", when present, always sits
+    # between the anchor/heading and the lot list's own wrapper div --
+    # scoped to that header region (not an arbitrary character count)
+    # so it can't be missed by a markup change that makes the header
+    # longer, nor false-positive on the word appearing inside a lot's
+    # own name/description further down the list.
+    spalte_idx = block.find("DIV7132ergebnisspalte")
+    header = block[:spalte_idx] if spalte_idx != -1 else block
+    is_final = "Vorläufige" not in header
+    prices = {}
+    for lot_nr, price in re.findall(
+            r'<span class="lot[^"]*">(\d+)</span>'
+            r'<span class="wert[^"]*">[^\d]*([\d\']+)</span>', block):
+        prices[lot_nr] = _swiss_number(price)
+    return is_final, prices
 
 
 class DobiaschofskyFetcher:

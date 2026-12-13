@@ -45,6 +45,18 @@
   ID-basierten Standard-Dedup — die Cote-Seiten ändern sich über Zeit,
   ein einmal "erledigter" Eintrag wäre hier falsch.
 - **christies** (Backfill): `data/run_christies_backfill.py` (lokal).
+- **dobiaschofsky**: die alte Highlights-Seite (`/d346.html`, ~14
+  statische Showcase-Lots) läuft weiter wie bisher über den normalen
+  `run_ingest.py`-Schritt, deckt aber nie die echte Auktionshistorie ab.
+  Echte Coverage läuft jetzt zusätzlich im CI (`data/
+  run_dobiaschofsky_capture.py`, eigener Schritt in `ingest.yml`, wie
+  idealwine oben): capture-while-open (Katalog, kat=415) / finalize-once-
+  closed (Ergebnisliste, Join über die angezeigte Losnummer) --
+  Zwischenstand lebt in `ingest_manifest.json`'s
+  `dobiaschofsky._pending_catalog`. Kann strukturell nicht weiter als bis
+  zum ersten Lauf zurück -- ein Haus, das zwischen zwei Läufen live war
+  UND wieder geschlossen hat, ohne je als "aktuell" gesehen zu werden, ist
+  unwiederbringlich verloren (sichtbar via `##[warning]`, nicht still).
 - **langtons**: dieser Mac ist von langtons.com.au geo-geblockt
   (Cloudflare 403 "not accessible from this location", `/cdn-cgi/trace`
   zeigt `loc=CH`) — CI selbst ist NICHT betroffen (letzter erfolgreicher
