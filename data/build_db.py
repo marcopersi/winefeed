@@ -3960,6 +3960,43 @@ def load_weinboerse_legacy(b, limit):
 _DOBIASCHOFSKY_HIGHLIGHT_REF = re.compile(r"^(A\d+) \| ")
 
 
+_DOBIASCHOFSKY_QTY_RE = re.compile(r"(\d+)\s*(?:Flaschen?|Fl\.)",
+                                   re.IGNORECASE)
+_DOBIASCHOFSKY_COMMA_SIZE_RE = re.compile(r"(\d+),(\d+)(\s*(?:ml|cl|l)\b)",
+                                          re.IGNORECASE)
+
+
+def _dobiaschofsky_quantity(quantity_text):
+    """Bottle count from dobiaschofsky's own condition text -- anchored
+    to the digits immediately before "Flaschen"/"Fl.", NOT the first
+    digit anywhere in the string: one auction's own format (A-128)
+    prepends extra region/classification text before the count on the
+    same line (e.g. "AC/MC Moulis en Medoc. 12 Fl. OHK."), and a
+    Bordeaux classification prefix elsewhere ("2ème Cru Classé, ...")
+    would contain its own unrelated leading digit."""
+    if not quantity_text:
+        return None
+    m = _DOBIASCHOFSKY_QTY_RE.search(quantity_text)
+    return int(m.group(1)) if m else None
+
+
+def _dobiaschofsky_bottle_size_dl(quantity_text):
+    """Bottle-format hint from dobiaschofsky's own condition text.
+    parse_dl's own magnum/jeroboam/named-format keyword branches
+    already work directly on this raw text; only its numeric regex
+    needs help, since it requires a period decimal, not this site's
+    own German-locale comma (e.g. "6 Flaschen à 0,5 l.", confirmed
+    live on A-129 lot 2527) -- normalized before handing the WHOLE
+    text to parse_dl, rather than gating on a narrow regex that would
+    otherwise skip parse_dl's own keyword branches entirely (e.g. "1
+    Magnum, OHK." has no "<N> l" substring at all)."""
+    if not quantity_text:
+        return None
+    normalized = _DOBIASCHOFSKY_COMMA_SIZE_RE.sub(
+        r"\1.\2\3", quantity_text)
+    return parse_dl(normalized)
+
+
 def load_dobiaschofsky(b, limit):
     """``auktion-wein.json`` (the old, still-running highlights fetcher --
     see ``ingest/fetchers/dobiaschofsky.py``) and ``auktion-A<n>.json``
@@ -3994,6 +4031,7 @@ def load_dobiaschofsky(b, limit):
                 ref_match = _DOBIASCHOFSKY_HIGHLIGHT_REF.match(description)
                 if ref_match and ref_match.group(1) in captured_auctions:
                     continue
+            quantity_text = lot.get("quantity_text")
             b.add_lot(a_id, {
                 "lot_no": str(lot.get("lot_nr")),
                 "wine": lot.get("name"),
@@ -4003,6 +4041,10 @@ def load_dobiaschofsky(b, limit):
                 "hammer_price": to_float(lot.get("hammer_chf")),
                 "price_basis": "HAMMER", "currency": "CHF",
                 "description": description,
+                "quantity": _dobiaschofsky_quantity(quantity_text),
+                "bottle_size_dl": _dobiaschofsky_bottle_size_dl(
+                    quantity_text),
+                "condition_text": quantity_text,
             })
         n += 1
         if limit and n >= limit:

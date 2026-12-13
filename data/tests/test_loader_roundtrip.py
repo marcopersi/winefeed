@@ -1659,6 +1659,47 @@ class TestLoaderRoundtrip(unittest.TestCase):
             "Dobiaschofsky", "auktion-wein.json", data, "load_dobiaschofsky")
         self.assertEqual((count, hammer, wine), (1, 1, 1))
 
+    def test_dobiaschofsky_parses_quantity_from_its_own_condition_text(
+            self):
+        """Confirmed real bug: load_dobiaschofsky never read any
+        quantity/bottle-size field at all, so every lot silently
+        defaulted to an assumed 1-bottle, 750ml lot downstream --
+        wrong whenever a lot's own ``quantity_text`` (now captured by
+        ``fetch_lot_detail``) says otherwise, e.g. a 12-bottle case or
+        a half-bottle format (comma-decimal "0,5 l", confirmed live on
+        A-129 lot 2527)."""
+        data = {"auction": {"id": "A129", "name": None, "date": None},
+                "lots": [
+                    {"lot_nr": "2501", "name": "CASE LOT", "vintage": "2001",
+                     "estimate_chf": 100.0, "hammer_chf": 100.0,
+                     "description": "Pauillac, 2001.",
+                     "quantity_text": "12 Flaschen, OHK."},
+                    {"lot_nr": "2527", "name": "HALF BOTTLE",
+                     "vintage": "1986", "estimate_chf": 50.0,
+                     "hammer_chf": 50.0, "description": "Vosne, 1986.",
+                     "quantity_text": "6 Flaschen à 0,5 l."},
+                ]}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "Dobiaschofsky"), exist_ok=True)
+            with open(os.path.join(d, "Dobiaschofsky", "auktion-A129.json"),
+                      "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            conn = sqlite3.connect(os.path.join(d, "t.sqlite"))
+            conn.executescript(build_db.SCHEMA)
+            builder = build_db.Builder(conn)
+            old = build_db.ARCHIVE
+            build_db.ARCHIVE = d
+            try:
+                build_db.load_dobiaschofsky(builder, None)
+            finally:
+                build_db.ARCHIVE = old
+            conn.commit()
+            rows = {r[0]: (r[1], r[2]) for r in conn.execute(
+                "SELECT lot_no, quantity, bottle_size_dl FROM lots")}
+            conn.close()
+        self.assertEqual(rows["2501"], (12, None))
+        self.assertEqual(rows["2527"], (6, 5.0))
+
     def test_dobiaschofsky_drops_a_highlight_already_captured_for_real(
             self):
         """The highlights fetcher (still running) and the real
