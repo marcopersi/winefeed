@@ -555,8 +555,11 @@ def _kat_select(selected=True, has_wine_option=True):
             f'<option VALUE="700">Schmuck\n{wine_option}</select>')
 
 
-def _catalog_lot(auction_id, slug_id, lot_nr, name,  # pylint: disable=too-many-positional-arguments
-                 description="", estimate_chf=None, zuschlag_chf=None):
+def _catalog_lot(auction_id, slug_id, lot_nr, name, extra=None):
+    extra = extra or {}
+    description = extra.get("description", "")
+    estimate_chf = extra.get("estimate_chf")
+    zuschlag_chf = extra.get("zuschlag_chf")
     estimate_row = (
         f'<tr><td>Schätzung</td><td>CHF </td>'
         f'<td style="text-align:right">{estimate_chf}</td></tr>'
@@ -644,7 +647,8 @@ class TestDobiaschofskyCapture(unittest.TestCase):
         the detail-page URL ("11001") -- this must be what gets used as
         the dict key, not the slug id."""
         lot = _catalog_lot("142", "11001", "1001", "CHATEAU TEST",
-                           "Pessac, 1997.", estimate_chf="250")
+                           {"description": "Pessac, 1997.",
+                            "estimate_chf": "250"})
         session = FakePostSession(
             get_pages={"d147.html": _unfiltered_catalog_page("142")},
             post_pages={"setp=1": _catalog_page([lot]),
