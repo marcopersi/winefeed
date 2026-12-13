@@ -591,19 +591,46 @@ def _unfiltered_catalog_page(auction_id):
             f'<h4>1</h4><h3>DIAMANT</h3>')
 
 
-def _results_page(auction_id, entries, vorlaeufig=False, nav=()):
+def _results_page(auction_id, entries, vorlaeufig=False, nav=(),
+                  columns=None):
+    """``columns``, if given, overrides ``entries`` (a single-column
+    shorthand -- ``columns=[entries]``) and models the real site's
+    layout with several columns instead of just one (confirmed live
+    across all 43 auctions on site: the full list is always split into
+    several ``DIV7132ergebnisspalte`` <ul> columns, each with its own
+    "LOT"/"CHF" header row, followed by a site-wide footer whose class
+    always literally contains "DIVfootmenu") -- a list of entry-lists,
+    one per column."""
     nav_html = "".join(
         f'<a href="/d112.html?auktion={idx}#erg{aid}">x</a>'
         for idx, aid in nav)
-    rows = "".join(
-        f'<li><span class="lot lotbg">{lot}</span>'
-        f'<span class="wert lotbg">&nbsp;&nbsp;{price}</span></li>'
-        for lot, price in entries)
     vorl_text = ("Vorläufige Ergebnisliste, ohne Gewähr</p><p>"
                 if vorlaeufig else "")
+    if columns is None:
+        columns = [entries]
+    header_row = ('<li><span class="lot">LOT</span>'
+                  '<span class="wert">CHF</span></li>')
+
+    def _row(entry):
+        # A raw <li>...</li> string is accepted as-is -- for a markup
+        # shape (e.g. the two spans swapped) the (lot, price) shorthand
+        # below can't express.
+        if isinstance(entry, str):
+            return entry
+        lot, price = entry
+        return (f'<li><span class="lot lotbg">{lot}</span>'
+                f'<span class="wert lotbg">&nbsp;&nbsp;{price}</span></li>')
+
+    body = "".join(
+        f'<div class="DIV7132ergebnisspalte"><ul>{header_row}'
+        + "".join(_row(entry) for entry in column)
+        + '</ul></div>'
+        for column in columns)
+    body += '<div class="headrightelements"></div></div>' \
+            '<div class="DIVfootmenu2026top"></div>'
     return (f'{nav_html}<div class="DIV7132right">'
             f'<A NAME="erg{auction_id}"></a>'
-            f'<h4></h4>{vorl_text}<div><ul>{rows}</ul></div></div>')
+            f'<h4></h4>{vorl_text}{body}')
 
 
 class FakePostSession:
@@ -731,6 +758,82 @@ class TestDobiaschofskyCapture(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no Ergebnisliste "
                                                     "entry"):
             fetch_results(session, "999")
+
+    def test_fetch_results_reads_every_column_not_just_the_first(self):
+        """Confirmed live (2026-12-13): the real page always splits the
+        full results list across several DIV7132ergebnisspalte columns
+        -- a wine lot sitting in the second (or later) column used to
+        go missing entirely, since the old code stopped at the first
+        column's closing </ul>."""
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "129", [], vorlaeufig=False, nav=[("15", "129")],
+                columns=[[("1", "100"), ("2", "200")],
+                         [("2501", "340"), ("2502", "800")]])})
+        _, prices = fetch_results(session, "129")
+        self.assertEqual(prices["2501"], 340.0)
+        self.assertEqual(prices["2502"], 800.0)
+        self.assertEqual(len(prices), 4)
+
+    def test_fetch_results_raises_on_a_non_numeric_non_header_lot_span(
+            self):
+        """A lot span that is neither the column header ("LOT") nor a
+        plain number must fail loud rather than silently be merged into
+        a neighbouring lot's own price (the exact failure mode a prior,
+        regex-based implementation of this parser was vulnerable to --
+        see the DOM-based parsing this now uses instead)."""
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "129", [("1", "100"), ("not-a-number", "200")],
+                vorlaeufig=False, nav=[("15", "129")])})
+        with self.assertRaisesRegex(
+                RuntimeError,
+                "neither the column header nor a number"):
+            fetch_results(session, "129")
+
+    def test_fetch_results_raises_on_a_duplicate_lot_number(self):
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "129", [], vorlaeufig=False, nav=[("15", "129")],
+                columns=[[("1001", "100")], [("1001", "999")]])})
+        with self.assertRaisesRegex(RuntimeError, "more than once"):
+            fetch_results(session, "129")
+
+    def test_fetch_results_tolerates_reversed_span_order(self):
+        """The lot number and price spans are told apart by their own
+        CSS class, not by which one happens to come first in the
+        markup -- a row with them swapped must still map lot 5 to
+        price 100, not silently produce the reverse."""
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "129",
+                ['<li><span class="wert lotbg">100</span>'
+                 '<span class="lot lotbg">5</span></li>'],
+                vorlaeufig=False, nav=[("15", "129")])})
+        _, prices = fetch_results(session, "129")
+        self.assertEqual(prices, {"5": 100.0})
+
+    def test_fetch_results_raises_on_an_unparseable_price(self):
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "129", [("5", "1.200.")], vorlaeufig=False,
+                nav=[("15", "129")])})
+        with self.assertRaisesRegex(RuntimeError, "isn't a number"):
+            fetch_results(session, "129")
+
+    def test_fetch_results_skips_a_row_with_a_genuinely_empty_price(
+            self):
+        """A row whose price cell is entirely empty must be omitted
+        from the result, not archived with a nonsensical null hammer
+        price -- unlike any other non-numeric content, which has no
+        known real-world meaning on this site and must raise instead
+        (see test_fetch_results_raises_on_an_unparseable_price)."""
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "129", [("5", ""), ("6", "100")], vorlaeufig=False,
+                nav=[("15", "129")])})
+        _, prices = fetch_results(session, "129")
+        self.assertEqual(prices, {"6": 100.0})
 
 
 class TestDobiaschofsky(unittest.TestCase):

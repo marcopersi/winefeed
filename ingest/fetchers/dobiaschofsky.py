@@ -192,10 +192,20 @@ def fetch_current_wine_catalog(session):
             name = h3.get_text(strip=True) if h3 else None
             p = li.select_one("p")
             description = p.get_text(" ", strip=True) if p else None
+            estimate_text = _schaetzung_chf(li)
+            try:
+                estimate_chf = _swiss_number(estimate_text)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"dobiaschofsky/fetch_current_wine_catalog"
+                    f"({auction_id}): lot {lot_nr}'s estimate "
+                    f"{estimate_text!r} isn't a number this can parse "
+                    "-- investigate before trusting this catalog") \
+                    from exc
             lots[lot_nr] = {
                 "name": name,
                 "vintage": _year_in_text(description) or _year_in_text(name),
-                "estimate_chf": _swiss_number(_schaetzung_chf(li)),
+                "estimate_chf": estimate_chf,
                 "description": description,
             }
     else:
@@ -305,28 +315,107 @@ def fetch_results(session, auction_id, nav=None):
             f"returned a readable response (last status: {status})")
     resp.encoding = _ENCODING
     text = resp.text
-    start = text.find('class="DIV7132right"')
-    if start == -1 or f'NAME="erg{auction_id}"' not in text[start:start + 200]:
+    anchor_name = f"erg{auction_id}"
+    soup = BeautifulSoup(text, "html.parser")
+    anchor = soup.find("a", attrs={"name": anchor_name})
+    right = anchor.find_parent("div", class_="DIV7132right") \
+        if anchor is not None else None
+    if right is None:
         raise RuntimeError(
             f"dobiaschofsky/fetch_results(A{auction_id}): results block "
             "not found, or anchor doesn't match the requested auction -- "
             "resolve_results_index's positional mapping may be stale")
-    end = text.find("</ul>", start)
-    block = text[start:end if end != -1 else len(text)]
+    # Confirmed live across all 43 auctions on site (A-100..A-142): the
+    # full results list is paginated into 4 "DIV7132ergebnisspalte"
+    # columns (one <ul> each, matching the printed catalog's own
+    # multi-column layout), not one -- a result list long enough to
+    # span beyond the first column used to go silently missing here
+    # (only the first ~500 of up to ~2900 lots were ever read). Parsed
+    # structurally (DOM, not a string offset into raw HTML) so nothing
+    # between the last column and the page footer -- e.g. the sibling
+    # "headrightelements" box this page always has right there -- can
+    # ever be mistaken for part of this auction's own results.
+    columns = right.find_all("div", class_="DIV7132ergebnisspalte")
+    if not columns:
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_results(A{auction_id}): no results "
+            "columns found inside the auction's own results block")
     # "Vorläufige Ergebnisliste, ohne Gewähr", when present, always sits
-    # between the anchor/heading and the lot list's own wrapper div --
-    # scoped to that header region (not an arbitrary character count)
-    # so it can't be missed by a markup change that makes the header
-    # longer, nor false-positive on the word appearing inside a lot's
-    # own name/description further down the list.
-    spalte_idx = block.find("DIV7132ergebnisspalte")
-    header = block[:spalte_idx] if spalte_idx != -1 else block
-    is_final = "Vorläufige" not in header
+    # between the anchor/heading and the first column -- scoped to that
+    # header region (not an arbitrary character count, nor the whole,
+    # possibly thousands-of-rows-long "right" subtree re-serialized just
+    # to search it) by walking the DOM only up to the first column.
+    header_parts = []
+    for node in anchor.next_elements:
+        if node is columns[0]:
+            break
+        if isinstance(node, str):
+            header_parts.append(node)
+    is_final = "Vorläufige" not in "".join(header_parts)
     prices = {}
-    for lot_nr, price in re.findall(
-            r'<span class="lot[^"]*">(\d+)</span>'
-            r'<span class="wert[^"]*">[^\d]*([\d\']+)</span>', block):
-        prices[lot_nr] = _swiss_number(price)
+    for column in columns:
+        for li in column.find_all("li"):
+            # Anchored on the "lot"/"wert" CSS class, not span position
+            # -- confirmed live this always holds, but a row with its
+            # two spans swapped would otherwise silently produce a
+            # wrong lot->price mapping with no error at all.
+            lot_span = li.find("span", class_="lot")
+            wert_span = li.find("span", class_="wert")
+            if lot_span is None or wert_span is None:
+                raise RuntimeError(
+                    f"dobiaschofsky/fetch_results(A{auction_id}): a "
+                    "results row is missing its lot-number or price "
+                    "span -- investigate before trusting any price "
+                    "already parsed from this page")
+            # Confirmed live: one auction (A-132) has a lot number span
+            # with a stray leading control character ("\x0c\n1") --
+            # get_text(strip=True) already discards that, same as any
+            # ordinary whitespace.
+            lot_nr = lot_span.get_text(strip=True)
+            if lot_nr == "LOT":
+                continue  # the column's own header row, not a lot
+            # re.fullmatch, not str.isdigit() -- isdigit() also accepts
+            # non-ASCII "digit" characters (e.g. "²") that would
+            # never match the catalog's own plain-ASCII lot numbers.
+            if not re.fullmatch(r"[0-9]+", lot_nr):
+                raise RuntimeError(
+                    f"dobiaschofsky/fetch_results(A{auction_id}): a lot "
+                    f"span is neither the column header nor a number "
+                    f"({lot_nr!r}) -- investigate before trusting this "
+                    "page")
+            price_text = wert_span.get_text(strip=True)
+            # Required to be digits/apostrophes/whitespace only (the
+            # only shape ever seen live) before calling _swiss_number,
+            # whose own digit-stripping regex would otherwise silently
+            # glue two separate numeric fragments (e.g. a stray
+            # footnote number) into one bogus price with no error.
+            if price_text and not re.fullmatch(r"[\d'.\s\xa0]*",
+                                               price_text):
+                raise RuntimeError(
+                    f"dobiaschofsky/fetch_results(A{auction_id}): lot "
+                    f"{lot_nr}'s price {price_text!r} isn't a number "
+                    "this can parse -- investigate before trusting any "
+                    "price already parsed from this page")
+            try:
+                price = _swiss_number(price_text)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"dobiaschofsky/fetch_results(A{auction_id}): lot "
+                    f"{lot_nr}'s price {price_text!r} isn't a number "
+                    "this can parse -- investigate before trusting any "
+                    "price already parsed from this page") from exc
+            if price is None:
+                continue  # blank/dash price cell -- not a real result
+            # Checked only once a lot's price is known to be real --
+            # otherwise a lot's SECOND, blank/withdrawn occurrence
+            # would falsely raise this for what is actually its only
+            # real result, depending on which occurrence came first.
+            if lot_nr in prices:
+                raise RuntimeError(
+                    f"dobiaschofsky/fetch_results(A{auction_id}): lot "
+                    f"{lot_nr} appears more than once in the results -- "
+                    "ambiguous which price is real, investigate")
+            prices[lot_nr] = price
     return is_final, prices
 
 
