@@ -738,15 +738,20 @@ class TestDobiaschofskyCapture(unittest.TestCase):
         self.assertIsNone(lots["1001"]["quantity_text"])
         self.assertEqual(lots["1002"]["quantity_text"], "12 Flaschen, OHK.")
 
-    def test_fetch_current_wine_catalog_builds_the_internal_id_arithmetically(
+    def test_fetch_current_wine_catalog_uses_the_lots_own_internal_id(
             self):
-        """Confirmed live: the internal id is 10000 + the displayed lot
-        number, NOT "1" string-concatenated onto it -- a jewelry
-        department's own lots 1-50 confirmed this (displayed "1" ->
-        internal "10001", not "11"). Every wine lot seen so far happens
-        to have a 4-digit displayed number, where the two formulas
-        give the same result -- a short displayed number (like this
-        test's "7") is the only way to tell them apart."""
+        """The internal id used for the detail-page lookup comes
+        straight off this lot's own already-validated action URL
+        (_lot_id), not reconstructed from the displayed lot number by
+        any formula -- confirmed necessary since a jewelry
+        department's own lots 1-50 map to internal ids 10001-10050,
+        not "1" string-concatenated onto them (which would give
+        "11".."150"), and every wine lot seen so far happens to have a
+        4-digit displayed number, where a "10000 + n" guess and the
+        real id coincide anyway -- a short displayed number (like this
+        test's "7") is the only way either guess could be caught
+        getting it wrong; reading the real id straight off the page
+        avoids the guess entirely."""
         lot = _catalog_lot("142", "10007", "7", "SHORT LOT NUMBER")
         session = FakePostSession(
             get_pages={"d147.html": _unfiltered_catalog_page("142"),
@@ -755,6 +760,20 @@ class TestDobiaschofskyCapture(unittest.TestCase):
                        "setp=2": _catalog_page([])})
         _, lots = fetch_current_wine_catalog(session)
         self.assertEqual(lots["7"]["quantity_text"], "12 Flaschen, OHK.")
+
+    def test_fetch_current_wine_catalog_degrades_a_lot_with_no_internal_id(
+            self):
+        """A malformed/unexpected action URL that _lot_id's own regex
+        doesn't match at all leaves no internal id to look up a detail
+        page with -- must degrade that one lot's quantity, not crash
+        the whole catalog fetch."""
+        lot = _catalog_lot("142", "11001a", "1001A", "ODD LOT NUMBER")
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142")},
+            post_pages={"setp=1": _catalog_page([lot]),
+                       "setp=2": _catalog_page([])})
+        _, lots = fetch_current_wine_catalog(session)
+        self.assertIsNone(lots["1001A"]["quantity_text"])
 
     def test_fetch_current_wine_catalog_returns_empty_when_no_wine_dept(self):
         """A real, expected state -- not every auction includes wine --

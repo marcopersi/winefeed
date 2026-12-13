@@ -204,17 +204,25 @@ def fetch_current_wine_catalog(session):
                     from exc
             # Degraded, not raised: each lot's detail fetch is its own
             # independent request, so one lot's transient failure (or
-            # a broken internal-id convention for just that one lot)
+            # a missing/unparseable internal id for just that one lot)
             # says nothing about any other lot already parsed from
             # this same page -- unlike a structural anomaly ON this
             # page, which would cast doubt on everything from it.
             # Losing this run's name/estimate/description for every
             # OTHER lot over a single quantity lookup would itself be
             # a data-loss regression, not a safety improvement.
+            #
+            # internal_id comes straight off this lot's own already-
+            # validated action URL (_lot_id, the same helper the
+            # highlights fetcher uses below) -- NOT reconstructed as
+            # "10000 + displayed lot number" the way fetch_lot_detail's
+            # own docstring describes that id, since the real value is
+            # already sitting right here and needs no guessing.
             quantity_text = None
+            internal_id = _lot_id(action)
             try:
-                detail = fetch_lot_detail(
-                    session, auction_id, str(10000 + int(lot_nr)))
+                detail = (fetch_lot_detail(session, auction_id, internal_id)
+                          if internal_id else None)
             except RuntimeError as exc:
                 print(f"##[warning] dobiaschofsky/fetch_current_wine_"
                       f"catalog({auction_id}): lot {lot_nr}'s own detail "
@@ -226,8 +234,8 @@ def fetch_current_wine_catalog(session):
                     print(f"##[warning] dobiaschofsky/fetch_current_wine_"
                           f"catalog({auction_id}): lot {lot_nr}'s own "
                           "detail page is missing or shows a different lot "
-                          "number -- the internal-id convention (10000 + "
-                          "displayed lot number) may have broken; its "
+                          "number even though its internal id came "
+                          "straight from the lot's own action URL; its "
                           "quantity is left unknown", flush=True)
                 else:
                     quantity_text = detail["quantity_text"]
