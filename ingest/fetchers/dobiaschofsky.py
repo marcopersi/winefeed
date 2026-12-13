@@ -213,7 +213,8 @@ def fetch_current_wine_catalog(session):
             # a data-loss regression, not a safety improvement.
             quantity_text = None
             try:
-                detail = fetch_lot_detail(session, auction_id, f"1{lot_nr}")
+                detail = fetch_lot_detail(
+                    session, auction_id, str(10000 + int(lot_nr)))
             except RuntimeError as exc:
                 print(f"##[warning] dobiaschofsky/fetch_current_wine_"
                       f"catalog({auction_id}): lot {lot_nr}'s own detail "
@@ -225,7 +226,7 @@ def fetch_current_wine_catalog(session):
                     print(f"##[warning] dobiaschofsky/fetch_current_wine_"
                           f"catalog({auction_id}): lot {lot_nr}'s own "
                           "detail page is missing or shows a different lot "
-                          "number -- the internal-id convention ('1' + "
+                          "number -- the internal-id convention (10000 + "
                           "displayed lot number) may have broken; its "
                           "quantity is left unknown", flush=True)
                 else:
@@ -255,8 +256,13 @@ def fetch_lot_detail(session, auction_id, internal_id):
     CURRENT one, unlike the Katalog LIST view
     (``fetch_current_wine_catalog``), which only ever shows whichever
     auction is live right now. ``internal_id`` is the lot's own
-    internal id (e.g. "11001" for displayed lot "1001" -- see the
-    module docstring's join-key finding), NOT the displayed lot
+    internal id -- confirmed live as ``10000 + displayed lot number``
+    (e.g. "11001" for displayed lot "1001", but "10001" for displayed
+    lot "1"; a jewelry department's own lots 1-50 confirmed this
+    across every one of them, not just the 4-digit wine lot numbers
+    that happen to coincide with the superficially simpler "'1' +
+    displayed number" string-concat reading) -- see the module
+    docstring's join-key finding, NOT the displayed lot
     number itself.
 
     Confirmed live: the display slug after the id is ignored entirely

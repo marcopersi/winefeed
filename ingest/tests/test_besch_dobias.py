@@ -738,6 +738,24 @@ class TestDobiaschofskyCapture(unittest.TestCase):
         self.assertIsNone(lots["1001"]["quantity_text"])
         self.assertEqual(lots["1002"]["quantity_text"], "12 Flaschen, OHK.")
 
+    def test_fetch_current_wine_catalog_builds_the_internal_id_arithmetically(
+            self):
+        """Confirmed live: the internal id is 10000 + the displayed lot
+        number, NOT "1" string-concatenated onto it -- a jewelry
+        department's own lots 1-50 confirmed this (displayed "1" ->
+        internal "10001", not "11"). Every wine lot seen so far happens
+        to have a 4-digit displayed number, where the two formulas
+        give the same result -- a short displayed number (like this
+        test's "7") is the only way to tell them apart."""
+        lot = _catalog_lot("142", "10007", "7", "SHORT LOT NUMBER")
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142"),
+                       "A142-10007": _lot_detail_page("142", "7")},
+            post_pages={"setp=1": _catalog_page([lot]),
+                       "setp=2": _catalog_page([])})
+        _, lots = fetch_current_wine_catalog(session)
+        self.assertEqual(lots["7"]["quantity_text"], "12 Flaschen, OHK.")
+
     def test_fetch_current_wine_catalog_returns_empty_when_no_wine_dept(self):
         """A real, expected state -- not every auction includes wine --
         must be a legitimate empty result, not an error."""
