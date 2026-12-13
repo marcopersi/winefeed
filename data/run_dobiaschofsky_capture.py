@@ -86,13 +86,26 @@ def _merge_catalog(existing, fresh):
     captured -- a still-open auction's catalog only ever gains lots over
     time in practice, but trusting that blindly (rather than merging)
     would silently lose data the moment it's ever violated (a transient
-    partial page, a markup hiccup)."""
+    partial page, a markup hiccup).
+
+    For a lot_nr present in both, ``fresh`` otherwise wins outright --
+    except its own ``quantity_text``, sourced from a per-lot detail
+    fetch independent of (and more failure-prone than) the rest of the
+    catalog page: a transient failure there degrades it to None (see
+    fetch_current_wine_catalog), which must not overwrite a value
+    this same lot already had from an earlier, successful run."""
     if len(fresh) < len(existing):
         print(f"##[warning] dobiaschofsky: freshly observed catalog has "
               f"fewer lots ({len(fresh)}) than the one already pending "
               f"({len(existing)}) -- keeping the union, investigate",
               flush=True)
-    return {**existing, **fresh}
+    merged = {**existing, **fresh}
+    for lot_nr, data in fresh.items():
+        if data.get("quantity_text") is None and lot_nr in existing:
+            prior_qty = existing[lot_nr].get("quantity_text")
+            if prior_qty is not None:
+                merged[lot_nr] = {**data, "quantity_text": prior_qty}
+    return merged
 
 
 def _warn_on_skipped_auctions(provider_entry, current_auction_id):
@@ -109,10 +122,15 @@ def _warn_on_skipped_auctions(provider_entry, current_auction_id):
 
 
 def _finalize(pending_id, catalog, prices):
+    # .get(), not [] -- a catalog snapshot carried forward across runs
+    # in ingest_manifest.json's _pending_catalog can predate a schema
+    # addition like "quantity_text"; a schema gap should degrade that
+    # one field to None, not crash the whole finalize.
     lots = [
         {"lot_nr": lot_nr, "name": data["name"], "vintage": data["vintage"],
          "estimate_chf": data["estimate_chf"], "hammer_chf": prices[lot_nr],
-         "description": data["description"]}
+         "description": data["description"],
+         "quantity_text": data.get("quantity_text")}
         for lot_nr, data in catalog.items() if lot_nr in prices
     ]
     if not lots:

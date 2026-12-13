@@ -202,11 +202,40 @@ def fetch_current_wine_catalog(session):
                     f"{estimate_text!r} isn't a number this can parse "
                     "-- investigate before trusting this catalog") \
                     from exc
+            # Degraded, not raised: each lot's detail fetch is its own
+            # independent request, so one lot's transient failure (or
+            # a broken internal-id convention for just that one lot)
+            # says nothing about any other lot already parsed from
+            # this same page -- unlike a structural anomaly ON this
+            # page, which would cast doubt on everything from it.
+            # Losing this run's name/estimate/description for every
+            # OTHER lot over a single quantity lookup would itself be
+            # a data-loss regression, not a safety improvement.
+            quantity_text = None
+            try:
+                detail = fetch_lot_detail(session, auction_id, f"1{lot_nr}")
+            except RuntimeError as exc:
+                print(f"##[warning] dobiaschofsky/fetch_current_wine_"
+                      f"catalog({auction_id}): lot {lot_nr}'s own detail "
+                      f"page fetch failed ({exc}) -- its quantity is left "
+                      "unknown, not aborting the rest of the catalog",
+                      flush=True)
+            else:
+                if detail is None or detail["lot_nr"] != lot_nr:
+                    print(f"##[warning] dobiaschofsky/fetch_current_wine_"
+                          f"catalog({auction_id}): lot {lot_nr}'s own "
+                          "detail page is missing or shows a different lot "
+                          "number -- the internal-id convention ('1' + "
+                          "displayed lot number) may have broken; its "
+                          "quantity is left unknown", flush=True)
+                else:
+                    quantity_text = detail["quantity_text"]
             lots[lot_nr] = {
                 "name": name,
                 "vintage": _year_in_text(description) or _year_in_text(name),
                 "estimate_chf": estimate_chf,
                 "description": description,
+                "quantity_text": quantity_text,
             }
     else:
         raise RuntimeError(
@@ -219,19 +248,125 @@ def fetch_current_wine_catalog(session):
     return auction_id, lots
 
 
-def _schaetzung_chf(li):
-    """The ``Schätzung`` (estimate) row's CHF value from a lot's price
-    table -- the table also lists EUR/USD conversions and, once sold, a
-    separate ``Zuschlag`` (hammer) row; only the first CHF row under the
-    "Schätzung" label is the estimate."""
+def fetch_lot_detail(session, auction_id, internal_id):
+    """One lot's own detail page -- confirmed live permanently
+    reachable (an auction years closed, e.g. A-129, still resolves)
+    regardless of whether its own auction is still the site-wide
+    CURRENT one, unlike the Katalog LIST view
+    (``fetch_current_wine_catalog``), which only ever shows whichever
+    auction is live right now. ``internal_id`` is the lot's own
+    internal id (e.g. "11001" for displayed lot "1001" -- see the
+    module docstring's join-key finding), NOT the displayed lot
+    number itself.
+
+    Confirmed live: the display slug after the id is ignored entirely
+    by the server -- only ``/d147-A<auction_id>-<internal_id>.html``
+    itself (no further path segment needed) is what resolves the lot,
+    and the OLD ``/d346-A<n>-<id>-...`` highlights-page URL shape
+    resolves to byte-identical content.
+
+    Returns ``None`` if this exact (auction_id, internal_id) pair has
+    no lot at all (the page falls back to a generic search page with
+    no "DIV7111left" block) -- a legitimate state (e.g. probing just
+    past a department's own documented range), not an error.
+
+    Today's two callers only ever consume ``quantity_text`` (plus
+    ``lot_nr`` for a sanity check) -- ``region_line``/``estimate_chf``/
+    ``hammer_chf`` are parsed and returned anyway because this same
+    one-page-per-lot fetch is the planned data source for the
+    historical backfill (A-100..A-141), which needs all of them
+    together; deliberately not stripped down to only what's used yet.
+    """
+    url = f"{BASE_URL}/d147-A{auction_id}-{internal_id}.html"
+    resp = _get_retrying(session, url)
+    if resp is None or resp.status_code != 200:
+        status = getattr(resp, "status_code", None)
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_lot_detail(A{auction_id}, "
+            f"{internal_id}): {url} never returned a readable response "
+            f"(last status: {status})")
+    resp.encoding = _ENCODING
+    text = resp.text
+    soup = BeautifulSoup(text, "html.parser")
+    left = soup.find("div", class_="DIV7111left")
+    if left is None:
+        return None
+    if f"/abblot/A{auction_id}/" not in text:
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_lot_detail(A{auction_id}, "
+            f"{internal_id}): page doesn't carry this auction's own "
+            "image-path marker -- investigate before trusting its "
+            "content as belonging to this auction")
+    h2 = left.find("h2")
+    lot_nr = h2.get_text(strip=True) if h2 else None
+    h1 = left.find("h1")
+    name = h1.get_text(strip=True) if h1 else None
+    # The region/classification/vintage line sits as loose text right
+    # after the <br> following <h1> -- NOT its own <p> (confirmed
+    # live: the site's own markup here is malformed, missing that
+    # opening tag). The FIRST <br> on the page is a different one,
+    # nested inside <h2>lot_nr<br></h2>.
+    br = h1.find_next_sibling("br") if h1 is not None else None
+    region_line = (br.next_sibling.strip()
+                   if br is not None and isinstance(br.next_sibling, str)
+                   else None)
+    # Scanned across every <p>, not assumed to be a fixed one -- one
+    # auction's own format (A-128) prepends extra region text before
+    # the bottle count on the same line, and some lots have additional
+    # condition-note <p> tags before or after it. Confirmed live: the
+    # price table itself is sometimes a DESCENDANT of the same <p> as
+    # the last condition note (the site's own malformed markup again),
+    # so get_text() on that <p> would otherwise glue "Schätzung CHF
+    # ... Zuschlag CHF ..." onto the end -- split off before that label
+    # rather than risk it being mistaken for part of the condition text.
+    paragraphs = [p.get_text(" ", strip=True).split("Schätzung")[0].strip()
+                  for p in left.find_all("p")]
+    quantity_text = next(
+        (p for p in paragraphs
+         if re.search(r"\d+\s*(Flaschen?|Fl\.)", p)), None)
+    estimate_text = _schaetzung_chf(left)
+    hammer_text = _zuschlag_chf(left)
+    try:
+        estimate_chf = _swiss_number(estimate_text)
+        hammer_chf = _swiss_number(hammer_text)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"dobiaschofsky/fetch_lot_detail(A{auction_id}, "
+            f"{internal_id}): a price on this page isn't a number this "
+            "can parse -- investigate before trusting this lot") from exc
+    return {
+        "lot_nr": lot_nr,
+        "name": name,
+        "region_line": region_line,
+        "quantity_text": quantity_text,
+        "estimate_chf": estimate_chf,
+        "hammer_chf": hammer_chf,
+    }
+
+
+def _price_row_chf(li, label):
+    """One labeled row's CHF value from a lot's price table (the table
+    also lists EUR/USD conversions) -- shared by both ``Schätzung``
+    (estimate, always present) and ``Zuschlag`` (hammer, present only
+    once a lot has actually sold -- absent entirely, not a zero/blank
+    row, for a withdrawn or unsold lot, confirmed live e.g. A-129 lot
+    2527)."""
     table = li.select_one("table")
     if table is None:
         return None
     for tr in table.select("tr"):
         tds = [td.get_text(strip=True) for td in tr.select("td")]
-        if len(tds) >= 3 and tds[0] == "Schätzung" and "CHF" in tds[1]:
+        if len(tds) >= 3 and tds[0] == label and "CHF" in tds[1]:
             return tds[2]
     return None
+
+
+def _schaetzung_chf(li):
+    return _price_row_chf(li, "Schätzung")
+
+
+def _zuschlag_chf(li):
+    return _price_row_chf(li, "Zuschlag")
 
 
 def _year_in_text(text):
@@ -439,7 +574,7 @@ class DobiaschofskyFetcher:
                 f"dobiaschofsky/fetch({ref.auction_id}): page never "
                 "returned a readable response")
         resp.encoding = _ENCODING
-        lots = self._extract_lots(resp.text)
+        lots = self._extract_lots(session, resp.text)
         if not lots:
             raise RuntimeError(
                 f"dobiaschofsky/fetch({ref.auction_id}): page returned "
@@ -454,7 +589,7 @@ class DobiaschofskyFetcher:
         )
 
     @staticmethod
-    def _extract_lots(html):
+    def _extract_lots(session, html):
         soup = BeautifulSoup(html, "html.parser")
         lots = []
         for form in soup.select("form[action*='d346-']"):
@@ -462,8 +597,29 @@ class DobiaschofskyFetcher:
             h3 = form.select_one("h3")
             description = form.select_one("p")
             zuschlag = form.select_one("div.gridtextheight2Highlights")
+            internal_id = _lot_id(action)
+            auction_ref = _auction_ref(action)
+            quantity_text = None
+            if internal_id and auction_ref and auction_ref.startswith("A"):
+                # Degraded, not raised -- same reasoning as the sibling
+                # per-lot lookup in fetch_current_wine_catalog: one
+                # lot's own detail fetch is an independent request, and
+                # this fetcher's single "wein" ref covers every
+                # highlight lot at once, so letting it raise here would
+                # lose ALL of them over one lot's quantity lookup.
+                try:
+                    detail = fetch_lot_detail(
+                        session, auction_ref[1:], internal_id)
+                except RuntimeError as exc:
+                    print(f"##[warning] dobiaschofsky/fetch: lot "
+                          f"{internal_id}'s own detail page fetch failed "
+                          f"({exc}) -- its quantity is left unknown, not "
+                          "aborting the rest of the highlights",
+                          flush=True)
+                    detail = None
+                quantity_text = detail["quantity_text"] if detail else None
             lots.append({
-                "lot_nr": _lot_id(action),
+                "lot_nr": internal_id,
                 "name": h3.get_text(strip=True) if h3 else None,
                 "vintage": _year(action),
                 "estimate_chf": None,
@@ -471,7 +627,8 @@ class DobiaschofskyFetcher:
                     zuschlag.get_text(strip=True) if zuschlag else None),
                 "description": _description(
                     description.get_text(strip=True) if description else None,
-                    _auction_ref(action)),
+                    auction_ref),
+                "quantity_text": quantity_text,
             })
         return lots
 

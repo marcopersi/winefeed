@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from ingest.fetchers.beschcannes import BeschCannesFetcher, _vintage
 from ingest.fetchers.dobiaschofsky import (
-    DobiaschofskyFetcher, fetch_current_wine_catalog, fetch_results,
-    resolve_current_auction_id, resolve_results_index)
+    DobiaschofskyFetcher, fetch_current_wine_catalog, fetch_lot_detail,
+    fetch_results, resolve_current_auction_id, resolve_results_index)
 from ingest.models import AuctionRef
 
 
@@ -591,6 +591,23 @@ def _unfiltered_catalog_page(auction_id):
             f'<h4>1</h4><h3>DIAMANT</h3>')
 
 
+def _lot_detail_page(auction_id, lot_nr, name="CHATEAU TEST",
+                     quantity_text="12 Flaschen, OHK."):
+    """One lot's own detail page (``/d147-A<n>-<id>.html``) -- same
+    DIV7111left shape confirmed live, including the site's own
+    malformed markup (the region/vintage line is loose text after the
+    first <br>, not its own <p>)."""
+    return (
+        f'<img src="/abblot/A{auction_id}/x.jpg">'
+        f'<div class="DIV7111left"><h2>{lot_nr}<br></h2>'
+        f'<h1>{name}</h1><br>Some Region, 1990.'
+        f'<p>{quantity_text}<br>'
+        f'<table cellpadding=0 cellspacing=0>'
+        f'<tr><td>Schätzung</td><td>CHF </td>'
+        f'<td style="text-align:right">100</td></tr>'
+        f'</table></p></div>')
+
+
 def _results_page(auction_id, entries, vorlaeufig=False, nav=(),
                   columns=None):
     """``columns``, if given, overrides ``entries`` (a single-column
@@ -677,7 +694,8 @@ class TestDobiaschofskyCapture(unittest.TestCase):
                            {"description": "Pessac, 1997.",
                             "estimate_chf": "250"})
         session = FakePostSession(
-            get_pages={"d147.html": _unfiltered_catalog_page("142")},
+            get_pages={"d147.html": _unfiltered_catalog_page("142"),
+                       "A142-11001": _lot_detail_page("142", "1001")},
             post_pages={"setp=1": _catalog_page([lot]),
                        "setp=2": _catalog_page([])})
         auction_id, lots = fetch_current_wine_catalog(session)
@@ -686,17 +704,39 @@ class TestDobiaschofskyCapture(unittest.TestCase):
         self.assertEqual(lots["1001"]["name"], "CHATEAU TEST")
         self.assertEqual(lots["1001"]["vintage"], "1997")
         self.assertEqual(lots["1001"]["estimate_chf"], 250.0)
+        self.assertEqual(lots["1001"]["quantity_text"], "12 Flaschen, OHK.")
 
     def test_fetch_current_wine_catalog_paginates_until_empty(self):
         lot1 = _catalog_lot("142", "11001", "1001", "WINE ONE")
         lot2 = _catalog_lot("142", "11002", "1002", "WINE TWO")
         session = FakePostSession(
-            get_pages={"d147.html": _unfiltered_catalog_page("142")},
+            get_pages={"d147.html": _unfiltered_catalog_page("142"),
+                       "A142-11001": _lot_detail_page("142", "1001"),
+                       "A142-11002": _lot_detail_page("142", "1002")},
             post_pages={"setp=1": _catalog_page([lot1]),
                        "setp=2": _catalog_page([lot2]),
                        "setp=3": _catalog_page([])})
         _, lots = fetch_current_wine_catalog(session)
         self.assertEqual(sorted(lots), ["1001", "1002"])
+
+    def test_fetch_current_wine_catalog_degrades_a_single_lots_detail_fetch(
+            self):
+        """One lot's own detail fetch failing is its own independent
+        request -- it must not discard every OTHER lot's already-
+        parsed name/estimate/description for this run, unlike a
+        structural anomaly on the shared page itself."""
+        lot1 = _catalog_lot("142", "11001", "1001", "WINE ONE")
+        lot2 = _catalog_lot("142", "11002", "1002", "WINE TWO")
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142"),
+                       "A142-11002": _lot_detail_page("142", "1002")},
+            post_pages={"setp=1": _catalog_page([lot1]),
+                       "setp=2": _catalog_page([lot2]),
+                       "setp=3": _catalog_page([])})
+        _, lots = fetch_current_wine_catalog(session)
+        self.assertEqual(sorted(lots), ["1001", "1002"])
+        self.assertIsNone(lots["1001"]["quantity_text"])
+        self.assertEqual(lots["1002"]["quantity_text"], "12 Flaschen, OHK.")
 
     def test_fetch_current_wine_catalog_returns_empty_when_no_wine_dept(self):
         """A real, expected state -- not every auction includes wine --
@@ -836,12 +876,93 @@ class TestDobiaschofskyCapture(unittest.TestCase):
         self.assertEqual(prices, {"6": 100.0})
 
 
+class TestDobiaschofskyLotDetail(unittest.TestCase):
+    def test_fetch_lot_detail_reads_name_and_quantity(self):
+        session = FakePostSession(get_pages={
+            "A129-12550": _lot_detail_page("129", "2550", "DOM ROMANEE",
+                                           "6 Flaschen, OHK.")})
+        detail = fetch_lot_detail(session, "129", "12550")
+        self.assertEqual(detail["lot_nr"], "2550")
+        self.assertEqual(detail["name"], "DOM ROMANEE")
+        self.assertEqual(detail["quantity_text"], "6 Flaschen, OHK.")
+        self.assertEqual(detail["estimate_chf"], 100.0)
+        self.assertIsNone(detail["hammer_chf"])
+        # Confirmed real bug, fixed: the region line was read off the
+        # FIRST <br> on the page, nested inside <h2>lot_nr<br></h2>,
+        # not the one after <h1> that actually precedes it.
+        self.assertEqual(detail["region_line"], "Some Region, 1990.")
+
+    def test_fetch_lot_detail_returns_none_for_a_nonexistent_lot(self):
+        """Confirmed live: probing just past a department's own
+        documented range doesn't 404 -- it falls back to a generic
+        search page with no DIV7111left block at all."""
+        session = FakePostSession(get_pages={
+            "A129-19999": "<html><body>no DIV7111left here</body></html>"})
+        self.assertIsNone(fetch_lot_detail(session, "129", "19999"))
+
+    def test_fetch_lot_detail_raises_when_the_page_is_unreadable(self):
+        session = FakePostSession(get_pages={})
+        with self.assertRaisesRegex(RuntimeError, "never returned a "):
+            fetch_lot_detail(session, "129", "12550")
+
+    def test_fetch_lot_detail_raises_when_the_auction_marker_is_missing(
+            self):
+        """Confirmed live: every real lot page carries its own
+        auction's /abblot/A<n>/ image path -- its absence means the
+        page doesn't actually belong to the requested auction, even
+        though a DIV7111left block is present."""
+        page = _lot_detail_page("129", "2550").replace("/abblot/A129/", "")
+        session = FakePostSession(get_pages={"A129-12550": page})
+        with self.assertRaisesRegex(RuntimeError, "image-path marker"):
+            fetch_lot_detail(session, "129", "12550")
+
+    def test_fetch_lot_detail_finds_quantity_past_extra_region_text(self):
+        """A-128's own format quirk: the bottle-count paragraph has
+        extra region/classification text prepended on the same line
+        (e.g. "AC/MC Moulis en Medoc. 12 Fl. OHK.") -- the regex must
+        still find it rather than assuming the paragraph is only ever
+        the bare count."""
+        session = FakePostSession(get_pages={
+            "A128-13271": _lot_detail_page(
+                "128", "3271", "WEIN",
+                "AC/MC Moulis en Medoc. 12 Fl. OHK.")})
+        detail = fetch_lot_detail(session, "128", "13271")
+        self.assertEqual(detail["quantity_text"],
+                         "AC/MC Moulis en Medoc. 12 Fl. OHK.")
+
+    def test_fetch_lot_detail_strips_the_price_table_text_from_the_last_p(
+            self):
+        """Confirmed live: when the bottle-count paragraph is the last
+        <p>, the site's own malformed markup makes the price table a
+        DESCENDANT of that same <p> -- get_text() would otherwise glue
+        "Schätzung CHF ... Zuschlag CHF ..." onto the condition text."""
+        page = (
+            '<img src="/abblot/A129/x.jpg">'
+            '<div class="DIV7111left"><h2>2524<br></h2>'
+            '<h1>DRC</h1><br>Romanee-Conti, 1986.'
+            '<p>1 Flasche. OHK.&nbsp;<br>'
+            '<table><tr><td>Schätzung</td><td>CHF </td>'
+            '<td style="text-align:right">6\'000</td></tr>'
+            '<tr><td style="color:#004e6c">Zuschlag</td>'
+            '<td style="color:#004e6c">CHF</td>'
+            '<td style="color:#004e6c;text-align:right">10\'000</td></tr>'
+            '</table></p></div>')
+        session = FakePostSession(get_pages={"A129-12524": page})
+        detail = fetch_lot_detail(session, "129", "12524")
+        self.assertEqual(detail["quantity_text"], "1 Flasche. OHK.")
+        self.assertEqual(detail["estimate_chf"], 6000.0)
+        self.assertEqual(detail["hammer_chf"], 10000.0)
+
+
 class TestDobiaschofsky(unittest.TestCase):
     def test_fetch_extracts_lots(self):
         f = DobiaschofskyFetcher()
         ref = AuctionRef("dobiaschofsky", "wein",
                          url="https://www.dobiaschofsky.com/d346.html")
-        result = f.fetch(FakeSession({"d346.html": DOBIAS_PAGE}), ref)
+        result = f.fetch(FakeSession({
+            "d346.html": DOBIAS_PAGE,
+            "A129-12550": _lot_detail_page("129", "2550"),
+        }), ref)
         self.assertEqual(result.data["auction"]["id"], "wein")
         lot = result.data["lots"][0]
         self.assertEqual(lot["lot_nr"], "12550")
@@ -849,6 +970,7 @@ class TestDobiaschofsky(unittest.TestCase):
         self.assertEqual(lot["vintage"], "1986")
         self.assertEqual(lot["hammer_chf"], 10000.0)
         self.assertEqual(lot["description"], "A129 | Romanee Conti, Grand Cru")
+        self.assertEqual(lot["quantity_text"], "12 Flaschen, OHK.")
 
     def test_fetch_sets_the_declared_charset_before_decoding(self):
         """Confirmed live (2026-12-09): the page declares iso-8859-1 in
@@ -860,9 +982,12 @@ class TestDobiaschofsky(unittest.TestCase):
         f = DobiaschofskyFetcher()
         ref = AuctionRef("dobiaschofsky", "wein",
                          url="https://www.dobiaschofsky.com/d346.html")
-        session = FakeSession({"d346.html": DOBIAS_PAGE})
+        session = FakeSession({
+            "d346.html": DOBIAS_PAGE,
+            "A129-12550": _lot_detail_page("129", "2550"),
+        })
         f.fetch(session, ref)
-        self.assertEqual(session.responses[-1].encoding, "iso-8859-1")
+        self.assertEqual(session.responses[0].encoding, "iso-8859-1")
 
     @_patched_dobias_sleep
     def test_fetch_raises_when_the_page_is_unreadable(self, _mock_sleep):

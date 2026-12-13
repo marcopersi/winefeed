@@ -11,9 +11,11 @@ from run_dobiaschofsky_capture import (  # noqa: E402
     _finalize, _merge_catalog, _warn_on_skipped_auctions)
 
 LOT_1001 = {"name": "CHATEAU TEST", "vintage": "1997",
-           "estimate_chf": 250.0, "description": "Pessac, 1997."}
+           "estimate_chf": 250.0, "description": "Pessac, 1997.",
+           "quantity_text": "12 Flaschen, OHK."}
 LOT_9999 = {"name": "NEVER SOLD", "vintage": None,
-           "estimate_chf": 10.0, "description": None}
+           "estimate_chf": 10.0, "description": None,
+           "quantity_text": None}
 
 
 class MergeCatalogTest(unittest.TestCase):
@@ -35,6 +37,24 @@ class MergeCatalogTest(unittest.TestCase):
         merged = _merge_catalog(
             {"1001": LOT_1001, "1002": LOT_9999}, {"1001": LOT_1001})
         self.assertEqual(sorted(merged), ["1001", "1002"])
+
+    def test_a_degraded_quantity_text_does_not_erase_an_earlier_one(self):
+        """quantity_text is sourced from its own per-lot detail fetch,
+        independent of (and more failure-prone than) the rest of the
+        catalog page -- a transient failure on a LATER run degrades it
+        to None (see fetch_current_wine_catalog), which must not
+        overwrite a value this same lot already had from an earlier,
+        successful run."""
+        existing = {"1001": dict(LOT_1001, quantity_text="12 Flaschen.")}
+        fresh = {"1001": dict(LOT_1001, quantity_text=None)}
+        merged = _merge_catalog(existing, fresh)
+        self.assertEqual(merged["1001"]["quantity_text"], "12 Flaschen.")
+
+    def test_a_fresh_quantity_text_is_not_overridden_by_an_old_one(self):
+        existing = {"1001": dict(LOT_1001, quantity_text=None)}
+        fresh = {"1001": dict(LOT_1001, quantity_text="6 Flaschen.")}
+        merged = _merge_catalog(existing, fresh)
+        self.assertEqual(merged["1001"]["quantity_text"], "6 Flaschen.")
 
 
 class WarnOnSkippedAuctionsTest(unittest.TestCase):
