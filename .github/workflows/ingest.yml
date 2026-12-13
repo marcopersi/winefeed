@@ -16,6 +16,14 @@
 # date (ingest_manifest.json's idealwine.last_sold_at) instead, archiving
 # new adjudications as JSON rather than appending to the live DB (which
 # only exists on the local Samsung disk, unreachable from here).
+#
+# dobiaschofsky's real per-auction wine results ALSO run via their own
+# step below (run_dobiaschofsky_capture.py), alongside (not instead of)
+# the standard run_ingest.py step's existing highlights-page fetcher for
+# the same provider: neither the Katalog (name+estimate, only for
+# whichever auction is currently live) nor the Ergebnisliste (final
+# price, no name) is complete alone, so this joins them across runs --
+# see ingest/fetchers/dobiaschofsky.py's module docstring.
 name: Ingest
 
 on:
@@ -115,6 +123,18 @@ jobs:
           ARCHIVE_PATH: ${{ runner.temp }}/archive
           MANIFEST_PATH: ${{ github.workspace }}/data/ingest_manifest.json
         run: python data/run_idealwine_delta.py
+
+      - name: Capture Dobiaschofsky wine catalog
+        # Same reasoning and gating as "Fetch iDealwine cote delta" above:
+        # its own provider/manifest key (dobiaschofsky._pending_catalog),
+        # no dependency on the other providers' success, and must never
+        # run against a download that itself genuinely failed.
+        if: always() && steps.download_archive.outcome != 'failure'
+        continue-on-error: true
+        env:
+          ARCHIVE_PATH: ${{ runner.temp }}/archive
+          MANIFEST_PATH: ${{ github.workspace }}/data/ingest_manifest.json
+        run: python data/run_dobiaschofsky_capture.py
 
       - name: Upload archive
         id: upload_archive

@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from ingest.fetchers.beschcannes import BeschCannesFetcher, _vintage
-from ingest.fetchers.dobiaschofsky import DobiaschofskyFetcher
+from ingest.fetchers.dobiaschofsky import (
+    DobiaschofskyFetcher, fetch_current_wine_catalog, fetch_results,
+    resolve_current_auction_id, resolve_results_index)
 from ingest.models import AuctionRef
 
 
@@ -544,6 +546,191 @@ class TestBeschCannesVintage(unittest.TestCase):
                 "------------------ 1 Bouteille POMMARD Année : 2020 "
                 "Appellation : Domaine X")
         self.assertIsNone(_vintage(text))
+
+
+def _kat_select(selected=True, has_wine_option=True):
+    wine_option = (f'<option VALUE="415"{" SELECTED" if selected else ""}>'
+                  'Wein\n' if has_wine_option else "")
+    return (f'<select NAME="kat" ID="kat">\n'
+            f'<option VALUE="700">Schmuck\n{wine_option}</select>')
+
+
+def _catalog_lot(auction_id, slug_id, lot_nr, name, extra=None):
+    extra = extra or {}
+    description = extra.get("description", "")
+    estimate_chf = extra.get("estimate_chf")
+    zuschlag_chf = extra.get("zuschlag_chf")
+    estimate_row = (
+        f'<tr><td>Schätzung</td><td>CHF </td>'
+        f'<td style="text-align:right">{estimate_chf}</td></tr>'
+        if estimate_chf is not None else "")
+    zuschlag_row = (
+        f'<tr><td style="color:#004e6c">Zuschlag</td>'
+        f'<td style="color:#004e6c">CHF</td>'
+        f'<td style="color:#004e6c;text-align:right">{zuschlag_chf}</td>'
+        f'</tr>' if zuschlag_chf is not None else "")
+    return (
+        f'<li><form method=POST '
+        f'action="/d147-A{auction_id}-{slug_id}-{name.replace(" ", "-")}'
+        f'.html" name="no{slug_id}">'
+        f'<input type="hidden" name="no" value="1"></form>'
+        f'<div><h4>{lot_nr}</h4><h3>{name}</h3>'
+        f'{f"<p>{description}</p>" if description else ""}</div>'
+        f'<div><table>{estimate_row}{zuschlag_row}</table></div></li>')
+
+
+def _catalog_page(lots_html, selected=True, has_wine_option=True):
+    return (f'<html><body>{_kat_select(selected, has_wine_option)}'
+            f'<div class="DIVcontent">{"".join(lots_html)}</div>'
+            f'</body></html>')
+
+
+def _unfiltered_catalog_page(auction_id):
+    return (f'<form method=POST action="/d147-A{auction_id}-10001-'
+            f'DIAMANT.html" name="no10001"></form>'
+            f'<h4>1</h4><h3>DIAMANT</h3>')
+
+
+def _results_page(auction_id, entries, vorlaeufig=False, nav=()):
+    nav_html = "".join(
+        f'<a href="/d112.html?auktion={idx}#erg{aid}">x</a>'
+        for idx, aid in nav)
+    rows = "".join(
+        f'<li><span class="lot lotbg">{lot}</span>'
+        f'<span class="wert lotbg">&nbsp;&nbsp;{price}</span></li>'
+        for lot, price in entries)
+    vorl_text = ("Vorläufige Ergebnisliste, ohne Gewähr</p><p>"
+                if vorlaeufig else "")
+    return (f'{nav_html}<div class="DIV7132right">'
+            f'<A NAME="erg{auction_id}"></a>'
+            f'<h4></h4>{vorl_text}<div><ul>{rows}</ul></div></div>')
+
+
+class FakePostSession:
+    """Like the module's own FakeSession, but also answers POST (the
+    Katalog department filter is POST-only -- see
+    ``_post_retrying``)."""
+    def __init__(self, get_pages=None, post_pages=None):
+        self._get_pages = get_pages or {}
+        self._post_pages = post_pages or {}
+
+    def get(self, url, timeout=None):  # pylint: disable=unused-argument
+        for key, text in self._get_pages.items():
+            if key in url:
+                return FakeResponse(text)
+        return FakeResponse("", status_code=404)
+
+    def post(self, url, data=None, timeout=None):  # pylint: disable=unused-argument
+        for key, text in self._post_pages.items():
+            if key in url:
+                return FakeResponse(text)
+        return FakeResponse("", status_code=404)
+
+
+class TestDobiaschofskyCapture(unittest.TestCase):
+    def test_resolve_current_auction_id(self):
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142")})
+        self.assertEqual(resolve_current_auction_id(session), "142")
+
+    @_patched_dobias_sleep
+    def test_resolve_current_auction_id_raises_with_no_lot_link(
+            self, _mock_sleep):
+        session = FakePostSession(get_pages={"d147.html": "<html></html>"})
+        with self.assertRaisesRegex(RuntimeError, "no auction lot link"):
+            resolve_current_auction_id(session)
+
+    def test_fetch_current_wine_catalog_joins_lot_number_not_slug_id(self):
+        """Confirmed live (2026-12-13): the join key for
+        fetch_results()'s Ergebnisliste is the catalog's own DISPLAYED
+        <h4> lot number ("1001"), not the internal slug id embedded in
+        the detail-page URL ("11001") -- this must be what gets used as
+        the dict key, not the slug id."""
+        lot = _catalog_lot("142", "11001", "1001", "CHATEAU TEST",
+                           {"description": "Pessac, 1997.",
+                            "estimate_chf": "250"})
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142")},
+            post_pages={"setp=1": _catalog_page([lot]),
+                       "setp=2": _catalog_page([])})
+        auction_id, lots = fetch_current_wine_catalog(session)
+        self.assertEqual(auction_id, "142")
+        self.assertEqual(list(lots.keys()), ["1001"])
+        self.assertEqual(lots["1001"]["name"], "CHATEAU TEST")
+        self.assertEqual(lots["1001"]["vintage"], "1997")
+        self.assertEqual(lots["1001"]["estimate_chf"], 250.0)
+
+    def test_fetch_current_wine_catalog_paginates_until_empty(self):
+        lot1 = _catalog_lot("142", "11001", "1001", "WINE ONE")
+        lot2 = _catalog_lot("142", "11002", "1002", "WINE TWO")
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142")},
+            post_pages={"setp=1": _catalog_page([lot1]),
+                       "setp=2": _catalog_page([lot2]),
+                       "setp=3": _catalog_page([])})
+        _, lots = fetch_current_wine_catalog(session)
+        self.assertEqual(sorted(lots), ["1001", "1002"])
+
+    def test_fetch_current_wine_catalog_returns_empty_when_no_wine_dept(self):
+        """A real, expected state -- not every auction includes wine --
+        must be a legitimate empty result, not an error."""
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142")},
+            post_pages={"setp=1": _catalog_page(
+                [], has_wine_option=False)})
+        auction_id, lots = fetch_current_wine_catalog(session)
+        self.assertEqual(auction_id, "142")
+        self.assertEqual(lots, {})
+
+    def test_fetch_current_wine_catalog_raises_when_filter_did_not_take(
+            self):
+        """Confirmed live: a plain GET with ?kat=415 is silently ignored
+        and returns the default unfiltered page -- if the department
+        option exists but isn't SELECTED in the response, the filter
+        failed and must not be trusted to have scoped the lots to wine
+        at all."""
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142")},
+            post_pages={"setp=1": _catalog_page([], selected=False)})
+        with self.assertRaisesRegex(RuntimeError, "did not take"):
+            fetch_current_wine_catalog(session)
+
+    def test_resolve_results_index_maps_a_number_to_the_nav_position(self):
+        session = FakePostSession(get_pages={
+            "d112.html": _results_page(
+                "142", [], nav=[("2", "142"), ("3", "141")])})
+        self.assertEqual(resolve_results_index(session, "141"), "3")
+
+    def test_resolve_results_index_returns_none_for_an_unknown_auction(
+            self):
+        session = FakePostSession(get_pages={
+            "d112.html": _results_page("142", [], nav=[("2", "142")])})
+        self.assertIsNone(resolve_results_index(session, "999"))
+
+    def test_fetch_results_reports_not_final_while_vorlaeufig(self):
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "142", [("1001", "100")], vorlaeufig=True,
+                nav=[("2", "142")])})
+        is_final, prices = fetch_results(session, "142")
+        self.assertFalse(is_final)
+        self.assertEqual(prices["1001"], 100.0)
+
+    def test_fetch_results_reports_final_once_vorlaeufig_is_gone(self):
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page(
+                "141", [("1001", "700")], vorlaeufig=False,
+                nav=[("3", "141")])})
+        is_final, prices = fetch_results(session, "141")
+        self.assertTrue(is_final)
+        self.assertEqual(prices["1001"], 700.0)
+
+    def test_fetch_results_raises_when_auction_has_no_entry_at_all(self):
+        session = FakePostSession(get_pages={
+            "/d112.html": _results_page("142", [], nav=[("2", "142")])})
+        with self.assertRaisesRegex(RuntimeError, "no Ergebnisliste "
+                                                    "entry"):
+            fetch_results(session, "999")
 
 
 class TestDobiaschofsky(unittest.TestCase):

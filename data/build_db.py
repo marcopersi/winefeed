@@ -3957,17 +3957,43 @@ def load_weinboerse_legacy(b, limit):
             break
 
 
+_DOBIASCHOFSKY_HIGHLIGHT_REF = re.compile(r"^(A\d+) \| ")
+
+
 def load_dobiaschofsky(b, limit):
+    """``auktion-wein.json`` (the old, still-running highlights fetcher --
+    see ``ingest/fetchers/dobiaschofsky.py``) and ``auktion-A<n>.json``
+    (the real per-auction capture pipeline, ``data/
+    run_dobiaschofsky_capture.py``) can both cover the same real auction
+    once the latter catches up to an auction the former already showcased
+    -- each highlight lot's own description is prefixed with its auction
+    ref (e.g. "A129 | ...", from the highlights fetcher's own
+    ``_description()``) specifically so this can be told apart: a
+    highlight lot is dropped, not the whole file, whenever its own
+    "A<n>" already has a dedicated, more complete archive file -- a
+    highlight for an auction NOT yet (or never) captured that way is
+    still the only data this DB will ever have for it, and must stay.
+    """
+    files = list(_json_files("Dobiaschofsky", "**/auktion-*.json"))
+    captured_auctions = {
+        m.group(1) for f in files
+        if (m := re.search(r"auktion-(A\d+)\.json$", f))}
     n = 0
-    for f in _json_files("Dobiaschofsky", "**/auktion-*.json"):
+    for f in files:
         d = load_json(f)
         b.set_source(f)
         a = d.get("auction", {})
         aid = str(a.get("id"))
+        is_highlights = aid == "wein"
         a_id = b.add_auction(
             "dobiaschofsky", aid, a.get("name"), parse_date(a.get("date")),
             "CHF", "HAMMER")
         for lot in d.get("lots", []):
+            description = lot.get("description")
+            if is_highlights and description:
+                ref_match = _DOBIASCHOFSKY_HIGHLIGHT_REF.match(description)
+                if ref_match and ref_match.group(1) in captured_auctions:
+                    continue
             b.add_lot(a_id, {
                 "lot_no": str(lot.get("lot_nr")),
                 "wine": lot.get("name"),
@@ -3976,7 +4002,7 @@ def load_dobiaschofsky(b, limit):
                 "estimate_high": to_float(lot.get("estimate_chf")),
                 "hammer_price": to_float(lot.get("hammer_chf")),
                 "price_basis": "HAMMER", "currency": "CHF",
-                "description": lot.get("description"),
+                "description": description,
             })
         n += 1
         if limit and n >= limit:
