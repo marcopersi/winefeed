@@ -958,6 +958,21 @@ class TestDobiaschofskyLotDetail(unittest.TestCase):
         detail = fetch_lot_detail(session, "141", "11597")
         self.assertEqual(detail["sale_date"], "06.05.2026")
 
+    def test_fetch_lot_detail_ignores_a_sale_date_naming_another_auction(
+            self):
+        """The sale-date sentence is the only place on the page that
+        names both a date and an auction id together -- cross-checked
+        against auction_id rather than trusted blindly, in case this
+        exact page ever carries a sale-date sentence for some other
+        lot's auction (the site's own markup has already shown several
+        unrelated surprises elsewhere on this same page shape)."""
+        page = _lot_detail_page(
+            "141", "1597", "DOM ROMANEE", "6 Flaschen, OHK.",
+            sale_date="06.05.2026").replace("A-141", "A-999")
+        session = FakePostSession(get_pages={"A141-11597": page})
+        detail = fetch_lot_detail(session, "141", "11597")
+        self.assertIsNone(detail["sale_date"])
+
     def test_fetch_lot_detail_returns_none_for_a_nonexistent_lot(self):
         """Confirmed live: probing just past a department's own
         documented range doesn't 404 -- it falls back to a generic

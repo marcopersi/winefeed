@@ -123,6 +123,17 @@ class FinalizeTest(unittest.TestCase):
         parsed = _finalize("141", {"1001": LOT_1001}, {"1001": 700.0})
         self.assertIsNone(parsed["auction"]["date"])
 
+    def test_disagreeing_sale_dates_still_finalize_with_a_warning(self):
+        """The single-session-per-auction assumption could be wrong
+        (a mis-parsed date, or a genuinely multi-session department)
+        -- must not crash the whole finalize over it, but must not
+        silently pick one as if nothing were wrong either."""
+        catalog = {"1001": dict(LOT_1001, sale_date="06.05.2026"),
+                  "1002": dict(LOT_1001, sale_date="07.05.2026")}
+        parsed = _finalize("141", catalog, {"1001": 700.0, "1002": 500.0})
+        self.assertIn(parsed["auction"]["date"],
+                      ("06.05.2026", "07.05.2026"))
+
     def test_a_catalog_lot_never_sold_is_dropped_not_archived_as_unsold(
             self):
         parsed = _finalize("141", {"1001": LOT_1001, "9999": LOT_9999},

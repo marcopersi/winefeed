@@ -156,8 +156,16 @@ def _finalize(pending_id, catalog, prices):
     # detail-page fetch failed or hadn't happened yet when captured;
     # degrades to None like every other provider with no date, not an
     # error on its own.
-    date = next((data["sale_date"] for data in catalog.values()
-                 if data.get("sale_date")), None)
+    sale_dates = {data["sale_date"] for data in catalog.values()
+                 if data.get("sale_date")}
+    if len(sale_dates) > 1:
+        print(f"##[warning] dobiaschofsky: A{pending_id}'s own wine lots "
+              f"carry more than one sale date ({sorted(sale_dates)}) -- "
+              "the single-session-per-auction assumption is wrong for "
+              "this auction; investigate before trusting the single "
+              "date picked below for downstream FX/date-dependent "
+              "columns", flush=True)
+    date = next(iter(sale_dates), None)
     if date is None:
         print(f"##[warning] dobiaschofsky: A{pending_id} finalized with "
               "no sale date on any of its own wine lots -- investigate "

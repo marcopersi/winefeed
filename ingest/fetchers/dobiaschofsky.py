@@ -293,12 +293,14 @@ def fetch_lot_detail(session, auction_id, internal_id):
     no "DIV7111left" block) -- a legitimate state (e.g. probing just
     past a department's own documented range), not an error.
 
-    Today's two callers only ever consume ``quantity_text`` (plus
-    ``lot_nr`` for a sanity check) -- ``region_line``/``estimate_chf``/
-    ``hammer_chf`` are parsed and returned anyway because this same
-    one-page-per-lot fetch is the planned data source for the
-    historical backfill (A-100..A-141), which needs all of them
-    together; deliberately not stripped down to only what's used yet.
+    Today's two callers only ever consume ``quantity_text`` and
+    ``sale_date`` (plus ``lot_nr`` for a sanity check) --
+    ``region_line``/``estimate_chf``/``hammer_chf`` are parsed and
+    returned anyway because this same one-page-per-lot fetch is the
+    data source for the historical backfill
+    (``run_dobiaschofsky_historical_backfill.py``, A-128..A-141),
+    which needs all of them together; deliberately not stripped down
+    to only what today's two live-pipeline callers use.
     """
     url = f"{BASE_URL}/d147-A{auction_id}-{internal_id}.html"
     resp = _get_retrying(session, url)
@@ -368,8 +370,19 @@ def fetch_lot_detail(session, auction_id, internal_id):
     # own sale date, not a whole-auction-closed marker, and it can
     # differ by lot within the same multi-day auction (confirmed: an
     # art lot sold Thursday, a wine lot from the same auction sold
-    # Wednesday).
-    date_match = re.search(r"am (\d{2}\.\d{2}\.\d{4}) versteigert", text)
+    # Wednesday). Scoped to its own DIV71112sp block (a SIBLING of
+    # ``left``, not a descendant -- it sits outside DIV7111left
+    # entirely) rather than the whole raw page text, and its own
+    # "A-<n>" segment is cross-checked against auction_id rather than
+    # trusted blindly: this sentence is the only place on the page
+    # that names BOTH a date and an auction id together, so verifying
+    # it names THIS auction is a free, real check against a sale-date
+    # sentence that -- however unlikely -- belongs to some other lot.
+    date_div = soup.find("div", class_="DIV71112sp")
+    date_match = re.search(
+        rf"auf der Auktion A-{re.escape(auction_id)} .* am "
+        r"(\d{2}\.\d{2}\.\d{4}) versteigert",
+        date_div.get_text(" ", strip=True)) if date_div else None
     sale_date = date_match.group(1) if date_match else None
     return {
         "lot_nr": lot_nr,
