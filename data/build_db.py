@@ -535,8 +535,12 @@ def parse_dl(v):
     # every Double Magnum silently resolves to 15.0 (1.5L) instead of
     # 30.0 -- a silent 2x error. Checked before the generic check, not
     # instead of it, since a bare "3l" still needs its own branch for
-    # text that doesn't also say "magnum".
-    if "double magnum" in s or "3l" in s or "3000ml" in s:
+    # text that doesn't also say "magnum". The SAME silent 2x error
+    # recurred under dobiaschofsky's own German spelling (confirmed
+    # live, A-133 lot 1940/A-141 lot 1616: "Doppel-Magnumflasche") --
+    # "double magnum" alone didn't catch it.
+    if ("double magnum" in s or "doppel-magnum" in s or "doppelmagnum" in s
+            or "3l" in s or "3000ml" in s):
         return 30.0
     # Senior-review finding: "jeroboam" used to be bundled into the
     # branch above, unconditionally resolving to the Champagne (3l)
@@ -3960,8 +3964,8 @@ def load_weinboerse_legacy(b, limit):
 _DOBIASCHOFSKY_HIGHLIGHT_REF = re.compile(r"^(A\d+) \| ")
 
 
-_DOBIASCHOFSKY_QTY_RE = re.compile(r"(\d+)\s*\w*(?:flaschen?|fl\.)",
-                                   re.IGNORECASE)
+_DOBIASCHOFSKY_QTY_RE = re.compile(
+    r"(\d+)\s*(?:[^\W\d_]|-)*(?:flaschen?|fl\.)", re.IGNORECASE)
 _DOBIASCHOFSKY_COMMA_SIZE_RE = re.compile(r"(\d+),(\d+)(\s*(?:ml|cl|l)\b)",
                                           re.IGNORECASE)
 
@@ -3975,9 +3979,12 @@ def _dobiaschofsky_quantity(quantity_text):
     Bordeaux classification prefix elsewhere ("2ème Cru Classé, ...")
     would contain its own unrelated leading digit. A bottle-size word
     may also compound directly onto "flasche(n)" with no space
-    (confirmed live, A-141 lot 1598: "1 Magnumflasche.") -- the \\w*
-    between the digit and "flasche(n)" allows that without opening the
-    door to an unrelated digit several words away."""
+    (confirmed live, A-141 lot 1598: "1 Magnumflasche.") or hyphenate
+    on as two words (confirmed live, A-133 lot 1940, A-141 lot 1616:
+    "1 Doppel-Magnumflasche.") -- the (?:[^\\W\\d_]|-)* between the
+    digit and "flasche(n)" allows both (a letter/hyphen run) without
+    ever matching a digit itself, so it can't be mistaken for part of
+    the count the way a bare [\\w-]* (which includes digits) could."""
     if not quantity_text:
         return None
     m = _DOBIASCHOFSKY_QTY_RE.search(quantity_text)
@@ -4036,14 +4043,27 @@ def load_dobiaschofsky(b, limit):
                 if ref_match and ref_match.group(1) in captured_auctions:
                     continue
             quantity_text = lot.get("quantity_text")
+            hammer_chf = lot.get("hammer_chf")
+            sold = hammer_chf is not None
+            # Review finding: both capture pipelines now intentionally
+            # archive a catalog lot that never sold (hammer_chf=None,
+            # see run_dobiaschofsky_capture.py's _finalize and
+            # run_dobiaschofsky_historical_backfill.py) -- price_basis
+            # must follow that, not stay hardcoded "HAMMER", or an
+            # unsold lot reads as a completed sale with an unexplained
+            # NULL price (every other loader in this file sets
+            # "UNKNOWN"/no sold flag the same way for its own unsold
+            # lots).
             b.add_lot(a_id, {
                 "lot_no": str(lot.get("lot_nr")),
                 "wine": lot.get("name"),
                 "vintage": to_int(lot.get("vintage")),
                 "estimate_low": to_float(lot.get("estimate_chf")),
                 "estimate_high": to_float(lot.get("estimate_chf")),
-                "hammer_price": to_float(lot.get("hammer_chf")),
-                "price_basis": "HAMMER", "currency": "CHF",
+                "hammer_price": to_float(hammer_chf),
+                "price_basis": "HAMMER" if sold else "UNKNOWN",
+                "currency": "CHF",
+                "sold": 1 if sold else 0,
                 "description": description,
                 "quantity": _dobiaschofsky_quantity(quantity_text),
                 "bottle_size_dl": _dobiaschofsky_bottle_size_dl(

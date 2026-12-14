@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
 """Dobiaschofsky historical backfill: A-128..A-141, the only auctions
-that ever had a wine department (confirmed: wine did not exist as a
-category before A-128 -- its own catalog PDF literally labels it "Wein
-1", and the two earlier auctions directly checked, A-118 and A-127,
-have no "Wein" line at all in their own "AUKTIONS-EINTEILUNG" schedule
-page; every PDF catalog found for A-100..A-127 was HEAD-swept and none
-carries one either).
+confirmed to have had a wine department. NOTE: A-128's own catalog PDF
+labels its cover page "Wein 1" -- this is NOT "the first ever wine
+auction" (A-127's own Schmuck PDF cover page says "Schweizer Kunst 1"
+in the exact same spot; it is a generic per-department numbering
+placeholder in this site's PDF template, not a historical claim).
+What IS confirmed, each by directly reading its own "AUKTIONS-
+EINTEILUNG"/"AUKTIONS EINTEILUNG" schedule page (present in every
+department PDF for an auction, not just a dedicated Wein one): every
+one of A-112..A-127 (every auction in that range with ANY PDF catalog
+at all) has NO wine line in its own schedule. A-100..A-111 have NO PDF
+catalog of any kind (confirmed via HEAD probes against every known
+filename pattern) -- their absence of a wine department is INFERRED
+from the unbroken A-112..A-127 pattern immediately preceding A-128,
+not directly confirmed the way A-112..A-141 are. If that inference is
+ever wrong, the live detail-page permanence (see
+``fetch_lot_detail``'s docstring) means it stays recoverable.
 
 Unlike the live capture-while-open/finalize-once-closed pipeline
 (``run_dobiaschofsky_capture.py``), every one of these 14 auctions is
@@ -53,6 +63,7 @@ Usage:
 """
 import argparse
 import os
+import re
 import sys
 import time
 
@@ -99,13 +110,24 @@ RANGES = {
 }
 
 
+_TRAILING_VINTAGE_RE = re.compile(r"\s*(?:19|20)\d{2}\.?\s*$")
+
+
 def _lot_from_detail(detail, hammer_chf):
     name = detail["name"]
     description = detail["region_line"]
     if name == "WEIN":
         # A-128's own quirk (see module docstring): the real name only
-        # exists inside region_line, glued to its vintage.
-        name = description
+        # exists inside region_line, glued to its own vintage with no
+        # separator (e.g. "Château Monbrison 2002.") -- confirmed real
+        # on all 37 of this auction's lots (36 of 37 have a trailing
+        # vintage to strip; the one that doesn't, "Mixed Lot.", has no
+        # vintage at all, so the regex correctly leaves it untouched).
+        # Stripped here rather than left in: it's already captured in
+        # its own ``vintage`` field below, so keeping it in the name
+        # too is only ever redundant, and every OTHER auction's own
+        # name (its real ``<h1>``) never carries one.
+        name = _TRAILING_VINTAGE_RE.sub("", description)
     return {
         "lot_nr": detail["lot_nr"],
         "name": name,

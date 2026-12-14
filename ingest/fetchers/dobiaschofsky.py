@@ -346,15 +346,24 @@ def fetch_lot_detail(session, auction_id, internal_id):
     # rather than risk it being mistaken for part of the condition text.
     paragraphs = [p.get_text(" ", strip=True).split("Schätzung")[0].strip()
                   for p in left.find_all("p")]
-    # \w* between the digit and "flasche(n)"/"fl." -- confirmed real,
-    # not hypothetical (A-141 lot 1598): a bottle-size word compounds
-    # directly onto it with no space ("1 Magnumflasche."), which the
-    # plain "Flaschen?" alternative alone would silently miss entirely
-    # (not even falling back to a WRONG number -- quantity_text itself
-    # would end up None for a lot that plainly has one).
+    # A letter/hyphen run between the digit and "flasche(n)"/"fl." --
+    # confirmed real, not hypothetical (A-141 lot 1598): a bottle-size
+    # word compounds directly onto it with no space ("1
+    # Magnumflasche."), which the plain "Flaschen?" alternative alone
+    # would silently miss entirely (not even falling back to a WRONG
+    # number -- quantity_text itself would end up None for a lot that
+    # plainly has one). Also confirmed real (A-133 lot 1940, A-141 lot
+    # 1616): a two-word bottle size hyphenates onto it instead ("1
+    # Doppel-Magnumflasche."/"1 Doppel-Magnumflasche, OHK."). Review
+    # finding: an earlier version of this used [\w-]*, which (since \w
+    # includes digits) could in principle swallow a stray digit run
+    # right before the keyword -- (?:[^\W\d_]|-)* allows letters and
+    # hyphens only, never a digit, so the bottle-size word itself can
+    # never be mistaken for part of the count.
     quantity_text = next(
         (p for p in paragraphs
-         if re.search(r"\d+\s*\w*(?:[Ff]laschen?|Fl\.)", p)), None)
+         if re.search(r"\d+\s*(?:[^\W\d_]|-)*(?:[Ff]laschen?|Fl\.)", p)),
+        None)
     estimate_text = _schaetzung_chf(left)
     hammer_text = _zuschlag_chf(left)
     try:
