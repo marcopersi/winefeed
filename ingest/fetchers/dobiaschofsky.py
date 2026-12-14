@@ -219,6 +219,7 @@ def fetch_current_wine_catalog(session):
             # own docstring describes that id, since the real value is
             # already sitting right here and needs no guessing.
             quantity_text = None
+            sale_date = None
             internal_id = _lot_id(action)
             try:
                 detail = (fetch_lot_detail(session, auction_id, internal_id)
@@ -239,12 +240,20 @@ def fetch_current_wine_catalog(session):
                           "quantity is left unknown", flush=True)
                 else:
                     quantity_text = detail["quantity_text"]
+                    sale_date = detail["sale_date"]
             lots[lot_nr] = {
                 "name": name,
                 "vintage": _year_in_text(description) or _year_in_text(name),
                 "estimate_chf": estimate_chf,
                 "description": description,
                 "quantity_text": quantity_text,
+                # None until this specific lot's own session has
+                # actually happened (confirmed live: absent from the
+                # detail page before then) -- every wine lot in one
+                # auction shares the department's single scheduled
+                # session, so any one lot's date stands for the whole
+                # auction once finalized (see _finalize).
+                "sale_date": sale_date,
             }
     else:
         raise RuntimeError(
@@ -284,12 +293,14 @@ def fetch_lot_detail(session, auction_id, internal_id):
     no "DIV7111left" block) -- a legitimate state (e.g. probing just
     past a department's own documented range), not an error.
 
-    Today's two callers only ever consume ``quantity_text`` (plus
-    ``lot_nr`` for a sanity check) -- ``region_line``/``estimate_chf``/
-    ``hammer_chf`` are parsed and returned anyway because this same
-    one-page-per-lot fetch is the planned data source for the
-    historical backfill (A-100..A-141), which needs all of them
-    together; deliberately not stripped down to only what's used yet.
+    Today's two callers only ever consume ``quantity_text`` and
+    ``sale_date`` (plus ``lot_nr`` for a sanity check) --
+    ``region_line``/``estimate_chf``/``hammer_chf`` are parsed and
+    returned anyway because this same one-page-per-lot fetch is the
+    data source for the historical backfill
+    (``run_dobiaschofsky_historical_backfill.py``, A-128..A-141),
+    which needs all of them together; deliberately not stripped down
+    to only what today's two live-pipeline callers use.
     """
     url = f"{BASE_URL}/d147-A{auction_id}-{internal_id}.html"
     resp = _get_retrying(session, url)
@@ -335,9 +346,15 @@ def fetch_lot_detail(session, auction_id, internal_id):
     # rather than risk it being mistaken for part of the condition text.
     paragraphs = [p.get_text(" ", strip=True).split("Schätzung")[0].strip()
                   for p in left.find_all("p")]
+    # \w* between the digit and "flasche(n)"/"fl." -- confirmed real,
+    # not hypothetical (A-141 lot 1598): a bottle-size word compounds
+    # directly onto it with no space ("1 Magnumflasche."), which the
+    # plain "Flaschen?" alternative alone would silently miss entirely
+    # (not even falling back to a WRONG number -- quantity_text itself
+    # would end up None for a lot that plainly has one).
     quantity_text = next(
         (p for p in paragraphs
-         if re.search(r"\d+\s*(Flaschen?|Fl\.)", p)), None)
+         if re.search(r"\d+\s*\w*(?:[Ff]laschen?|Fl\.)", p)), None)
     estimate_text = _schaetzung_chf(left)
     hammer_text = _zuschlag_chf(left)
     try:
@@ -348,6 +365,25 @@ def fetch_lot_detail(session, auction_id, internal_id):
             f"dobiaschofsky/fetch_lot_detail(A{auction_id}, "
             f"{internal_id}): a price on this page isn't a number this "
             "can parse -- investigate before trusting this lot") from exc
+    # Confirmed live: present even while the lot's own auction is
+    # still the site-wide CURRENT one -- this is this specific lot's
+    # own sale date, not a whole-auction-closed marker, and it can
+    # differ by lot within the same multi-day auction (confirmed: an
+    # art lot sold Thursday, a wine lot from the same auction sold
+    # Wednesday). Scoped to its own DIV71112sp block (a SIBLING of
+    # ``left``, not a descendant -- it sits outside DIV7111left
+    # entirely) rather than the whole raw page text, and its own
+    # "A-<n>" segment is cross-checked against auction_id rather than
+    # trusted blindly: this sentence is the only place on the page
+    # that names BOTH a date and an auction id together, so verifying
+    # it names THIS auction is a free, real check against a sale-date
+    # sentence that -- however unlikely -- belongs to some other lot.
+    date_div = soup.find("div", class_="DIV71112sp")
+    date_match = re.search(
+        rf"auf der Auktion A-{re.escape(auction_id)} .* am "
+        r"(\d{2}\.\d{2}\.\d{4}) versteigert",
+        date_div.get_text(" ", strip=True)) if date_div else None
+    sale_date = date_match.group(1) if date_match else None
     return {
         "lot_nr": lot_nr,
         "name": name,
@@ -355,6 +391,7 @@ def fetch_lot_detail(session, auction_id, internal_id):
         "quantity_text": quantity_text,
         "estimate_chf": estimate_chf,
         "hammer_chf": hammer_chf,
+        "sale_date": sale_date,
     }
 
 

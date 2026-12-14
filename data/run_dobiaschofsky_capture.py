@@ -39,11 +39,14 @@ whichever auction happened to be live the first time it ever ran.
 Missed-window detection: if the currently-live auction's A-number is more
 than one past the highest A-number this script has ever tracked
 (``dobiaschofsky._highest_tracked_auction``), at least one entire auction
-went live and closed between two runs without ever being captured -- its
-catalog is gone for good once a newer one replaces it in the Katalog, the
-same kind of permanent, invisible-unless-flagged loss as
-weinauktionator's ids 23/27 (see ``ingest/registry.py``'s
-``sequence_gaps`` docstring).
+went live and closed between two runs without this script ever capturing
+it live -- NOT permanently lost the way weinauktionator's ids 23/27 are
+(see ``ingest/registry.py``'s ``sequence_gaps`` docstring): every lot
+detail page (``fetch_lot_detail``) stays reachable long after an auction
+closes, so a skipped auction can still be backfilled later once its wine
+lot-number range is known (e.g. from its own "AUKTIONS-EINTEILUNG"
+schedule page). The warning below just flags that this script's own
+capture-while-open path didn't do it automatically.
 
 Usage:
     python3 run_dobiaschofsky_capture.py [--dry-run]
@@ -89,11 +92,12 @@ def _merge_catalog(existing, fresh):
     partial page, a markup hiccup).
 
     For a lot_nr present in both, ``fresh`` otherwise wins outright --
-    except its own ``quantity_text``, sourced from a per-lot detail
-    fetch independent of (and more failure-prone than) the rest of the
-    catalog page: a transient failure there degrades it to None (see
-    fetch_current_wine_catalog), which must not overwrite a value
-    this same lot already had from an earlier, successful run."""
+    except its own ``quantity_text`` and ``sale_date``, both sourced
+    from a per-lot detail fetch independent of (and more failure-prone
+    than) the rest of the catalog page: a transient failure, or simply
+    this lot's own session not having happened yet, degrades either to
+    None (see fetch_current_wine_catalog), which must not overwrite a
+    value this same lot already had from an earlier, successful run."""
     if len(fresh) < len(existing):
         print(f"##[warning] dobiaschofsky: freshly observed catalog has "
               f"fewer lots ({len(fresh)}) than the one already pending "
@@ -101,10 +105,14 @@ def _merge_catalog(existing, fresh):
               flush=True)
     merged = {**existing, **fresh}
     for lot_nr, data in fresh.items():
-        if data.get("quantity_text") is None and lot_nr in existing:
-            prior_qty = existing[lot_nr].get("quantity_text")
-            if prior_qty is not None:
-                merged[lot_nr] = {**data, "quantity_text": prior_qty}
+        if lot_nr not in existing:
+            continue
+        patch = {}
+        for field in ("quantity_text", "sale_date"):
+            if data.get(field) is None and existing[lot_nr].get(field):
+                patch[field] = existing[lot_nr][field]
+        if patch:
+            merged[lot_nr] = {**data, **patch}
     return merged
 
 
@@ -115,9 +123,10 @@ def _warn_on_skipped_auctions(provider_entry, current_auction_id):
         skipped = list(range(highest + 1, current))
         print(f"##[warning] dobiaschofsky: {len(skipped)} auction(s) "
               f"(A{skipped[0]}..A{skipped[-1]}) went live and closed "
-              "without ever being captured -- their wine catalog is "
-              "permanently unrecoverable, investigate the run cadence",
-              flush=True)
+              "without this script ever capturing them live -- not "
+              "permanently lost (their lot detail pages stay reachable; "
+              "backfillable once their wine lot-number range is known), "
+              "but investigate the run cadence", flush=True)
     provider_entry[_HIGHEST_KEY] = max(highest or 0, current)
 
 
@@ -140,7 +149,29 @@ def _finalize(pending_id, catalog, prices):
               "certainly a lot-number join bug, not a real empty sale; "
               "investigate before trusting this", flush=True)
         return None
-    return {"auction": {"id": f"A{pending_id}", "name": None, "date": None},
+    # Every wine lot in one auction shares the department's single
+    # scheduled session (confirmed live via the schedule page: always
+    # one "Ab HH.MM Uhr Nr. lo - hi Wein" block) -- any one lot's own
+    # sale_date stands for the whole auction. None if every lot's own
+    # detail-page fetch failed or hadn't happened yet when captured;
+    # degrades to None like every other provider with no date, not an
+    # error on its own.
+    sale_dates = {data["sale_date"] for data in catalog.values()
+                 if data.get("sale_date")}
+    if len(sale_dates) > 1:
+        print(f"##[warning] dobiaschofsky: A{pending_id}'s own wine lots "
+              f"carry more than one sale date ({sorted(sale_dates)}) -- "
+              "the single-session-per-auction assumption is wrong for "
+              "this auction; investigate before trusting the single "
+              "date picked below for downstream FX/date-dependent "
+              "columns", flush=True)
+    date = next(iter(sale_dates), None)
+    if date is None:
+        print(f"##[warning] dobiaschofsky: A{pending_id} finalized with "
+              "no sale date on any of its own wine lots -- investigate "
+              "before trusting downstream FX/date-dependent columns "
+              "for this auction", flush=True)
+    return {"auction": {"id": f"A{pending_id}", "name": None, "date": date},
             "lots": lots}
 
 
