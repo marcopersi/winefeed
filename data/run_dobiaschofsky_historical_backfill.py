@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Dobiaschofsky historical backfill: A-128..A-141, the only auctions
+that ever had a wine department (confirmed: wine did not exist as a
+category before A-128 -- its own catalog PDF literally labels it "Wein
+1", and the two earlier auctions directly checked, A-118 and A-127,
+have no "Wein" line at all in their own "AUKTIONS-EINTEILUNG" schedule
+page; every PDF catalog found for A-100..A-127 was HEAD-swept and none
+carries one either).
+
+Unlike the live capture-while-open/finalize-once-closed pipeline
+(``run_dobiaschofsky_capture.py``), every one of these 14 auctions is
+long closed, so there is no "not ready yet" state to track across runs
+-- this is a one-shot per-auction fetch: for each auction's own wine
+lot-number range (RANGES below, each confirmed by reading that
+auction's "AUKTIONS-EINTEILUNG" schedule page straight from one of its
+own catalog PDFs -- present in EVERY department-specific PDF for an
+auction, not just a dedicated Wein one), fetch every lot's own detail
+page (``fetch_lot_detail``, confirmed permanently reachable regardless
+of how long ago an auction closed) and cross-check its hammer price
+against that auction's own Ergebnisliste (``fetch_results``) as a
+correctness gate -- any mismatch between the two independent sources
+for the same lot means the lot-number join itself is wrong and must be
+investigated before trusting ANY lot from that auction.
+
+A-128's own catalog has one quirk not seen in any other year: the
+Katalog's ``<h1>`` just says the literal department name "WEIN", not
+the actual wine -- the real name only exists glued together with its
+vintage/classification in what every other year uses purely for that
+classification line (``region_line``, e.g. "Château Poujeaux 1981.").
+Handled by using ``region_line`` as the display name whenever ``name``
+is literally "WEIN", at the cost of the vintage appearing twice (once
+inline in the name, once again in its own parsed ``vintage`` field) --
+no worse than how several other providers already format their own
+wine names.
+
+Validated before building this (see PR description / commit history):
+A-129 (2501-2622) gives exactly 121 sold lots and one unsold one
+(2527) against its own Ergebnisliste; A-141 (1597-1634)'s own prices
+match ``ORACLE_141.json.notloaded`` (the pre-existing, independently
+correct file found before this backfill existed, moved aside and
+renamed so it can no longer be loaded by ``build_db.py``) lot-for-lot,
+zero mismatches.
+
+Usage:
+    python3 run_dobiaschofsky_historical_backfill.py [--dry-run] [--only A129]
+"""
+import argparse
+import os
+import sys
+import time
+
+from curl_cffi import requests
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from ingest.fetchers.dobiaschofsky import (  # noqa: E402
+    _year_in_text, fetch_lot_detail, fetch_results, resolve_results_nav)
+from ingest.models import AuctionRef  # noqa: E402
+from ingest.registry import load_manifest, mark_fetched, save_manifest  # noqa: E402
+from orchestrate import _json_filename, _write_json  # noqa: E402
+
+ARCHIVE = os.environ.get(
+    "ARCHIVE_PATH",
+    os.path.expanduser(
+        "~/development/winefeed-local-data/WeinAuktionspreise"))
+MANIFEST_PATH = os.environ.get("MANIFEST_PATH",
+                               os.path.join(REPO, "data",
+                                            "ingest_manifest.json"))
+PROVIDER = "dobiaschofsky"
+DELAY = float(os.environ.get("DOBIASCHOFSKY_BACKFILL_DELAY", "0.3"))
+
+# (lo, hi), confirmed from each auction's own "AUKTIONS-EINTEILUNG"
+# schedule page (present in every department PDF for that auction, not
+# just a dedicated Wein one).
+RANGES = {
+    "128": (3271, 3307),
+    "129": (2501, 2622),
+    "130": (3001, 3094),
+    "131": (2073, 2093),
+    "132": (2401, 2493),
+    "133": (1901, 1951),
+    "134": (2401, 2503),
+    "135": (1709, 1730),
+    "136": (1710, 1720),
+    "137": (1652, 1692),
+    "138": (1598, 1624),
+    "139": (1565, 1597),
+    "140": (1690, 1708),
+    "141": (1597, 1634),
+}
+
+
+def _lot_from_detail(detail, hammer_chf):
+    name = detail["name"]
+    description = detail["region_line"]
+    if name == "WEIN":
+        # A-128's own quirk (see module docstring): the real name only
+        # exists inside region_line, glued to its vintage.
+        name = description
+    return {
+        "lot_nr": detail["lot_nr"],
+        "name": name,
+        "vintage": _year_in_text(description) or _year_in_text(name),
+        "estimate_chf": detail["estimate_chf"],
+        "hammer_chf": hammer_chf,
+        "description": description,
+        "quantity_text": detail["quantity_text"],
+    }
+
+
+def backfill_one(session, auction_id, nav):
+    lo, hi = RANGES[auction_id]
+    _, prices = fetch_results(session, auction_id, nav=nav)
+    lots = []
+    sale_dates = set()
+    for lot_nr in range(lo, hi + 1):
+        lot_nr = str(lot_nr)
+        internal_id = str(10000 + int(lot_nr))
+        detail = fetch_lot_detail(session, auction_id, internal_id)
+        time.sleep(DELAY)
+        if detail is None or detail["lot_nr"] != lot_nr:
+            raise RuntimeError(
+                f"dobiaschofsky backfill A{auction_id}: lot {lot_nr} "
+                f"(internal id {internal_id}) is missing or shows a "
+                "different lot number -- the schedule page's own range "
+                "or the internal-id convention may be wrong for this "
+                "auction, investigate before trusting any of it")
+        if detail["quantity_text"] is None:
+            raise RuntimeError(
+                f"dobiaschofsky backfill A{auction_id}: lot {lot_nr} "
+                "has no bottle-count text even though it sits inside "
+                "this auction's own documented wine range -- the range "
+                "itself may be wrong, investigate before trusting any "
+                "of it")
+        result_price = prices.get(lot_nr)
+        if (detail["hammer_chf"] is not None and result_price is not None
+                and detail["hammer_chf"] != result_price):
+            raise RuntimeError(
+                f"dobiaschofsky backfill A{auction_id}: lot {lot_nr}'s "
+                f"own Zuschlag ({detail['hammer_chf']}) disagrees with "
+                f"the Ergebnisliste's price ({result_price}) for the "
+                "same lot number -- investigate before trusting this "
+                "join")
+        if detail["sale_date"]:
+            sale_dates.add(detail["sale_date"])
+        lots.append(_lot_from_detail(detail, result_price))
+    if len(sale_dates) > 1:
+        raise RuntimeError(
+            f"dobiaschofsky backfill A{auction_id}: this auction's own "
+            f"wine lots carry more than one sale date ({sale_dates}) -- "
+            "the single-session assumption (one department, one day) "
+            "is wrong for this auction, investigate before trusting "
+            "a single auction-level date")
+    date = next(iter(sale_dates), None)
+    sold = sum(1 for lot in lots if lot["hammer_chf"] is not None)
+    print(f"A{auction_id}: {len(lots)} wine lot(s) in range {lo}-{hi}, "
+          f"{sold} sold, date={date}", flush=True)
+    return {"auction": {"id": f"A{auction_id}", "name": None, "date": date},
+            "lots": lots}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--only", action="append", default=None,
+                        help="restrict to this auction id (e.g. A129), "
+                             "repeatable")
+    args = parser.parse_args()
+
+    targets = sorted(RANGES, key=int)
+    if args.only:
+        wanted = {a.lstrip("A") for a in args.only}
+        targets = [a for a in targets if a in wanted]
+
+    manifest = load_manifest(MANIFEST_PATH)
+    session = requests.Session(impersonate="chrome")
+    nav = resolve_results_nav(session)
+
+    done = 0
+    for auction_id in targets:
+        ref = AuctionRef(provider=PROVIDER, auction_id=f"A{auction_id}",
+                         url="https://www.dobiaschofsky.com/d112.html")
+        parsed = backfill_one(session, auction_id, nav)
+        if args.dry_run:
+            continue
+        _write_json(ARCHIVE, PROVIDER, _json_filename(PROVIDER, ref), parsed)
+        mark_fetched(manifest, ref)
+        save_manifest(MANIFEST_PATH, manifest)
+        done += 1
+    print(f"backfilled {done}/{len(targets)} auction(s)"
+          f"{' (dry-run, nothing written)' if args.dry_run else ''}",
+          flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
