@@ -128,12 +128,16 @@ def backfill_one(session, auction_id, nav):
                 "or the internal-id convention may be wrong for this "
                 "auction, investigate before trusting any of it")
         if detail["quantity_text"] is None:
-            raise RuntimeError(
-                f"dobiaschofsky backfill A{auction_id}: lot {lot_nr} "
-                "has no bottle-count text even though it sits inside "
-                "this auction's own documented wine range -- the range "
-                "itself may be wrong, investigate before trusting any "
-                "of it")
+            # Confirmed real, not a range/regex bug: A-130 lot 3033
+            # (Maison H. Sempé, a rare old Armagnac) genuinely states
+            # no bottle count anywhere on its own page -- degrade this
+            # ONE lot's quantity, same as the live pipeline does for a
+            # per-lot detail-fetch failure, rather than treat a single
+            # lot's own missing data as proof the whole range is wrong.
+            print(f"##[warning] dobiaschofsky backfill A{auction_id}: "
+                  f"lot {lot_nr} has no bottle-count text -- its "
+                  "quantity is left unknown, not aborting the rest of "
+                  "this auction", flush=True)
         result_price = prices.get(lot_nr)
         if (detail["hammer_chf"] is not None and result_price is not None
                 and detail["hammer_chf"] != result_price):
