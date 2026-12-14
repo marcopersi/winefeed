@@ -12,10 +12,10 @@ from run_dobiaschofsky_capture import (  # noqa: E402
 
 LOT_1001 = {"name": "CHATEAU TEST", "vintage": "1997",
            "estimate_chf": 250.0, "description": "Pessac, 1997.",
-           "quantity_text": "12 Flaschen, OHK."}
+           "quantity_text": "12 Flaschen, OHK.", "sale_date": None}
 LOT_9999 = {"name": "NEVER SOLD", "vintage": None,
            "estimate_chf": 10.0, "description": None,
-           "quantity_text": None}
+           "quantity_text": None, "sale_date": None}
 
 
 class MergeCatalogTest(unittest.TestCase):
@@ -56,6 +56,21 @@ class MergeCatalogTest(unittest.TestCase):
         merged = _merge_catalog(existing, fresh)
         self.assertEqual(merged["1001"]["quantity_text"], "6 Flaschen.")
 
+    def test_a_degraded_sale_date_does_not_erase_an_earlier_one(self):
+        """sale_date is None until this lot's own session has actually
+        happened -- a run capturing it BEFORE that point must not wipe
+        out a date a run AFTER it already captured."""
+        existing = {"1001": dict(LOT_1001, sale_date="06.05.2026")}
+        fresh = {"1001": dict(LOT_1001, sale_date=None)}
+        merged = _merge_catalog(existing, fresh)
+        self.assertEqual(merged["1001"]["sale_date"], "06.05.2026")
+
+    def test_a_fresh_sale_date_is_not_overridden_by_an_old_one(self):
+        existing = {"1001": dict(LOT_1001, sale_date=None)}
+        fresh = {"1001": dict(LOT_1001, sale_date="06.05.2026")}
+        merged = _merge_catalog(existing, fresh)
+        self.assertEqual(merged["1001"]["sale_date"], "06.05.2026")
+
 
 class WarnOnSkippedAuctionsTest(unittest.TestCase):
     def test_first_ever_run_seeds_without_warning(self):
@@ -93,6 +108,20 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(lot["lot_nr"], "1001")
         self.assertEqual(lot["name"], "CHATEAU TEST")
         self.assertEqual(lot["hammer_chf"], 700.0)
+
+    def test_auction_date_comes_from_any_one_lots_own_sale_date(self):
+        """Every wine lot in one auction shares the department's
+        single scheduled session (confirmed live via the schedule
+        page) -- any one lot carrying a sale_date is enough for the
+        whole auction's date."""
+        catalog = {"1001": dict(LOT_1001, sale_date=None),
+                  "1002": dict(LOT_1001, sale_date="06.05.2026")}
+        parsed = _finalize("141", catalog, {"1001": 700.0, "1002": 500.0})
+        self.assertEqual(parsed["auction"]["date"], "06.05.2026")
+
+    def test_auction_date_is_none_when_no_lot_has_one(self):
+        parsed = _finalize("141", {"1001": LOT_1001}, {"1001": 700.0})
+        self.assertIsNone(parsed["auction"]["date"])
 
     def test_a_catalog_lot_never_sold_is_dropped_not_archived_as_unsold(
             self):

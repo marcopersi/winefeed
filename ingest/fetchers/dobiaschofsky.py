@@ -219,6 +219,7 @@ def fetch_current_wine_catalog(session):
             # own docstring describes that id, since the real value is
             # already sitting right here and needs no guessing.
             quantity_text = None
+            sale_date = None
             internal_id = _lot_id(action)
             try:
                 detail = (fetch_lot_detail(session, auction_id, internal_id)
@@ -239,12 +240,20 @@ def fetch_current_wine_catalog(session):
                           "quantity is left unknown", flush=True)
                 else:
                     quantity_text = detail["quantity_text"]
+                    sale_date = detail["sale_date"]
             lots[lot_nr] = {
                 "name": name,
                 "vintage": _year_in_text(description) or _year_in_text(name),
                 "estimate_chf": estimate_chf,
                 "description": description,
                 "quantity_text": quantity_text,
+                # None until this specific lot's own session has
+                # actually happened (confirmed live: absent from the
+                # detail page before then) -- every wine lot in one
+                # auction shares the department's single scheduled
+                # session, so any one lot's date stands for the whole
+                # auction once finalized (see _finalize).
+                "sale_date": sale_date,
             }
     else:
         raise RuntimeError(
@@ -335,9 +344,15 @@ def fetch_lot_detail(session, auction_id, internal_id):
     # rather than risk it being mistaken for part of the condition text.
     paragraphs = [p.get_text(" ", strip=True).split("Schätzung")[0].strip()
                   for p in left.find_all("p")]
+    # \w* between the digit and "flasche(n)"/"fl." -- confirmed real,
+    # not hypothetical (A-141 lot 1598): a bottle-size word compounds
+    # directly onto it with no space ("1 Magnumflasche."), which the
+    # plain "Flaschen?" alternative alone would silently miss entirely
+    # (not even falling back to a WRONG number -- quantity_text itself
+    # would end up None for a lot that plainly has one).
     quantity_text = next(
         (p for p in paragraphs
-         if re.search(r"\d+\s*(Flaschen?|Fl\.)", p)), None)
+         if re.search(r"\d+\s*\w*(?:[Ff]laschen?|Fl\.)", p)), None)
     estimate_text = _schaetzung_chf(left)
     hammer_text = _zuschlag_chf(left)
     try:
@@ -348,6 +363,14 @@ def fetch_lot_detail(session, auction_id, internal_id):
             f"dobiaschofsky/fetch_lot_detail(A{auction_id}, "
             f"{internal_id}): a price on this page isn't a number this "
             "can parse -- investigate before trusting this lot") from exc
+    # Confirmed live: present even while the lot's own auction is
+    # still the site-wide CURRENT one -- this is this specific lot's
+    # own sale date, not a whole-auction-closed marker, and it can
+    # differ by lot within the same multi-day auction (confirmed: an
+    # art lot sold Thursday, a wine lot from the same auction sold
+    # Wednesday).
+    date_match = re.search(r"am (\d{2}\.\d{2}\.\d{4}) versteigert", text)
+    sale_date = date_match.group(1) if date_match else None
     return {
         "lot_nr": lot_nr,
         "name": name,
@@ -355,6 +378,7 @@ def fetch_lot_detail(session, auction_id, internal_id):
         "quantity_text": quantity_text,
         "estimate_chf": estimate_chf,
         "hammer_chf": hammer_chf,
+        "sale_date": sale_date,
     }
 
 

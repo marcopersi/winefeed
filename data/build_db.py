@@ -3960,7 +3960,7 @@ def load_weinboerse_legacy(b, limit):
 _DOBIASCHOFSKY_HIGHLIGHT_REF = re.compile(r"^(A\d+) \| ")
 
 
-_DOBIASCHOFSKY_QTY_RE = re.compile(r"(\d+)\s*(?:Flaschen?|Fl\.)",
+_DOBIASCHOFSKY_QTY_RE = re.compile(r"(\d+)\s*\w*(?:flaschen?|fl\.)",
                                    re.IGNORECASE)
 _DOBIASCHOFSKY_COMMA_SIZE_RE = re.compile(r"(\d+),(\d+)(\s*(?:ml|cl|l)\b)",
                                           re.IGNORECASE)
@@ -3973,7 +3973,11 @@ def _dobiaschofsky_quantity(quantity_text):
     prepends extra region/classification text before the count on the
     same line (e.g. "AC/MC Moulis en Medoc. 12 Fl. OHK."), and a
     Bordeaux classification prefix elsewhere ("2ème Cru Classé, ...")
-    would contain its own unrelated leading digit."""
+    would contain its own unrelated leading digit. A bottle-size word
+    may also compound directly onto "flasche(n)" with no space
+    (confirmed live, A-141 lot 1598: "1 Magnumflasche.") -- the \\w*
+    between the digit and "flasche(n)" allows that without opening the
+    door to an unrelated digit several words away."""
     if not quantity_text:
         return None
     m = _DOBIASCHOFSKY_QTY_RE.search(quantity_text)

@@ -53,10 +53,16 @@
   idealwine oben): capture-while-open (Katalog, kat=415) / finalize-once-
   closed (Ergebnisliste, Join über die angezeigte Losnummer) --
   Zwischenstand lebt in `ingest_manifest.json`'s
-  `dobiaschofsky._pending_catalog`. Kann strukturell nicht weiter als bis
-  zum ersten Lauf zurück -- ein Haus, das zwischen zwei Läufen live war
-  UND wieder geschlossen hat, ohne je als "aktuell" gesehen zu werden, ist
-  unwiederbringlich verloren (sichtbar via `##[warning]`, nicht still).
+  `dobiaschofsky._pending_catalog`. Eine Auktion, die zwischen zwei
+  Läufen live war UND wieder geschlossen hat, ohne je als "aktuell"
+  gesehen zu werden, wird von diesem Skript selbst nicht automatisch
+  erwischt (sichtbar via `##[warning]`, nicht still) -- ist aber NICHT
+  strukturell verloren: jede Los-Detailseite (`/d147-A<n>-<id>.html`)
+  bleibt dauerhaft erreichbar, auch Jahre nach Auktionsschluss (siehe
+  `fetch_lot_detail`-Docstring). Mit bekanntem Los-Bereich (z.B. aus der
+  "AUKTIONS-EINTEILUNG"-Seite einer beliebigen Departement-PDF derselben
+  Auktion) lässt sich eine übersprungene Auktion nachträglich per
+  Backfill vollständig rekonstruieren.
 - **langtons**: dieser Mac ist von langtons.com.au geo-geblockt
   (Cloudflare 403 "not accessible from this location", `/cdn-cgi/trace`
   zeigt `loc=CH`) — CI selbst ist NICHT betroffen (letzter erfolgreicher

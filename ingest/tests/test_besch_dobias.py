@@ -592,11 +592,15 @@ def _unfiltered_catalog_page(auction_id):
 
 
 def _lot_detail_page(auction_id, lot_nr, name="CHATEAU TEST",
-                     quantity_text="12 Flaschen, OHK."):
+                     quantity_text="12 Flaschen, OHK.", sale_date=None):
     """One lot's own detail page (``/d147-A<n>-<id>.html``) -- same
     DIV7111left shape confirmed live, including the site's own
     malformed markup (the region/vintage line is loose text after the
     first <br>, not its own <p>)."""
+    date_html = (
+        f'<div class="DIV71112sp">Dieses Lot wurde auf der Auktion '
+        f'A-{auction_id} bei DOBIASCHOFSKY AUKTIONEN AG am {sale_date} '
+        f'versteigert.</p><p><br>' if sale_date else '')
     return (
         f'<img src="/abblot/A{auction_id}/x.jpg">'
         f'<div class="DIV7111left"><h2>{lot_nr}<br></h2>'
@@ -605,7 +609,7 @@ def _lot_detail_page(auction_id, lot_nr, name="CHATEAU TEST",
         f'<table cellpadding=0 cellspacing=0>'
         f'<tr><td>Schätzung</td><td>CHF </td>'
         f'<td style="text-align:right">100</td></tr>'
-        f'</table></p></div>')
+        f'</table></p></div>{date_html}')
 
 
 def _results_page(auction_id, entries, vorlaeufig=False, nav=(),
@@ -760,6 +764,17 @@ class TestDobiaschofskyCapture(unittest.TestCase):
                        "setp=2": _catalog_page([])})
         _, lots = fetch_current_wine_catalog(session)
         self.assertEqual(lots["7"]["quantity_text"], "12 Flaschen, OHK.")
+
+    def test_fetch_current_wine_catalog_reads_the_lots_sale_date(self):
+        lot = _catalog_lot("142", "10007", "7", "SHORT LOT NUMBER")
+        session = FakePostSession(
+            get_pages={"d147.html": _unfiltered_catalog_page("142"),
+                       "A142-10007": _lot_detail_page(
+                           "142", "7", sale_date="04.11.2026")},
+            post_pages={"setp=1": _catalog_page([lot]),
+                       "setp=2": _catalog_page([])})
+        _, lots = fetch_current_wine_catalog(session)
+        self.assertEqual(lots["7"]["sale_date"], "04.11.2026")
 
     def test_fetch_current_wine_catalog_degrades_a_lot_with_no_internal_id(
             self):
@@ -928,6 +943,20 @@ class TestDobiaschofskyLotDetail(unittest.TestCase):
         # FIRST <br> on the page, nested inside <h2>lot_nr<br></h2>,
         # not the one after <h1> that actually precedes it.
         self.assertEqual(detail["region_line"], "Some Region, 1990.")
+        self.assertIsNone(detail["sale_date"])
+
+    def test_fetch_lot_detail_reads_the_lots_own_sale_date(self):
+        """Confirmed live: present even while this lot's own auction
+        is still the site-wide CURRENT one -- a per-lot date, not a
+        whole-auction-closed marker (confirmed live: lots in the same
+        multi-day auction sold on different days each carry their own
+        date here)."""
+        session = FakePostSession(get_pages={
+            "A141-11597": _lot_detail_page(
+                "141", "1597", "DOM ROMANEE", "6 Flaschen, OHK.",
+                sale_date="06.05.2026")})
+        detail = fetch_lot_detail(session, "141", "11597")
+        self.assertEqual(detail["sale_date"], "06.05.2026")
 
     def test_fetch_lot_detail_returns_none_for_a_nonexistent_lot(self):
         """Confirmed live: probing just past a department's own
