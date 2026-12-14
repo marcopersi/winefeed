@@ -1011,6 +1011,19 @@ class TestDobiaschofskyLotDetail(unittest.TestCase):
         self.assertEqual(detail["quantity_text"],
                          "AC/MC Moulis en Medoc. 12 Fl. OHK.")
 
+    def test_fetch_lot_detail_finds_a_hyphenated_bottle_size_word(self):
+        """Confirmed live (A-133 lot 1940, A-141 lot 1616): a two-word
+        bottle size hyphenates onto "flasche" ("Doppel-Magnumflasche"),
+        not just a single compounded word ("Magnumflasche") -- \\w
+        alone doesn't match "-"."""
+        session = FakePostSession(get_pages={
+            "A133-11940": _lot_detail_page(
+                "133", "1940", "CHATEAU TEST",
+                "1 Doppel-Magnumflasche, OHK.")})
+        detail = fetch_lot_detail(session, "133", "11940")
+        self.assertEqual(detail["quantity_text"],
+                         "1 Doppel-Magnumflasche, OHK.")
+
     def test_fetch_lot_detail_strips_the_price_table_text_from_the_last_p(
             self):
         """Confirmed live: when the bottle-count paragraph is the last

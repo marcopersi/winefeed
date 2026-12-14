@@ -351,10 +351,14 @@ def fetch_lot_detail(session, auction_id, internal_id):
     # directly onto it with no space ("1 Magnumflasche."), which the
     # plain "Flaschen?" alternative alone would silently miss entirely
     # (not even falling back to a WRONG number -- quantity_text itself
-    # would end up None for a lot that plainly has one).
+    # would end up None for a lot that plainly has one). Also
+    # confirmed real (A-133 lot 1940, A-141 lot 1616): a two-word
+    # bottle size hyphenates onto it instead ("1 Doppel-
+    # Magnumflasche."/"1 Doppel-Magnumflasche, OHK.") -- \w alone
+    # doesn't match "-", hence [\w-]* here rather than \w*.
     quantity_text = next(
         (p for p in paragraphs
-         if re.search(r"\d+\s*\w*(?:[Ff]laschen?|Fl\.)", p)), None)
+         if re.search(r"\d+\s*[\w-]*(?:[Ff]laschen?|Fl\.)", p)), None)
     estimate_text = _schaetzung_chf(left)
     hammer_text = _zuschlag_chf(left)
     try:

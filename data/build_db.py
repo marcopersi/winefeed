@@ -535,8 +535,12 @@ def parse_dl(v):
     # every Double Magnum silently resolves to 15.0 (1.5L) instead of
     # 30.0 -- a silent 2x error. Checked before the generic check, not
     # instead of it, since a bare "3l" still needs its own branch for
-    # text that doesn't also say "magnum".
-    if "double magnum" in s or "3l" in s or "3000ml" in s:
+    # text that doesn't also say "magnum". The SAME silent 2x error
+    # recurred under dobiaschofsky's own German spelling (confirmed
+    # live, A-133 lot 1940/A-141 lot 1616: "Doppel-Magnumflasche") --
+    # "double magnum" alone didn't catch it.
+    if ("double magnum" in s or "doppel-magnum" in s or "doppelmagnum" in s
+            or "3l" in s or "3000ml" in s):
         return 30.0
     # Senior-review finding: "jeroboam" used to be bundled into the
     # branch above, unconditionally resolving to the Champagne (3l)
@@ -3960,7 +3964,7 @@ def load_weinboerse_legacy(b, limit):
 _DOBIASCHOFSKY_HIGHLIGHT_REF = re.compile(r"^(A\d+) \| ")
 
 
-_DOBIASCHOFSKY_QTY_RE = re.compile(r"(\d+)\s*\w*(?:flaschen?|fl\.)",
+_DOBIASCHOFSKY_QTY_RE = re.compile(r"(\d+)\s*[\w-]*(?:flaschen?|fl\.)",
                                    re.IGNORECASE)
 _DOBIASCHOFSKY_COMMA_SIZE_RE = re.compile(r"(\d+),(\d+)(\s*(?:ml|cl|l)\b)",
                                           re.IGNORECASE)
@@ -3975,9 +3979,11 @@ def _dobiaschofsky_quantity(quantity_text):
     Bordeaux classification prefix elsewhere ("2ème Cru Classé, ...")
     would contain its own unrelated leading digit. A bottle-size word
     may also compound directly onto "flasche(n)" with no space
-    (confirmed live, A-141 lot 1598: "1 Magnumflasche.") -- the \\w*
-    between the digit and "flasche(n)" allows that without opening the
-    door to an unrelated digit several words away."""
+    (confirmed live, A-141 lot 1598: "1 Magnumflasche.") or hyphenate
+    on as two words (confirmed live, A-133 lot 1940, A-141 lot 1616:
+    "1 Doppel-Magnumflasche.") -- the [\\w-]* between the digit and
+    "flasche(n)" allows both without opening the door to an unrelated
+    digit several words away."""
     if not quantity_text:
         return None
     m = _DOBIASCHOFSKY_QTY_RE.search(quantity_text)

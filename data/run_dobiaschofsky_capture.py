@@ -134,20 +134,29 @@ def _finalize(pending_id, catalog, prices):
     # .get(), not [] -- a catalog snapshot carried forward across runs
     # in ingest_manifest.json's _pending_catalog can predate a schema
     # addition like "quantity_text"; a schema gap should degrade that
-    # one field to None, not crash the whole finalize.
+    # one field to None, not crash the whole finalize. Every catalog lot
+    # is kept, not just the ones with a price: an unsold lot still has a
+    # real estimate/description, and dropping it would be the LOCAL
+    # anomaly, not the norm -- build_db.py's own loaders for every other
+    # provider keep an unsold lot with hammer_price=NULL rather than
+    # erase it outright (confirmed: the one place that does drop unsold
+    # lots, Pandolfini's sale-results table, is documented there as a
+    # known gap of that specific source, not a deliberate convention).
     lots = [
         {"lot_nr": lot_nr, "name": data["name"], "vintage": data["vintage"],
-         "estimate_chf": data["estimate_chf"], "hammer_chf": prices[lot_nr],
+         "estimate_chf": data["estimate_chf"],
+         "hammer_chf": prices.get(lot_nr),
          "description": data["description"],
          "quantity_text": data.get("quantity_text")}
-        for lot_nr, data in catalog.items() if lot_nr in prices
+        for lot_nr, data in catalog.items()
     ]
-    if not lots:
+    sold = sum(1 for lot in lots if lot["hammer_chf"] is not None)
+    if sold == 0:
         print(f"##[warning] dobiaschofsky: A{pending_id} finalized with "
-              f"ZERO wine lots matched against its own Ergebnisliste "
-              f"(had {len(catalog)} candidate lot number(s)) -- almost "
-              "certainly a lot-number join bug, not a real empty sale; "
-              "investigate before trusting this", flush=True)
+              f"ZERO of its {len(lots)} wine lot(s) matched against its "
+              f"own Ergebnisliste -- almost certainly a lot-number join "
+              "bug, not a real empty sale; investigate before trusting "
+              "this", flush=True)
         return None
     # Every wine lot in one auction shares the department's single
     # scheduled session (confirmed live via the schedule page: always
@@ -202,7 +211,21 @@ def main():
         print(f"current auction: A{auction_id}, wine lots in catalog: "
               f"{len(lots)}", flush=True)
         _warn_on_skipped_auctions(provider_entry, auction_id)
-        if lots:
+        # The site keeps reporting the same auction as "current" for
+        # months after it actually closed (auctions run roughly twice
+        # a year, this script runs monthly) -- without this check, a
+        # run AFTER this auction was already finalized and removed
+        # from pending re-seeds it from pending.get(auction_id, {})
+        # == {} as if it had never been captured, then (once its
+        # still-unchanged Ergebnisliste is re-checked below) silently
+        # re-finalizes and overwrites the already-archived file with
+        # whatever this run's own (possibly degraded, e.g. a transient
+        # per-lot detail-fetch failure) catalog snapshot produced.
+        if f"A{auction_id}" in provider_entry:
+            print(f"current auction A{auction_id} is already archived "
+                  "(finalized on a previous run) -- not re-capturing it",
+                  flush=True)
+        elif lots:
             pending[auction_id] = _merge_catalog(
                 pending.get(auction_id, {}), lots)
 

@@ -1678,6 +1678,10 @@ class TestLoaderRoundtrip(unittest.TestCase):
                      "vintage": "1986", "estimate_chf": 50.0,
                      "hammer_chf": 50.0, "description": "Vosne, 1986.",
                      "quantity_text": "6 Flaschen à 0,5 l."},
+                    {"lot_nr": "1616", "name": "DOUBLE MAGNUM LOT",
+                     "vintage": "1990", "estimate_chf": 550.0,
+                     "hammer_chf": 550.0, "description": "Cos d'Estournel.",
+                     "quantity_text": "1 Doppel-Magnumflasche."},
                 ]}
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "Dobiaschofsky"), exist_ok=True)
@@ -1699,6 +1703,12 @@ class TestLoaderRoundtrip(unittest.TestCase):
             conn.close()
         self.assertEqual(rows["2501"], (12, None))
         self.assertEqual(rows["2527"], (6, 5.0))
+        # Confirmed real bug: "double magnum" (3L) contains the
+        # substring "magnum", resolving to plain-magnum's 15.0 (1.5L)
+        # instead of 30.0 unless specifically checked first -- true
+        # for this site's own German spelling ("Doppel-Magnumflasche")
+        # just as much as the English one.
+        self.assertEqual(rows["1616"], (1, 30.0))
 
     def test_dobiaschofsky_drops_a_highlight_already_captured_for_real(
             self):

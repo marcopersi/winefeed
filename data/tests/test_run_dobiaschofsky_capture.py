@@ -134,11 +134,15 @@ class FinalizeTest(unittest.TestCase):
         self.assertIn(parsed["auction"]["date"],
                       ("06.05.2026", "07.05.2026"))
 
-    def test_a_catalog_lot_never_sold_is_dropped_not_archived_as_unsold(
-            self):
+    def test_a_catalog_lot_never_sold_is_archived_as_unsold(self):
+        """Confirmed convention elsewhere in build_db.py: an unsold lot
+        is kept with hammer_price=NULL, not erased outright -- dropping
+        it (dobiaschofsky's own prior behavior) was the local anomaly,
+        not the norm."""
         parsed = _finalize("141", {"1001": LOT_1001, "9999": LOT_9999},
                            {"1001": 700.0})
-        self.assertEqual([lot["lot_nr"] for lot in parsed["lots"]], ["1001"])
+        lots = {lot["lot_nr"]: lot["hammer_chf"] for lot in parsed["lots"]}
+        self.assertEqual(lots, {"1001": 700.0, "9999": None})
 
     def test_returns_none_when_nothing_in_the_catalog_matches_a_price(self):
         """A lot-number join bug (e.g. joining on the wrong id) would
