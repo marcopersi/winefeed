@@ -60158,7 +60158,242 @@
     "__last_run_at__": "2026-12-01T00:50:36.432954+00:00"
   },
   "finarte": {
-    "__last_run_at__": "2026-12-01T00:50:52.455719+00:00"
+    "__last_run_at__": "2026-12-14T17:42:07.170573+00:00",
+    "fine-spirits-milan-2024-05-14": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:49.364997+00:00",
+      "url": "https://www.finarte.it/auction/fine-spirits-milan-2024-05-14"
+    },
+    "fine-spirits-milan-2026-03-18": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:38.628726+00:00",
+      "url": "https://www.finarte.it/auction/fine-spirits-milan-2026-03-18"
+    },
+    "fine-spirits-milan-2026-09-17": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:34.773839+00:00",
+      "url": "https://www.finarte.it/auction/fine-spirits-milan-2026-09-17"
+    },
+    "fine-spirits-roma-2025-11-28": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:40.200881+00:00",
+      "url": "https://www.finarte.it/auction/fine-spirits-roma-2025-11-28"
+    },
+    "fine-spirits-rome-2026-06-10": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:36.525903+00:00",
+      "url": "https://www.finarte.it/auction/fine-spirits-rome-2026-06-10"
+    },
+    "fine-spirits-rome-2026-11-27": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:32.993057+00:00",
+      "url": "https://www.finarte.it/auction/fine-spirits-rome-2026-11-27"
+    },
+    "fine-wines-milan-2026-09-16": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:35.358694+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-milan-2026-09-16"
+    },
+    "fine-wines-rome-2025-11-27": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:40.729928+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-rome-2025-11-27"
+    },
+    "fine-wines-rome-2026-06-08": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:37.084786+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-rome-2026-06-08"
+    },
+    "fine-wines-rome-2026-11-26": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:33.596484+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-rome-2026-11-26"
+    },
+    "fine-wines-selection-milan-2026-03-17": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:39.146989+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-selection-milan-2026-03-17"
+    },
+    "fine-wines-spirits-from-important-international-merchants-milan-2021-03-26": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:01.720525+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-from-important-international-merchants-milan-2021-03-26"
+    },
+    "fine-wines-spirits-from-private-collections-milan-2021-03-25": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:02.715495+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-from-private-collections-milan-2021-03-25"
+    },
+    "fine-wines-spirits-hong-kong-2020-05-17": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:06.250734+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-hong-kong-2020-05-17"
+    },
+    "fine-wines-spirits-milan-2020-11-05": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:04.718005+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2020-11-05"
+    },
+    "fine-wines-spirits-milan-2020-12-09": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:03.618411+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2020-12-09"
+    },
+    "fine-wines-spirits-milan-2021-10-21": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:59.002654+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2021-10-21"
+    },
+    "fine-wines-spirits-milan-2022-10-27": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:56.245298+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2022-10-27"
+    },
+    "fine-wines-spirits-milan-2022-12-15": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:54.439064+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2022-12-15"
+    },
+    "fine-wines-spirits-milan-2023-03-30": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:53.423505+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2023-03-30"
+    },
+    "fine-wines-spirits-milan-2023-10-04": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:51.563329+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2023-10-04"
+    },
+    "fine-wines-spirits-milan-2023-11-30": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:51.023410+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2023-11-30"
+    },
+    "fine-wines-spirits-milan-2024-03-12": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:50.448640+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2024-03-12"
+    },
+    "fine-wines-spirits-milan-2024-06-19": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:48.836516+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2024-06-19"
+    },
+    "fine-wines-spirits-milan-2024-10-08": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:47.914021+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2024-10-08"
+    },
+    "fine-wines-spirits-milan-2024-11-26": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:46.995532+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2024-11-26"
+    },
+    "fine-wines-spirits-milan-2025-06-04": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:43.555554+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-milan-2025-06-04"
+    },
+    "fine-wines-spirits-rome-2022-03-24": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:57.101853+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-rome-2022-03-24"
+    },
+    "fine-wines-spirits-rome-2023-06-08": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:52.527064+00:00",
+      "url": "https://www.finarte.it/auction/fine-wines-spirits-rome-2023-06-08"
+    },
+    "french-wines-spirits-milan-2021-06-30": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:59.828685+00:00",
+      "url": "https://www.finarte.it/auction/french-wines-spirits-milan-2021-06-30"
+    },
+    "grappe-e-distillati-rari-online-2025-10-07": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:41.174011+00:00",
+      "url": "https://www.finarte.it/auction/grappe-e-distillati-rari-online-2025-10-07"
+    },
+    "italian-fine-wines-spirits-milan-2020-07-15": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:05.551940+00:00",
+      "url": "https://www.finarte.it/auction/italian-fine-wines-spirits-milan-2020-07-15"
+    },
+    "italian-wines-milan-2021-06-29": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:00.772464+00:00",
+      "url": "https://www.finarte.it/auction/italian-wines-milan-2021-06-29"
+    },
+    "monographic-borgogno-wines-from-1931-to-2014-milan-2022-10-28": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:55.312823+00:00",
+      "url": "https://www.finarte.it/auction/monographic-borgogno-wines-from-1931-to-2014-milan-2022-10-28"
+    },
+    "rare-and-special-second-chance-wine-auction-online-2025-04-22": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:44.097201+00:00",
+      "url": "https://www.finarte.it/auction/rare-and-special-second-chance-wine-auction-online-2025-04-22"
+    },
+    "spirits-online-2026-04-18": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:38.113623+00:00",
+      "url": "https://www.finarte.it/auction/spirits-online-2026-04-18"
+    },
+    "the-art-of-whisky-milan-2025-09-10": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:42.811727+00:00",
+      "url": "https://www.finarte.it/auction/the-art-of-whisky-milan-2025-09-10"
+    },
+    "the-burgundy-chapter-a-curated-auction-of-vintage-icons-milan-2025-09-17": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:41.990167+00:00",
+      "url": "https://www.finarte.it/auction/the-burgundy-chapter-a-curated-auction-of-vintage-icons-milan-2025-09-17"
+    },
+    "the-christmas-collection-holiday-wine-spirits-online-2025-12-05": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:39.723609+00:00",
+      "url": "https://www.finarte.it/auction/the-christmas-collection-holiday-wine-spirits-online-2025-12-05"
+    },
+    "the-sellar-2x-every-day-is-auction-day-online-2026-10-22": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:34.177643+00:00",
+      "url": "https://www.finarte.it/auction/the-sellar-2x-every-day-is-auction-day-online-2026-10-22"
+    },
+    "the-sellar-every-day-is-auction-day-online-2026-07-14": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:36.013348+00:00",
+      "url": "https://www.finarte.it/auction/the-sellar-every-day-is-auction-day-online-2026-07-14"
+    },
+    "the-wine-odyssey-finest-wines-spirits-online-2025-04-02": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:45.131971+00:00",
+      "url": "https://www.finarte.it/auction/the-wine-odyssey-finest-wines-spirits-online-2025-04-02"
+    },
+    "timeless-treasures-the-world-s-finest-wines-across-the-ages-milan-2025-01-30": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:45.951342+00:00",
+      "url": "https://www.finarte.it/auction/timeless-treasures-the-world-s-finest-wines-across-the-ages-milan-2025-01-30"
+    },
+    "wine-spirits-milan-2019-11-06": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:42:07.170562+00:00",
+      "url": "https://www.finarte.it/auction/wine-spirits-milan-2019-11-06"
+    },
+    "wines-old-but-gold-milan-2025-01-30": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:46.434813+00:00",
+      "url": "https://www.finarte.it/auction/wines-old-but-gold-milan-2025-01-30"
+    },
+    "wines-online-2026-04-18": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:37.602888+00:00",
+      "url": "https://www.finarte.it/auction/wines-online-2026-04-18"
+    },
+    "wines-spirits-milan-2021-12-09": {
+      "etag": "",
+      "fetched_at": "2026-12-14T17:41:57.985377+00:00",
+      "url": "https://www.finarte.it/auction/wines-spirits-milan-2021-12-09"
+    }
   },
   "franzwermuth": {
     "1": {
