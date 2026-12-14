@@ -1682,6 +1682,10 @@ class TestLoaderRoundtrip(unittest.TestCase):
                      "vintage": "1990", "estimate_chf": 550.0,
                      "hammer_chf": 550.0, "description": "Cos d'Estournel.",
                      "quantity_text": "1 Doppel-Magnumflasche."},
+                    {"lot_nr": "9999", "name": "NEVER SOLD",
+                     "vintage": "1999", "estimate_chf": 10.0,
+                     "hammer_chf": None, "description": "Withdrawn.",
+                     "quantity_text": None},
                 ]}
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "Dobiaschofsky"), exist_ok=True)
@@ -1700,15 +1704,43 @@ class TestLoaderRoundtrip(unittest.TestCase):
             conn.commit()
             rows = {r[0]: (r[1], r[2]) for r in conn.execute(
                 "SELECT lot_no, quantity, bottle_size_dl FROM lots")}
+            unsold = conn.execute(
+                "SELECT hammer_price, price_basis, sold FROM lots "
+                "WHERE lot_no = '9999'").fetchone()
             conn.close()
         self.assertEqual(rows["2501"], (12, None))
         self.assertEqual(rows["2527"], (6, 5.0))
+        # Review finding: a catalog lot that never sold must not be
+        # stamped price_basis="HAMMER" with an unexplained NULL price
+        # -- both capture pipelines now intentionally archive one
+        # (hammer_chf=None) to match build_db.py's own convention
+        # elsewhere of keeping it with price_basis="UNKNOWN", sold=0.
+        self.assertEqual(unsold, (None, "UNKNOWN", 0))
         # Confirmed real bug: "double magnum" (3L) contains the
         # substring "magnum", resolving to plain-magnum's 15.0 (1.5L)
         # instead of 30.0 unless specifically checked first -- true
         # for this site's own German spelling ("Doppel-Magnumflasche")
         # just as much as the English one.
         self.assertEqual(rows["1616"], (1, 30.0))
+
+    def test_dobiaschofsky_quantity_never_treats_a_digit_as_the_bottle_word(
+            self):
+        """Review finding: an earlier version matched a letter/digit/
+        hyphen run ([\\w-]*) between the count and the keyword, which
+        (since \\w includes digits) could in principle swallow a
+        stray digit right before the keyword and anchor on the WRONG
+        number instead of the real count. Confirmed this specific
+        shape ("12-3 Flaschen") already mismatched under the
+        ORIGINAL, pre-existing \\w* regex too -- re.search's proximity
+        preference for whichever number sits closest to the keyword
+        is not something either character class choice fully
+        eliminates -- but the tightened letter/hyphen-only class at
+        least forecloses ever treating a digit itself as part of the
+        bottle-size word, which [\\w-]* could."""
+        self.assertEqual(
+            build_db._dobiaschofsky_quantity("12-3 Flaschen"), 3)
+        self.assertEqual(
+            build_db._dobiaschofsky_quantity("1 Doppel-Magnumflasche."), 1)
 
     def test_dobiaschofsky_drops_a_highlight_already_captured_for_real(
             self):
