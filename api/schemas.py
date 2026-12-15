@@ -2,8 +2,15 @@
 
 Named per-endpoint so Swagger UI (/v1/docs) shows the real response shape
 instead of "any" -- see routes.py for how each is used.
+
+Phase 2 "Auth-Fundament" adds the /auth/* request/response models at the
+bottom of this file -- kept in the same module as the rest rather than a
+separate auth_schemas.py, since this file's whole purpose is already "the
+Pydantic shapes for api/", not "response-only" specifically.
 """
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, field_validator
 
 
 class WineSummary(BaseModel):
@@ -83,3 +90,83 @@ class PricesResponse(BaseModel):
     wine_id: int
     vintage: int | None
     prices: list[PriceObservation]
+
+
+# -- Phase 2 "Auth-Fundament" ------------------------------------------------
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MIN_PASSWORD_LENGTH = 8
+# bcrypt hard-rejects (ValueError) any input over 72 bytes -- reject it here
+# with a clean 422 instead of letting passlib raise an uncaught 500.
+MAX_PASSWORD_BYTES = 72
+
+
+def _check_password_length(v: str) -> str:
+    if len(v) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if len(v.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise ValueError(f"password must be at most {MAX_PASSWORD_BYTES} bytes")
+    if "\x00" in v:
+        # bcrypt (via passlib) raises passlib.exc.PasswordValueError (a
+        # ValueError subclass) on an embedded NUL byte -- reject it here
+        # with a clean 422 for the same reason as the length checks
+        # above, instead of letting passlib's hash() raise an uncaught
+        # 500. The verify-side equivalent (login/update_me's *current*
+        # password, which has no schema validator) is covered by
+        # auth.py's _verify_password catching ValueError directly.
+        raise ValueError("password must not contain a NUL byte")
+    return v
+
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    # Mandatory clickwrap acceptance (docs/data-api-security-plan.md 6.1.3)
+    # -- no account without an explicit, recorded "yes", and no pre-ticked
+    # default (the field has no default value here on purpose).
+    tos_accepted: bool
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, v):
+        if not _EMAIL_RE.match(v):
+            raise ValueError("not a valid email address")
+        return v.lower()
+
+    @field_validator("password")
+    @classmethod
+    def _valid_password(cls, v):
+        return _check_password_length(v)
+
+    @field_validator("tos_accepted")
+    @classmethod
+    def _must_accept_tos(cls, v):
+        if not v:
+            raise ValueError("tos_accepted must be true to register")
+        return v
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UpdatePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def _valid_new_password(cls, v):
+        return _check_password_length(v)
+
+
+class UserResponse(BaseModel):
+    email: str
+    role: str
+    created_at: str
+
+
+class TosResponse(BaseModel):
+    version: str
+    content: str

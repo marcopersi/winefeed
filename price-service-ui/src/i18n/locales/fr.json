@@ -23,7 +23,9 @@
     "error": "Impossible de charger le classement pour le moment.",
     "empty": "Aucune donnée de prix pour le moment."
   },
-  "chart": { "priceEmpty": "Aucun historique de prix disponible pour ce vin pour le moment." },
+  "chart": {
+    "priceEmpty": "Aucun historique de prix disponible pour ce vin pour le moment."
+  },
   "forecast": {
     "error": "Impossible de charger l'estimation de prix pour le moment.",
     "empty": "Pas encore assez de données pour une estimation de prix.",
@@ -44,5 +46,34 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Langue" }
+  "languageSwitcher": { "groupLabel": "Langue" },
+  "auth": {
+    "login": "Se connecter",
+    "logout": "Se déconnecter",
+    "register": "S'inscrire",
+    "profile": "Profil",
+    "email": "E-mail",
+    "password": "Mot de passe",
+    "currentPassword": "Mot de passe actuel",
+    "newPassword": "Nouveau mot de passe",
+    "tosAcceptPrefix": "J'accepte les",
+    "tosAcceptLinkText": "Conditions d'utilisation",
+    "tosPageTitle": "Conditions d'utilisation",
+    "tosLoading": "Chargement…",
+    "loginButton": "Se connecter",
+    "registerButton": "Créer un compte",
+    "saveButton": "Enregistrer",
+    "noAccountYet": "Pas encore de compte ?",
+    "haveAccountAlready": "Déjà un compte ?",
+    "role": { "admin": "Admin", "user": "Utilisateur" },
+    "memberSince": "Membre depuis le {{date}}",
+    "passwordChanged": "Mot de passe modifié.",
+    "errors": {
+      "invalidCredentials": "E-mail ou mot de passe incorrect.",
+      "emailTaken": "Un compte existe déjà avec cet e-mail.",
+      "generic": "Une erreur s'est produite. Veuillez réessayer.",
+      "wrongCurrentPassword": "Le mot de passe actuel est incorrect.",
+      "accountLocked": "Ce compte est verrouillé. Veuillez contacter un administrateur."
+    }
+  }
 }

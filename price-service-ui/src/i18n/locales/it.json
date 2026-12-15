@@ -23,7 +23,9 @@
     "error": "Impossibile caricare la classifica al momento.",
     "empty": "Ancora nessun dato di prezzo."
   },
-  "chart": { "priceEmpty": "Nessuno storico prezzi ancora disponibile per questo vino." },
+  "chart": {
+    "priceEmpty": "Nessuno storico prezzi ancora disponibile per questo vino."
+  },
   "forecast": {
     "error": "Impossibile caricare la stima di prezzo al momento.",
     "empty": "Dati ancora insufficienti per una stima di prezzo.",
@@ -44,5 +46,34 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Lingua" }
+  "languageSwitcher": { "groupLabel": "Lingua" },
+  "auth": {
+    "login": "Accedi",
+    "logout": "Esci",
+    "register": "Registrati",
+    "profile": "Profilo",
+    "email": "Email",
+    "password": "Password",
+    "currentPassword": "Password attuale",
+    "newPassword": "Nuova password",
+    "tosAcceptPrefix": "Accetto i",
+    "tosAcceptLinkText": "Termini di servizio",
+    "tosPageTitle": "Termini di servizio",
+    "tosLoading": "Caricamento…",
+    "loginButton": "Accedi",
+    "registerButton": "Crea account",
+    "saveButton": "Salva",
+    "noAccountYet": "Non hai ancora un account?",
+    "haveAccountAlready": "Hai già un account?",
+    "role": { "admin": "Admin", "user": "Utente" },
+    "memberSince": "Membro dal {{date}}",
+    "passwordChanged": "Password modificata.",
+    "errors": {
+      "invalidCredentials": "Email o password non corretti.",
+      "emailTaken": "Esiste già un account con questa email.",
+      "generic": "Qualcosa è andato storto. Riprova.",
+      "wrongCurrentPassword": "La password attuale non è corretta.",
+      "accountLocked": "Questo account è bloccato. Contatta un amministratore."
+    }
+  }
 }

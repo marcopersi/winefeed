@@ -44,5 +44,34 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Language" }
+  "languageSwitcher": { "groupLabel": "Language" },
+  "auth": {
+    "login": "Log in",
+    "logout": "Log out",
+    "register": "Register",
+    "profile": "Profile",
+    "email": "Email",
+    "password": "Password",
+    "currentPassword": "Current password",
+    "newPassword": "New password",
+    "tosAcceptPrefix": "I accept the",
+    "tosAcceptLinkText": "Terms of Service",
+    "tosPageTitle": "Terms of Service",
+    "tosLoading": "Loading…",
+    "loginButton": "Log in",
+    "registerButton": "Create account",
+    "saveButton": "Save",
+    "noAccountYet": "No account yet?",
+    "haveAccountAlready": "Already have an account?",
+    "role": { "admin": "Admin", "user": "User" },
+    "memberSince": "Member since {{date}}",
+    "passwordChanged": "Password changed.",
+    "errors": {
+      "invalidCredentials": "Invalid email or password.",
+      "emailTaken": "An account with this email already exists.",
+      "generic": "Something went wrong. Please try again.",
+      "wrongCurrentPassword": "Current password is incorrect.",
+      "accountLocked": "This account is locked. Please contact an administrator."
+    }
+  }
 }

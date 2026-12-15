@@ -9,6 +9,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from auth import router as auth_router
 from routes import router
 
 app = FastAPI(
@@ -35,11 +36,18 @@ CORS_ORIGINS = [
     (os.environ.get("CORS_ORIGINS") or _default_origins).split(",") if o.strip()
 ]
 
+# Phase 2 "Auth-Fundament": the session cookie needs allow_credentials --
+# without it, a browser on a different origin than the API (not the
+# vite-dev-proxy case, but any real deployment) silently drops the
+# Set-Cookie response header. Requires a concrete allow_origins list (never
+# "*"), which CORS_ORIGINS already is.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(router)
+app.include_router(auth_router)

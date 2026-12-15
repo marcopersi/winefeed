@@ -46,3 +46,52 @@ export function fetchTopWines(n = 10) {
     timeout: TIMEOUT_MS,
   });
 }
+
+// Phase 2 "Auth-Fundament": the backend identifies a request via an
+// HttpOnly session cookie (docs/data-api-security-plan.md D3), not a
+// bearer token the JS layer could read/attach itself -- `withCredentials`
+// is what makes the browser send that cookie along, and accept the
+// Set-Cookie response from register/login.
+export function register(email, password, tosAccepted) {
+  return axios.post(
+    `${API_BASE}/auth/register`,
+    { email, password, tos_accepted: tosAccepted },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+export function login(email, password) {
+  return axios.post(
+    `${API_BASE}/auth/login`,
+    { email, password },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+export function logout() {
+  return axios.post(`${API_BASE}/auth/logout`, null, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function fetchMe() {
+  return axios.get(`${API_BASE}/auth/me`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function updatePassword(currentPassword, newPassword) {
+  return axios.patch(
+    `${API_BASE}/auth/me`,
+    { current_password: currentPassword, new_password: newPassword },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+// Public, unauthenticated -- no withCredentials needed, unlike the rest of
+// /auth/*: a prospective user reads this *before* registering.
+export function fetchTos() {
+  return axios.get(`${API_BASE}/auth/tos`, { timeout: TIMEOUT_MS });
+}

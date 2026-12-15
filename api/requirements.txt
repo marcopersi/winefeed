@@ -2,3 +2,5 @@ fastapi>=0.143
 uvicorn>=0.54
 httpx>=0.1
 pydantic>=2
+passlib[bcrypt]>=1.7
+pyjwt>=2.9

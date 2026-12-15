@@ -7,12 +7,26 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
+import { AuthProvider } from "./auth/AuthContext.jsx";
+import AuthHeaderStatus from "./components/AuthHeaderStatus.jsx";
 import LanguageSwitcher from "./components/LanguageSwitcher.jsx";
 import SearchPanel from "./components/SearchPanel.jsx";
 import Tabs from "./components/Tabs.jsx";
 import TopWinesPanel from "./components/TopWinesPanel.jsx";
+import Login from "./pages/Login.jsx";
+import Profile from "./pages/Profile.jsx";
+import Register from "./pages/Register.jsx";
+import TermsOfService from "./pages/TermsOfService.jsx";
 
 function App() {
+  return (
+    <AuthProvider>
+      <AppShell />
+    </AuthProvider>
+  );
+}
+
+function AppShell() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
@@ -36,6 +50,13 @@ function App() {
     [t],
   );
   const activeTab = location.pathname.startsWith("/top") ? "top" : "search";
+  // /login, /register, /profile aren't a third tab -- they're account
+  // management, not a wine-browsing view -- so the search/top tab bar
+  // (which has no "active" state that would make sense there) is hidden
+  // on those routes instead of misleadingly showing "Search" as active.
+  const isAccountRoute = ["/login", "/register", "/profile", "/tos"].includes(
+    location.pathname,
+  );
 
   function openWineFromLeaderboard(wine) {
     setSelectedWine(wine);
@@ -49,14 +70,19 @@ function App() {
           <p className="app-eyebrow">Winefeed</p>
           <h1 className="app-title">{t("app.title")}</h1>
         </div>
-        <LanguageSwitcher />
+        <div className="app-header-controls">
+          <AuthHeaderStatus />
+          <LanguageSwitcher />
+        </div>
       </header>
 
-      <Tabs
-        tabs={TABS}
-        activeId={activeTab}
-        onChange={(id) => navigate(`/${id}`)}
-      />
+      {!isAccountRoute && (
+        <Tabs
+          tabs={TABS}
+          activeId={activeTab}
+          onChange={(id) => navigate(`/${id}`)}
+        />
+      )}
 
       <Routes>
         <Route path="/" element={<Navigate to="/search" replace />} />
@@ -89,6 +115,10 @@ function App() {
             </div>
           }
         />
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+        <Route path="/profile" element={<Profile />} />
+        <Route path="/tos" element={<TermsOfService />} />
         <Route path="*" element={<Navigate to="/search" replace />} />
       </Routes>
     </div>
