@@ -1,9 +1,20 @@
 import { useTranslation } from "react-i18next";
 import {
-  CartesianGrid, ComposedChart, ErrorBar, Line, ResponsiveContainer,
-  Scatter, Tooltip, XAxis, YAxis,
+  CartesianGrid,
+  ComposedChart,
+  ErrorBar,
+  Line,
+  ResponsiveContainer,
+  Scatter,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
-import { HistoryTooltipBody, formatDate, useRevealOnData } from "./PriceChart.jsx";
+import {
+  HistoryTooltipBody,
+  formatDate,
+  useRevealOnData,
+} from "./PriceChart.jsx";
 
 function fmtPrice(value, locale) {
   return value == null
@@ -28,12 +39,16 @@ function ForecastTooltip({ active, payload }) {
             className="chart-tooltip-swatch forecast-swatch"
             aria-hidden="true"
           />
-          {fmtPrice(point.median, i18n.language)} {t("forecast.tooltipPriceSuffix")}
+          {fmtPrice(point.median, i18n.language)}{" "}
+          {t("forecast.tooltipPriceSuffix")}
         </p>
         <p className="chart-tooltip-provider">
-          50%: {fmtPrice(point.q25, i18n.language)}–{fmtPrice(point.q75, i18n.language)} · 80%:{" "}
-          {fmtPrice(point.q10, i18n.language)}–{fmtPrice(point.q90, i18n.language)} · 95%:{" "}
-          {fmtPrice(point.q025, i18n.language)}–{fmtPrice(point.q975, i18n.language)}
+          50%: {fmtPrice(point.q25, i18n.language)}–
+          {fmtPrice(point.q75, i18n.language)} · 80%:{" "}
+          {fmtPrice(point.q10, i18n.language)}–
+          {fmtPrice(point.q90, i18n.language)} · 95%:{" "}
+          {fmtPrice(point.q025, i18n.language)}–
+          {fmtPrice(point.q975, i18n.language)}
         </p>
       </div>
     );
@@ -98,10 +113,15 @@ export default function ForecastChart({ prices, horizons, error }) {
     // different interval (e.g. 95% instead of 80%), update both this
     // line and the tooltip's 80% row together, not just one.
     forecastMedian: h.forecast.median,
-    forecastRange: [h.forecast.median - h.forecast.q10, h.forecast.q90 - h.forecast.median],
+    forecastRange: [
+      h.forecast.median - h.forecast.q10,
+      h.forecast.q90 - h.forecast.median,
+    ],
   }));
   const data = [...history, ...forecastPoints];
-  const extrapolated = available.filter((h) => h.forecast.flags === "EXTRAPOLATION");
+  const extrapolated = available.filter(
+    (h) => h.forecast.flags === "EXTRAPOLATION",
+  );
 
   return (
     <div className={`chart-card forecast-chart${visible ? " is-visible" : ""}`}>
@@ -111,7 +131,10 @@ export default function ForecastChart({ prices, horizons, error }) {
         </p>
       ))}
       <ResponsiveContainer width="100%" height={380}>
-        <ComposedChart data={data} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
+        <ComposedChart
+          data={data}
+          margin={{ top: 8, right: 24, bottom: 0, left: 0 }}
+        >
           <CartesianGrid vertical={false} stroke="var(--gridline)" />
           <XAxis
             dataKey="lot_date"

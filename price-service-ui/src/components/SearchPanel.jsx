@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchForecast, fetchPrices, fetchVintages, searchWines } from "../lib/api.js";
+import {
+  fetchForecast,
+  fetchPrices,
+  fetchVintages,
+  searchWines,
+} from "../lib/api.js";
 import ForecastChart from "./ForecastChart.jsx";
 import PriceChart from "./PriceChart.jsx";
 
@@ -50,10 +55,13 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   // verified empirically -- see App.jsx's TABS) -- a fresh array per
   // render would defeat any reference-identity memoization added
   // downstream later (review finding).
-  const FORECAST_HORIZONS = useMemo(() => [
-    { key: "12m", tick: t("forecast.horizon.12m.tick") },
-    { key: "next", tick: t("forecast.horizon.next.tick") },
-  ], [t]);
+  const FORECAST_HORIZONS = useMemo(
+    () => [
+      { key: "12m", tick: t("forecast.horizon.12m.tick") },
+      { key: "next", tick: t("forecast.horizon.next.tick") },
+    ],
+    [t],
+  );
   const [query, setQuery] = useState(selectedWine?.canonical_name ?? "");
   const [results, setResults] = useState([]);
   const [searchError, setSearchError] = useState(false);
@@ -144,7 +152,9 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   // Adjusting state during render -- React's documented pattern for
   // "reset state when a prop changes" -- re-renders synchronously before
   // any effect sees the old value, so no wrong request is ever sent.
-  const [resetForWineId, setResetForWineId] = useState(selectedWine?.wine_id ?? null);
+  const [resetForWineId, setResetForWineId] = useState(
+    selectedWine?.wine_id ?? null,
+  );
   if ((selectedWine?.wine_id ?? null) !== resetForWineId) {
     setResetForWineId(selectedWine?.wine_id ?? null);
     setPrices([]);
@@ -222,7 +232,10 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
     setForecastLoading(true);
     (async () => {
       try {
-        const resp = await fetchForecast(selectedWine.wine_id, requestedVintage);
+        const resp = await fetchForecast(
+          selectedWine.wine_id,
+          requestedVintage,
+        );
         if (!cancelled) {
           setForecasts(resp.data.forecasts ?? {});
           setForecastError(false);
@@ -286,9 +299,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
         />
       </div>
 
-      {searchError && (
-        <p className="empty-note">{t("search.unavailable")}</p>
-      )}
+      {searchError && <p className="empty-note">{t("search.unavailable")}</p>}
 
       {results.length > 0 && (
         <ul className="search-results">
@@ -305,7 +316,9 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
                 {r.producer && (
                   <span className="search-result-meta">— {r.producer}</span>
                 )}
-                {r.region && <span className="search-result-meta">({r.region})</span>}
+                {r.region && (
+                  <span className="search-result-meta">({r.region})</span>
+                )}
               </span>
               <span className="search-result-count">
                 {t("common.lots", { count: r.lot_count })}
@@ -319,8 +332,9 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
         <div className="wine-detail">
           <h2 className="wine-detail-heading">{selectedWine.canonical_name}</h2>
           <p className="wine-detail-sub">
-            {[selectedWine.producer, selectedWine.region].filter(Boolean).join(" · ") ||
-              t("wineDetail.defaultSubtitle")}
+            {[selectedWine.producer, selectedWine.region]
+              .filter(Boolean)
+              .join(" · ") || t("wineDetail.defaultSubtitle")}
           </p>
 
           {/* Gated on displayedVintage too: vintages and the default-
@@ -356,13 +370,19 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
             <PriceChart prices={prices} />
           )}
 
-          {!pricesLoading && !pricesError && prices.length > 0 && !forecastLoading && (
-            <ForecastChart
-              prices={prices}
-              horizons={FORECAST_HORIZONS.map((h) => ({ ...h, forecast: forecasts[h.key] }))}
-              error={forecastError}
-            />
-          )}
+          {!pricesLoading &&
+            !pricesError &&
+            prices.length > 0 &&
+            !forecastLoading && (
+              <ForecastChart
+                prices={prices}
+                horizons={FORECAST_HORIZONS.map((h) => ({
+                  ...h,
+                  forecast: forecasts[h.key],
+                }))}
+                error={forecastError}
+              />
+            )}
         </div>
       )}
     </div>

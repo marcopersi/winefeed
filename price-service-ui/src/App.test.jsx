@@ -12,7 +12,9 @@ describe("App", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText(/wine price search/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/search for a wine/i)).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText(/search for a wine/i),
+    ).toBeInTheDocument();
   });
 
   describe("language switching", () => {
@@ -27,12 +29,16 @@ describe("App", () => {
         </MemoryRouter>,
       );
 
-      fireEvent.click(screen.getByRole("button", { name: /auf deutsch wechseln/i }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /auf deutsch wechseln/i }),
+      );
 
       expect(screen.getByText("Weinpreis-Suche")).toBeInTheDocument();
       expect(screen.getByPlaceholderText("Wein suchen…")).toBeInTheDocument();
       expect(screen.getByRole("tab", { name: "Suche" })).toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: "Meiste Preisdaten" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("tab", { name: "Meiste Preisdaten" }),
+      ).toBeInTheDocument();
     });
   });
 });

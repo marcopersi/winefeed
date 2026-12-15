@@ -22,7 +22,11 @@ export default function LanguageSwitcher() {
   const { t, i18n } = useTranslation();
 
   return (
-    <div className="app-lang-switcher" role="group" aria-label={t("languageSwitcher.groupLabel")}>
+    <div
+      className="app-lang-switcher"
+      role="group"
+      aria-label={t("languageSwitcher.groupLabel")}
+    >
       {LANGUAGES.map((lang) => (
         <button
           key={lang.code}

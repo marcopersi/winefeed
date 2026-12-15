@@ -11,7 +11,9 @@ describe("LanguageSwitcher", () => {
   it("changes the active language and <html lang> together on click", async () => {
     render(<LanguageSwitcher />);
 
-    fireEvent.click(screen.getByRole("button", { name: /auf deutsch wechseln/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /auf deutsch wechseln/i }),
+    );
 
     expect(i18n.language).toBe("de");
     await screen.findByRole("button", {

@@ -19,7 +19,10 @@ function flattenKeys(obj, prefix = "") {
 describe("locale key parity", () => {
   const locales = { en, de, it, fr };
   const keysByLocale = Object.fromEntries(
-    Object.entries(locales).map(([code, data]) => [code, flattenKeys(data).sort()]),
+    Object.entries(locales).map(([code, data]) => [
+      code,
+      flattenKeys(data).sort(),
+    ]),
   );
 
   test("has the same translation keys in every locale", () => {

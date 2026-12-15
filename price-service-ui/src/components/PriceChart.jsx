@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
   YAxis,
 } from "recharts";
 
@@ -16,7 +21,10 @@ export function formatDate(isoDate, locale = "en") {
   }
   const date = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
   return new Intl.DateTimeFormat(locale, {
-    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
   }).format(date);
 }
 
@@ -28,7 +36,9 @@ export function HistoryTooltipBody({ point }) {
   const { i18n } = useTranslation();
   return (
     <>
-      <p className="chart-tooltip-date">{formatDate(point.lot_date, i18n.language)}</p>
+      <p className="chart-tooltip-date">
+        {formatDate(point.lot_date, i18n.language)}
+      </p>
       <p className="chart-tooltip-value">
         <span className="chart-tooltip-swatch" aria-hidden="true" />
         {point.price.toLocaleString(i18n.language, {
@@ -87,7 +97,10 @@ export default function PriceChart({ prices }) {
   return (
     <div className={`chart-card${visible ? " is-visible" : ""}`}>
       <ResponsiveContainer width="100%" height={380}>
-        <LineChart data={prices} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
+        <LineChart
+          data={prices}
+          margin={{ top: 8, right: 24, bottom: 0, left: 0 }}
+        >
           <CartesianGrid vertical={false} stroke="var(--gridline)" />
           <XAxis
             dataKey="lot_date"

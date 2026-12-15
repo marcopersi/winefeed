@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import LanguageSwitcher from "./components/LanguageSwitcher.jsx";
 import SearchPanel from "./components/SearchPanel.jsx";
 import Tabs from "./components/Tabs.jsx";
@@ -22,10 +28,13 @@ function App() {
   // from setSelectedWine, unrelated to tabs/language) was re-triggering
   // its getBoundingClientRect()/setIndicator() work for no reason
   // (review finding).
-  const TABS = useMemo(() => [
-    { id: "search", label: t("tabs.search") },
-    { id: "top", label: t("tabs.top") },
-  ], [t]);
+  const TABS = useMemo(
+    () => [
+      { id: "search", label: t("tabs.search") },
+      { id: "top", label: t("tabs.top") },
+    ],
+    [t],
+  );
   const activeTab = location.pathname.startsWith("/top") ? "top" : "search";
 
   function openWineFromLeaderboard(wine) {
@@ -43,7 +52,11 @@ function App() {
         <LanguageSwitcher />
       </header>
 
-      <Tabs tabs={TABS} activeId={activeTab} onChange={(id) => navigate(`/${id}`)} />
+      <Tabs
+        tabs={TABS}
+        activeId={activeTab}
+        onChange={(id) => navigate(`/${id}`)}
+      />
 
       <Routes>
         <Route path="/" element={<Navigate to="/search" replace />} />
@@ -56,7 +69,10 @@ function App() {
               aria-labelledby="tab-search"
               className="tab-panel"
             >
-              <SearchPanel selectedWine={selectedWine} onSelectWine={setSelectedWine} />
+              <SearchPanel
+                selectedWine={selectedWine}
+                onSelectWine={setSelectedWine}
+              />
             </div>
           }
         />

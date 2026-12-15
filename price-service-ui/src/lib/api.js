@@ -28,7 +28,9 @@ export function fetchPrices(wineId, vintage) {
 }
 
 export function fetchVintages(wineId) {
-  return axios.get(`${API_BASE}/wines/${wineId}/vintages`, { timeout: TIMEOUT_MS });
+  return axios.get(`${API_BASE}/wines/${wineId}/vintages`, {
+    timeout: TIMEOUT_MS,
+  });
 }
 
 export function fetchForecast(wineId, vintage) {
@@ -39,5 +41,8 @@ export function fetchForecast(wineId, vintage) {
 }
 
 export function fetchTopWines(n = 10) {
-  return axios.get(`${API_BASE}/wines/top`, { params: { n }, timeout: TIMEOUT_MS });
+  return axios.get(`${API_BASE}/wines/top`, {
+    params: { n },
+    timeout: TIMEOUT_MS,
+  });
 }

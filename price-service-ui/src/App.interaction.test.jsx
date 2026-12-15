@@ -29,7 +29,12 @@ function mockAxios() {
           wine_id: 1,
           vintage: 2015,
           prices: [
-            { lot_date: "2020-01-01", price: 500, currency: "EUR", provider: "demo" },
+            {
+              lot_date: "2020-01-01",
+              price: 500,
+              currency: "EUR",
+              provider: "demo",
+            },
           ],
         },
       });

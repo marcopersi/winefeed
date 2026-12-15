@@ -15,8 +15,18 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-const WINE_A = { wine_id: 1, canonical_name: "Wine A", producer: null, region: null };
-const WINE_B = { wine_id: 2, canonical_name: "Wine B", producer: null, region: null };
+const WINE_A = {
+  wine_id: 1,
+  canonical_name: "Wine A",
+  producer: null,
+  region: null,
+};
+const WINE_B = {
+  wine_id: 2,
+  canonical_name: "Wine B",
+  producer: null,
+  region: null,
+};
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -48,10 +58,15 @@ describe("SearchPanel wine switching", () => {
     await screen.findByText(/loading price history/i);
 
     pendingPricesA.resolve({
-      data: { vintage: 2015, prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }] },
+      data: {
+        vintage: 2015,
+        prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+      },
     });
     await waitFor(() =>
-      expect(screen.queryByText(/loading price history/i)).not.toBeInTheDocument(),
+      expect(
+        screen.queryByText(/loading price history/i),
+      ).not.toBeInTheDocument(),
     );
 
     rerender(<SearchPanel selectedWine={WINE_B} onSelectWine={() => {}} />);
@@ -62,10 +77,15 @@ describe("SearchPanel wine switching", () => {
     expect(screen.getByText(/loading price history/i)).toBeInTheDocument();
 
     pendingPricesB.resolve({
-      data: { vintage: 2018, prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }] },
+      data: {
+        vintage: 2018,
+        prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }],
+      },
     });
     await waitFor(() =>
-      expect(screen.queryByText(/loading price history/i)).not.toBeInTheDocument(),
+      expect(
+        screen.queryByText(/loading price history/i),
+      ).not.toBeInTheDocument(),
     );
   });
 
@@ -100,7 +120,12 @@ describe("SearchPanel wine switching", () => {
     axios.get.mockImplementation((url, config) => {
       if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({
-          data: { vintages: [{ vintage: 2015, lot_count: 3 }, { vintage: 2010, lot_count: 1 }] },
+          data: {
+            vintages: [
+              { vintage: 2015, lot_count: 3 },
+              { vintage: 2010, lot_count: 1 },
+            ],
+          },
         });
       }
       if (url === "/v1/wines/2/vintages") {
@@ -136,7 +161,9 @@ describe("SearchPanel wine switching", () => {
       ),
     );
 
-    const wineBPriceCalls = axios.get.mock.calls.filter(([url]) => url === "/v1/wines/2/prices");
+    const wineBPriceCalls = axios.get.mock.calls.filter(
+      ([url]) => url === "/v1/wines/2/prices",
+    );
     for (const [, config] of wineBPriceCalls) {
       expect(config.params.vintage).not.toBe(2010);
     }
@@ -185,12 +212,16 @@ describe("SearchPanel search", () => {
 
     // Resolve the newer ("abc") request first, then the stale ("ab") one.
     fastSecond.resolve({
-      data: { results: [{ wine_id: 1, canonical_name: "ABC Wine", lot_count: 1 }] },
+      data: {
+        results: [{ wine_id: 1, canonical_name: "ABC Wine", lot_count: 1 }],
+      },
     });
     await screen.findByText("ABC Wine");
 
     slowFirst.resolve({
-      data: { results: [{ wine_id: 2, canonical_name: "AB Wine", lot_count: 1 }] },
+      data: {
+        results: [{ wine_id: 2, canonical_name: "AB Wine", lot_count: 1 }],
+      },
     });
     // Give the stale promise's .then a chance to run (and be ignored).
     await new Promise((r) => setTimeout(r, 0));
@@ -205,13 +236,23 @@ describe("SearchPanel vintage picker", () => {
     axios.get.mockImplementation((url, config) => {
       if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({
-          data: { vintages: [{ vintage: 2015, lot_count: 5 }, { vintage: 2010, lot_count: 2 }] },
+          data: {
+            vintages: [
+              { vintage: 2015, lot_count: 5 },
+              { vintage: 2010, lot_count: 2 },
+            ],
+          },
         });
       }
       if (url === "/v1/wines/1/prices") {
         const vintage = config.params.vintage ?? 2015;
         return Promise.resolve({
-          data: { vintage, prices: [{ lot_date: "2020-01-01", price: vintage, currency: "EUR" }] },
+          data: {
+            vintage,
+            prices: [
+              { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
+            ],
+          },
         });
       }
       return Promise.resolve({ data: { results: [] } });
@@ -219,15 +260,21 @@ describe("SearchPanel vintage picker", () => {
 
     render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
     const select = await screen.findByLabelText(/vintage/i);
-    expect(screen.getByRole("option", { name: "2015 (5)" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "2010 (2)" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "2015 (5)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "2010 (2)" }),
+    ).toBeInTheDocument();
 
     fireEvent.change(select, { target: { value: "2010" } });
 
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
         "/v1/wines/1/prices",
-        expect.objectContaining({ params: expect.objectContaining({ vintage: 2010 }) }),
+        expect.objectContaining({
+          params: expect.objectContaining({ vintage: 2010 }),
+        }),
       ),
     );
   });
@@ -235,7 +282,9 @@ describe("SearchPanel vintage picker", () => {
   it("hides the picker when there is only one vintage", async () => {
     axios.get.mockImplementation((url) => {
       if (url === "/v1/wines/1/vintages") {
-        return Promise.resolve({ data: { vintages: [{ vintage: 2015, lot_count: 5 }] } });
+        return Promise.resolve({
+          data: { vintages: [{ vintage: 2015, lot_count: 5 }] },
+        });
       }
       if (url === "/v1/wines/1/prices") {
         return Promise.resolve({ data: { vintage: 2015, prices: [] } });
@@ -259,7 +308,10 @@ describe("SearchPanel vintage picker", () => {
       }
       if (url === "/v1/wines/1/prices") {
         return Promise.resolve({
-          data: { vintage: 2015, prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }] },
+          data: {
+            vintage: 2015,
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+          },
         });
       }
       if (url === "/v1/wines/1/forecast") {
@@ -269,7 +321,9 @@ describe("SearchPanel vintage picker", () => {
     });
 
     render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
-    expect(await screen.findByText(/couldn't load the price estimate/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/couldn't load the price estimate/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/not enough data/i)).not.toBeInTheDocument();
   });
 
@@ -286,7 +340,10 @@ describe("SearchPanel vintage picker", () => {
       }
       if (url === "/v1/wines/1/prices") {
         return Promise.resolve({
-          data: { vintage: 2015, prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }] },
+          data: {
+            vintage: 2015,
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+          },
         });
       }
       if (url === "/v1/wines/1/forecast") {
@@ -295,8 +352,14 @@ describe("SearchPanel vintage picker", () => {
             forecasts: {
               next: { flags: "INSUFFICIENT_DATA", median: null },
               "12m": {
-                flags: null, median: 120, q025: 80, q10: 95, q25: 105,
-                q75: 135, q90: 145, q975: 160,
+                flags: null,
+                median: 120,
+                q025: 80,
+                q10: 95,
+                q25: 105,
+                q75: 135,
+                q90: 145,
+                q975: 160,
               },
             },
           },
@@ -311,6 +374,8 @@ describe("SearchPanel vintage picker", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/not investment advice/i)).toBeInTheDocument();
     // One merged forecast card (PriceChart's own .chart-card is separate).
-    expect(document.querySelectorAll(".chart-card.forecast-chart").length).toBe(1);
+    expect(document.querySelectorAll(".chart-card.forecast-chart").length).toBe(
+      1,
+    );
   });
 });
