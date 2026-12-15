@@ -40,6 +40,7 @@ data/christies_backfill_ambiguous.json
 .env
 .env.local
 .env_local
+.github/workflows/.act-secrets
 
 # Generated offline producer-consolidation artifacts (reproducible)
 data/reference/wine_alias_overrides_producer.csv

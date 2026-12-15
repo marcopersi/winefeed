@@ -78,6 +78,44 @@ code {
 
 .app-header {
   margin-bottom: 36px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.app-lang-switcher {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.app-lang-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-lang-button[aria-pressed="true"] {
+  border-color: var(--series-1);
+  color: var(--text-primary);
+}
+
+.app-lang-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.app-lang-text {
+  letter-spacing: 0.02em;
 }
 
 .app-eyebrow {

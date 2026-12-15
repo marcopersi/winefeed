@@ -1,16 +1,18 @@
+import { useTranslation } from "react-i18next";
 import {
   CartesianGrid, ComposedChart, ErrorBar, Line, ResponsiveContainer,
   Scatter, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { HistoryTooltipBody, formatDate, useRevealOnData } from "./PriceChart.jsx";
 
-function fmtPrice(value) {
+function fmtPrice(value, locale) {
   return value == null
     ? "–"
-    : value.toLocaleString(undefined, { maximumFractionDigits: 0 });
+    : value.toLocaleString(locale, { maximumFractionDigits: 0 });
 }
 
 function ForecastTooltip({ active, payload }) {
+  const { t, i18n } = useTranslation();
   if (!active || !payload || !payload.length) {
     return null;
   }
@@ -18,18 +20,20 @@ function ForecastTooltip({ active, payload }) {
   if (point.isForecast) {
     return (
       <div className="chart-tooltip">
-        <p className="chart-tooltip-date">{point.horizonLabel} estimate</p>
+        <p className="chart-tooltip-date">
+          {t(`forecast.horizon.${point.horizonKey}.tooltip`)}
+        </p>
         <p className="chart-tooltip-value">
           <span
             className="chart-tooltip-swatch forecast-swatch"
             aria-hidden="true"
           />
-          {fmtPrice(point.median)} EUR (estimate)
+          {fmtPrice(point.median, i18n.language)} {t("forecast.tooltipPriceSuffix")}
         </p>
         <p className="chart-tooltip-provider">
-          50%: {fmtPrice(point.q25)}–{fmtPrice(point.q75)} · 80%:{" "}
-          {fmtPrice(point.q10)}–{fmtPrice(point.q90)} · 95%:{" "}
-          {fmtPrice(point.q025)}–{fmtPrice(point.q975)}
+          50%: {fmtPrice(point.q25, i18n.language)}–{fmtPrice(point.q75, i18n.language)} · 80%:{" "}
+          {fmtPrice(point.q10, i18n.language)}–{fmtPrice(point.q90, i18n.language)} · 95%:{" "}
+          {fmtPrice(point.q025, i18n.language)}–{fmtPrice(point.q975, i18n.language)}
         </p>
       </div>
     );
@@ -52,13 +56,14 @@ function ForecastTooltip({ active, payload }) {
 // "12m" both wired up, a dense wine showed the identical history line
 // three times across PriceChart + two ForecastCharts).
 //
-// `horizons` is `[{ key, label, tick, forecast }]`, in display order;
+// `horizons` is `[{ key, tick, forecast }]`, in display order;
 // `forecast` is the backend's per-horizon answer (or ``null``/
 // ``undefined`` while loading). Horizons whose `forecast.flags ===
 // "INSUFFICIENT_DATA"` (or whose `forecast` is missing) are not
 // plotted -- 3.6's own "that is the result, not an error" -- but are
 // still named in a note below the chart, never silently dropped.
 export default function ForecastChart({ prices, horizons, error }) {
+  const { t, i18n } = useTranslation();
   const available = horizons.filter(
     (h) => h.forecast && h.forecast.flags !== "INSUFFICIENT_DATA",
   );
@@ -69,17 +74,17 @@ export default function ForecastChart({ prices, horizons, error }) {
   const visible = useRevealOnData(hasAny);
 
   if (error) {
-    return <p className="empty-note">Couldn't load the price estimate right now.</p>;
+    return <p className="empty-note">{t("forecast.error")}</p>;
   }
   if (!hasAny) {
-    return <p className="empty-note">Not enough data yet for a price estimate.</p>;
+    return <p className="empty-note">{t("forecast.empty")}</p>;
   }
 
   const history = prices.map((p) => ({ ...p, isForecast: false }));
   const forecastPoints = available.map((h) => ({
     lot_date: h.tick,
     isForecast: true,
-    horizonLabel: h.label,
+    horizonKey: h.key,
     median: h.forecast.median,
     q025: h.forecast.q025,
     q10: h.forecast.q10,
@@ -102,8 +107,7 @@ export default function ForecastChart({ prices, horizons, error }) {
     <div className={`chart-card forecast-chart${visible ? " is-visible" : ""}`}>
       {extrapolated.map((h) => (
         <p className="forecast-flag-note" key={h.key}>
-          The {h.label.toLowerCase()} estimate extends well beyond recent
-          prices — treat it with extra caution.
+          {t(`forecast.horizon.${h.key}.extrapolationNote`)}
         </p>
       ))}
       <ResponsiveContainer width="100%" height={380}>
@@ -111,7 +115,7 @@ export default function ForecastChart({ prices, horizons, error }) {
           <CartesianGrid vertical={false} stroke="var(--gridline)" />
           <XAxis
             dataKey="lot_date"
-            tickFormatter={formatDate}
+            tickFormatter={(value) => formatDate(value, i18n.language)}
             tick={{ fill: "var(--text-muted)", fontSize: 12 }}
             axisLine={{ stroke: "var(--baseline)" }}
             tickLine={false}
@@ -155,15 +159,17 @@ export default function ForecastChart({ prices, horizons, error }) {
           </Scatter>
         </ComposedChart>
       </ResponsiveContainer>
-      {missing.length > 0 && (
-        <p className="empty-note forecast-missing-note">
-          Not enough data yet for{" "}
-          {missing.map((h) => `a ${h.label.toLowerCase()} estimate`).join(" or ")}.
+      {/* At most one horizon can be missing here: with only 2 horizons
+          total, `available.length > 0` (checked by `hasAny` above) already
+          rules out both being missing -- so each gets its own full,
+          grammatically correct sentence instead of being joined into one
+          (German/Italian/French don't inflect cleanly from a label list). */}
+      {missing.map((h) => (
+        <p className="empty-note forecast-missing-note" key={h.key}>
+          {t(`forecast.horizon.${h.key}.missingNote`)}
         </p>
-      )}
-      <p className="forecast-disclaimer">
-        Estimate: median + 50/80/95% ranges — not investment advice.
-      </p>
+      ))}
+      <p className="forecast-disclaimer">{t("forecast.disclaimer")}</p>
     </div>
   );
 }

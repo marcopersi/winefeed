@@ -6,6 +6,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+import db
 import main
 
 
@@ -112,25 +113,25 @@ class TestSearch(unittest.TestCase):
         """)
         conn.commit()
         conn.close()
-        main.DB_PATH = self.tmp_path
+        db.DB_PATH = self.tmp_path
         self.client = TestClient(main.app)
 
     def tearDown(self):
         os.unlink(self.tmp_path)
 
     def test_search_returns_matches(self):
-        resp = self.client.get("/search", params={"q": "montrose"})
+        resp = self.client.get("/v1/search", params={"q": "montrose"})
         self.assertEqual(resp.status_code, 200)
         names = [r["canonical_name"] for r in resp.json()["results"]]
         self.assertIn("Château Montrose", names)
 
     def test_search_prefix_ordered_first(self):
-        resp = self.client.get("/search", params={"q": "château"})
+        resp = self.client.get("/v1/search", params={"q": "château"})
         results = resp.json()["results"]
         self.assertTrue(results[0]["canonical_name"].startswith("Château"))
 
     def test_search_reports_lot_count(self):
-        resp = self.client.get("/search", params={"q": "montrose"})
+        resp = self.client.get("/v1/search", params={"q": "montrose"})
         results = resp.json()["results"]
         for r in results:
             self.assertIn("lot_count", r)
@@ -141,12 +142,12 @@ class TestSearch(unittest.TestCase):
         # priceable-only count below -- wine 1 has 8 rows total (3
         # priceable + 1 MIXED + 1 unresolved-vintage + 1 COTE + 1 magnum
         # + 1 reserve-not-met, see setUp).
-        resp = self.client.get("/search", params={"q": "château montrose"})
+        resp = self.client.get("/v1/search", params={"q": "château montrose"})
         results = resp.json()["results"]
         self.assertEqual(results[0]["lot_count"], 8)
 
     def test_search_requires_min_length(self):
-        resp = self.client.get("/search", params={"q": "a"})
+        resp = self.client.get("/v1/search", params={"q": "a"})
         self.assertEqual(resp.status_code, 422)
 
     def test_search_case_insensitive_for_accented_letters(self):
@@ -154,7 +155,7 @@ class TestSearch(unittest.TestCase):
         # by default, so a lowercase query would miss an uppercase
         # accented match ("GRAUBÜNDEN" vs "graubünden") without the
         # registered ulower() function.
-        resp = self.client.get("/search", params={"q": "graubünden"})
+        resp = self.client.get("/v1/search", params={"q": "graubünden"})
         names = [r["canonical_name"] for r in resp.json()["results"]]
         self.assertIn("Graubünden Pinot Noir", names)
 
@@ -163,7 +164,7 @@ class TestSearch(unittest.TestCase):
         # LIKE single-character wildcard, so "Pinot_Noir" would also
         # match "Pinots Noir" (any char in place of "_"). It must match
         # only the literal underscore.
-        resp = self.client.get("/search", params={"q": "Pinot_Noir"})
+        resp = self.client.get("/v1/search", params={"q": "Pinot_Noir"})
         names = [r["canonical_name"] for r in resp.json()["results"]]
         self.assertIn("Pinot_Noir Reserve", names)
         self.assertNotIn("Pinots Noir Reserve", names)
@@ -171,13 +172,13 @@ class TestSearch(unittest.TestCase):
     def test_search_escapes_percent_wildcard(self):
         # Same issue for "%": unescaped, "A%B" matches "A", then anything,
         # then "B" -- it must match only the literal "%".
-        resp = self.client.get("/search", params={"q": "A%B"})
+        resp = self.client.get("/v1/search", params={"q": "A%B"})
         names = [r["canonical_name"] for r in resp.json()["results"]]
         self.assertIn("A%B Edition", names)
         self.assertNotIn("AxyzB Edition", names)
 
     def test_prices_default_vintage_is_most_traded(self):
-        resp = self.client.get("/wines/1/prices")
+        resp = self.client.get("/v1/wines/1/prices")
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body["vintage"], 2020)
@@ -193,7 +194,7 @@ class TestSearch(unittest.TestCase):
         # Senior-review finding (critical): the chart must never mix
         # vintages into one series -- an explicit ?vintage= param must
         # return only that vintage's observations.
-        resp = self.client.get("/wines/1/prices", params={"vintage": 2021})
+        resp = self.client.get("/v1/wines/1/prices", params={"vintage": 2021})
         body = resp.json()
         self.assertEqual(body["vintage"], 2021)
         self.assertEqual([p["lot_date"] for p in body["prices"]],
@@ -203,7 +204,7 @@ class TestSearch(unittest.TestCase):
         # Review finding: a COTE row (idealwine's own estimate, not a
         # competitive sale) must not appear in the chart even though it
         # has a price_per_bottle_eur.
-        resp = self.client.get("/wines/1/prices", params={"vintage": 2020})
+        resp = self.client.get("/v1/wines/1/prices", params={"vintage": 2020})
         prices = resp.json()["prices"]
         self.assertEqual(len(prices), 2)
         self.assertNotIn(999.0, [p["price"] for p in prices])
@@ -212,7 +213,7 @@ class TestSearch(unittest.TestCase):
         # Review finding: a magnum's price_per_bottle_eur is already
         # divided by size, but still carries a real large-format price
         # premium -- not a comparable point on a 750ml series.
-        resp = self.client.get("/wines/1/prices", params={"vintage": 2020})
+        resp = self.client.get("/v1/wines/1/prices", params={"vintage": 2020})
         prices = resp.json()["prices"]
         self.assertNotIn(290.0, [p["price"] for p in prices])
 
@@ -220,31 +221,31 @@ class TestSearch(unittest.TestCase):
         # Review finding: price_per_bottle_eur IS NOT NULL does not imply
         # a confirmed sale -- data/build_db.py's _apply_premium_policy/
         # _fill_price_per_bottle don't check `sold` themselves.
-        resp = self.client.get("/wines/1/prices", params={"vintage": 2020})
+        resp = self.client.get("/v1/wines/1/prices", params={"vintage": 2020})
         prices = resp.json()["prices"]
         self.assertNotIn(777.0, [p["price"] for p in prices])
 
     def test_vintages_excludes_cote_and_non_standard_bottle_size(self):
-        resp = self.client.get("/wines/1/vintages")
+        resp = self.client.get("/v1/wines/1/vintages")
         vintages = resp.json()["vintages"]
         self.assertEqual(vintages,
                          [{"vintage": 2020, "lot_count": 2},
                           {"vintage": 2021, "lot_count": 1}])
 
     def test_top_wines_excludes_cote_and_non_standard_bottle_size(self):
-        resp = self.client.get("/wines/top", params={"n": 10})
+        resp = self.client.get("/v1/wines/top", params={"n": 10})
         results = resp.json()["results"]
         self.assertEqual(results[0]["wine_id"], 1)
         self.assertEqual(results[0]["lot_count"], 3)
 
     def test_prices_unknown_wine_empty(self):
-        resp = self.client.get("/wines/9999/prices")
+        resp = self.client.get("/v1/wines/9999/prices")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["prices"], [])
         self.assertIsNone(resp.json()["vintage"])
 
     def test_vintages_lists_by_lot_count_desc(self):
-        resp = self.client.get("/wines/1/vintages")
+        resp = self.client.get("/v1/wines/1/vintages")
         self.assertEqual(resp.status_code, 200)
         vintages = resp.json()["vintages"]
         self.assertEqual(vintages,
@@ -252,7 +253,7 @@ class TestSearch(unittest.TestCase):
                           {"vintage": 2021, "lot_count": 1}])
 
     def test_top_wines_ordered_by_lot_count(self):
-        resp = self.client.get("/wines/top", params={"n": 10})
+        resp = self.client.get("/v1/wines/top", params={"n": 10})
         self.assertEqual(resp.status_code, 200)
         results = resp.json()["results"]
         # wine 1 has 3 priceable lots, wine 3 has 1; wine 2 has none and
@@ -262,18 +263,18 @@ class TestSearch(unittest.TestCase):
         self.assertNotIn(2, [r["wine_id"] for r in results])
 
     def test_top_wines_respects_n(self):
-        resp = self.client.get("/wines/top", params={"n": 1})
+        resp = self.client.get("/v1/wines/top", params={"n": 1})
         self.assertEqual(len(resp.json()["results"]), 1)
 
     def test_forecast_default_vintage_is_most_traded(self):
-        resp = self.client.get("/wines/1/forecast")
+        resp = self.client.get("/v1/wines/1/forecast")
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body["vintage"], 2020)
         self.assertEqual(body["size_class"], 7.5)
 
     def test_forecast_returns_calibrated_band_for_available_horizon(self):
-        resp = self.client.get("/wines/1/forecast", params={"vintage": 2020})
+        resp = self.client.get("/v1/wines/1/forecast", params={"vintage": 2020})
         twelve_m = resp.json()["forecasts"]["12m"]
         self.assertIsNone(twelve_m["flags"])
         self.assertEqual(twelve_m["median"], 5.0)
@@ -284,7 +285,7 @@ class TestSearch(unittest.TestCase):
     def test_forecast_insufficient_data_horizon_has_no_point_value(self):
         # Plan 5.4: "Antwort ohne Punktwert bei INSUFFICIENT_DATA" --
         # every quantile null, never a missing key.
-        resp = self.client.get("/wines/1/forecast", params={"vintage": 2020})
+        resp = self.client.get("/v1/wines/1/forecast", params={"vintage": 2020})
         nxt = resp.json()["forecasts"]["next"]
         self.assertEqual(nxt["flags"], "INSUFFICIENT_DATA")
         for field in ("median", "q025", "q10", "q25", "q75", "q90", "q975"):
@@ -294,7 +295,7 @@ class TestSearch(unittest.TestCase):
         # wine 3 is priceable (shows up in /search, /prices) but has no
         # price_forecasts row at all -- must come back as
         # INSUFFICIENT_DATA for both horizons, not a missing key/500.
-        resp = self.client.get("/wines/3/forecast")
+        resp = self.client.get("/v1/wines/3/forecast")
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body["vintage"], 2019)
@@ -308,14 +309,14 @@ class TestSearch(unittest.TestCase):
         # model_version (fixture above) -- the endpoint must pin itself
         # to the serving FORECAST_MODEL_VERSION and treat that stale row
         # as if it didn't exist, not serve its (very different) values.
-        resp = self.client.get("/wines/3/forecast")
+        resp = self.client.get("/v1/wines/3/forecast")
         body = resp.json()
         twelve_m = body["forecasts"]["12m"]
         self.assertEqual(twelve_m["flags"], "INSUFFICIENT_DATA")
         self.assertIsNone(twelve_m["median"])
 
     def test_forecast_unknown_wine_is_insufficient_data_not_error(self):
-        resp = self.client.get("/wines/9999/forecast")
+        resp = self.client.get("/v1/wines/9999/forecast")
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertIsNone(body["vintage"])
@@ -324,7 +325,7 @@ class TestSearch(unittest.TestCase):
                              "INSUFFICIENT_DATA")
 
     def test_forecast_explicit_vintage_narrows_lookup(self):
-        resp = self.client.get("/wines/1/forecast", params={"vintage": 2021})
+        resp = self.client.get("/v1/wines/1/forecast", params={"vintage": 2021})
         body = resp.json()
         self.assertEqual(body["vintage"], 2021)
         for horizon in ("next", "12m"):
@@ -332,9 +333,31 @@ class TestSearch(unittest.TestCase):
                              "INSUFFICIENT_DATA")
 
     def test_unreachable_db_returns_503_not_raw_500(self):
-        main.DB_PATH = "/no-such-directory-xyz/no.sqlite"
-        resp = self.client.get("/search", params={"q": "montrose"})
+        db.DB_PATH = "/no-such-directory-xyz/no.sqlite"
+        resp = self.client.get("/v1/search", params={"q": "montrose"})
         self.assertEqual(resp.status_code, 503)
+
+    def test_openapi_lists_all_five_endpoints(self):
+        resp = self.client.get("/v1/openapi.json")
+        self.assertEqual(resp.status_code, 200)
+        paths = set(resp.json()["paths"].keys())
+        self.assertEqual(paths, {
+            "/v1/search", "/v1/wines/top", "/v1/wines/{wine_id}/vintages",
+            "/v1/wines/{wine_id}/forecast", "/v1/wines/{wine_id}/prices",
+        })
+
+    def test_docs_ui_is_served(self):
+        resp = self.client.get("/v1/docs")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/html", resp.headers["content-type"])
+
+    def test_search_response_matches_its_declared_schema(self):
+        # Catches a future accidental field addition/removal on
+        # WineSummary that the "it still returns 200" tests wouldn't.
+        resp = self.client.get("/v1/search", params={"q": "montrose"})
+        self.assertEqual(
+            set(resp.json()["results"][0].keys()),
+            {"wine_id", "canonical_name", "producer", "region", "lot_count"})
 
 
 if __name__ == "__main__":

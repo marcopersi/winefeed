@@ -27,13 +27,13 @@ describe("SearchPanel wine switching", () => {
     const pendingPricesA = deferred();
     const pendingPricesB = deferred();
     axios.get.mockImplementation((url) => {
-      if (url === "/wines/1/vintages" || url === "/wines/2/vintages") {
+      if (url === "/v1/wines/1/vintages" || url === "/v1/wines/2/vintages") {
         return Promise.resolve({ data: { vintages: [] } });
       }
-      if (url === "/wines/1/prices") {
+      if (url === "/v1/wines/1/prices") {
         return pendingPricesA.promise;
       }
-      if (url === "/wines/2/prices") {
+      if (url === "/v1/wines/2/prices") {
         return pendingPricesB.promise;
       }
       return Promise.resolve({ data: { results: [] } });
@@ -71,10 +71,10 @@ describe("SearchPanel wine switching", () => {
 
   it("shows an error note instead of stale data when the price fetch fails", async () => {
     axios.get.mockImplementation((url) => {
-      if (url === "/wines/1/vintages") {
+      if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({ data: { vintages: [] } });
       }
-      if (url === "/wines/1/prices") {
+      if (url === "/v1/wines/1/prices") {
         return Promise.reject(new Error("network error"));
       }
       return Promise.resolve({ data: { results: [] } });
@@ -98,19 +98,19 @@ describe("SearchPanel wine switching", () => {
     // only way `requestedVintage` becomes non-null is a user pick), so
     // this test drives the picker itself to reproduce the real risk.
     axios.get.mockImplementation((url, config) => {
-      if (url === "/wines/1/vintages") {
+      if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({
           data: { vintages: [{ vintage: 2015, lot_count: 3 }, { vintage: 2010, lot_count: 1 }] },
         });
       }
-      if (url === "/wines/2/vintages") {
+      if (url === "/v1/wines/2/vintages") {
         return Promise.resolve({ data: { vintages: [] } });
       }
-      if (url === "/wines/1/prices") {
+      if (url === "/v1/wines/1/prices") {
         const vintage = config.params.vintage ?? 2015;
         return Promise.resolve({ data: { vintage, prices: [] } });
       }
-      if (url === "/wines/2/prices") {
+      if (url === "/v1/wines/2/prices") {
         return Promise.resolve({ data: { vintage: 2018, prices: [] } });
       }
       return Promise.resolve({ data: { results: [] } });
@@ -123,7 +123,7 @@ describe("SearchPanel wine switching", () => {
     fireEvent.change(select, { target: { value: "2010" } });
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
-        "/wines/1/prices",
+        "/v1/wines/1/prices",
         expect.objectContaining({ params: { vintage: 2010 } }),
       ),
     );
@@ -131,12 +131,12 @@ describe("SearchPanel wine switching", () => {
     rerender(<SearchPanel selectedWine={WINE_B} onSelectWine={() => {}} />);
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
-        "/wines/2/prices",
+        "/v1/wines/2/prices",
         expect.objectContaining({ params: {} }),
       ),
     );
 
-    const wineBPriceCalls = axios.get.mock.calls.filter(([url]) => url === "/wines/2/prices");
+    const wineBPriceCalls = axios.get.mock.calls.filter(([url]) => url === "/v1/wines/2/prices");
     for (const [, config] of wineBPriceCalls) {
       expect(config.params.vintage).not.toBe(2010);
     }
@@ -146,7 +146,7 @@ describe("SearchPanel wine switching", () => {
 describe("SearchPanel search", () => {
   it("shows a visible error note when the search request fails", async () => {
     axios.get.mockImplementation((url) => {
-      if (url === "/search") {
+      if (url === "/v1/search") {
         return Promise.reject(new Error("network error"));
       }
       return Promise.resolve({ data: { results: [] } });
@@ -166,10 +166,10 @@ describe("SearchPanel search", () => {
     const slowFirst = deferred();
     const fastSecond = deferred();
     axios.get.mockImplementation((url, config) => {
-      if (url === "/search" && config.params.q === "ab") {
+      if (url === "/v1/search" && config.params.q === "ab") {
         return slowFirst.promise;
       }
-      if (url === "/search" && config.params.q === "abc") {
+      if (url === "/v1/search" && config.params.q === "abc") {
         return fastSecond.promise;
       }
       return Promise.resolve({ data: { results: [] } });
@@ -203,12 +203,12 @@ describe("SearchPanel search", () => {
 describe("SearchPanel vintage picker", () => {
   it("offers a vintage picker and refetches prices for the chosen vintage", async () => {
     axios.get.mockImplementation((url, config) => {
-      if (url === "/wines/1/vintages") {
+      if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({
           data: { vintages: [{ vintage: 2015, lot_count: 5 }, { vintage: 2010, lot_count: 2 }] },
         });
       }
-      if (url === "/wines/1/prices") {
+      if (url === "/v1/wines/1/prices") {
         const vintage = config.params.vintage ?? 2015;
         return Promise.resolve({
           data: { vintage, prices: [{ lot_date: "2020-01-01", price: vintage, currency: "EUR" }] },
@@ -226,7 +226,7 @@ describe("SearchPanel vintage picker", () => {
 
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
-        "/wines/1/prices",
+        "/v1/wines/1/prices",
         expect.objectContaining({ params: expect.objectContaining({ vintage: 2010 }) }),
       ),
     );
@@ -234,10 +234,10 @@ describe("SearchPanel vintage picker", () => {
 
   it("hides the picker when there is only one vintage", async () => {
     axios.get.mockImplementation((url) => {
-      if (url === "/wines/1/vintages") {
+      if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({ data: { vintages: [{ vintage: 2015, lot_count: 5 }] } });
       }
-      if (url === "/wines/1/prices") {
+      if (url === "/v1/wines/1/prices") {
         return Promise.resolve({ data: { vintage: 2015, prices: [] } });
       }
       return Promise.resolve({ data: { results: [] } });
@@ -254,15 +254,15 @@ describe("SearchPanel vintage picker", () => {
     // real INSUFFICIENT_DATA answer -- telling the user their wine
     // lacks data when the service simply failed to load it.
     axios.get.mockImplementation((url) => {
-      if (url === "/wines/1/vintages") {
+      if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({ data: { vintages: [] } });
       }
-      if (url === "/wines/1/prices") {
+      if (url === "/v1/wines/1/prices") {
         return Promise.resolve({
           data: { vintage: 2015, prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }] },
         });
       }
-      if (url === "/wines/1/forecast") {
+      if (url === "/v1/wines/1/forecast") {
         return Promise.reject(new Error("network error"));
       }
       return Promise.resolve({ data: { results: [] } });
@@ -281,15 +281,15 @@ describe("SearchPanel vintage picker", () => {
     // 2026-11-23: one chart per horizon repeated the same price-history
     // line once per horizon).
     axios.get.mockImplementation((url) => {
-      if (url === "/wines/1/vintages") {
+      if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({ data: { vintages: [] } });
       }
-      if (url === "/wines/1/prices") {
+      if (url === "/v1/wines/1/prices") {
         return Promise.resolve({
           data: { vintage: 2015, prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }] },
         });
       }
-      if (url === "/wines/1/forecast") {
+      if (url === "/v1/wines/1/forecast") {
         return Promise.resolve({
           data: {
             forecasts: {

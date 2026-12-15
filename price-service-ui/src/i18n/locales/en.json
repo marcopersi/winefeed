@@ -1,0 +1,48 @@
+{
+  "app": { "title": "Wine Price Search" },
+  "tabs": { "search": "Search", "top": "Most price data" },
+  "search": {
+    "placeholder": "Search for a wine…",
+    "ariaLabel": "Search for a wine",
+    "unavailable": "Search is unavailable right now."
+  },
+  "wineDetail": { "defaultSubtitle": "Price history" },
+  "vintage": { "label": "Vintage" },
+  "prices": {
+    "loading": "Loading price history…",
+    "error": "Couldn't load the price history right now."
+  },
+  "common": {
+    "lots_one": "{{count}} lot",
+    "lots_other": "{{count}} lots",
+    "lotsWord_one": "lot",
+    "lotsWord_other": "lots"
+  },
+  "top": {
+    "intro": "The wines with the richest auction history in the database — the most reliable price time series to start exploring with.",
+    "error": "Couldn't load the leaderboard right now.",
+    "empty": "No price data yet."
+  },
+  "chart": { "priceEmpty": "No price history found for this wine yet." },
+  "forecast": {
+    "error": "Couldn't load the price estimate right now.",
+    "empty": "Not enough data yet for a price estimate.",
+    "disclaimer": "Estimate: median + 50/80/95% ranges — not investment advice.",
+    "tooltipPriceSuffix": "EUR (estimate)",
+    "horizon": {
+      "12m": {
+        "tick": "+12 months",
+        "tooltip": "12-month estimate",
+        "extrapolationNote": "The 12-month estimate extends well beyond recent prices — treat it with extra caution.",
+        "missingNote": "Not enough data yet for a 12-month estimate."
+      },
+      "next": {
+        "tick": "Next sale",
+        "tooltip": "next-sale estimate",
+        "extrapolationNote": "The next-sale estimate extends well beyond recent prices — treat it with extra caution.",
+        "missingNote": "Not enough data yet for a next-sale estimate."
+      }
+    }
+  },
+  "languageSwitcher": { "groupLabel": "Language" }
+}

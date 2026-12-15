@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { fetchTopWines } from "../lib/api.js";
 
 export default function TopWinesPanel({ onSelectWine }) {
+  const { t } = useTranslation();
   const [wines, setWines] = useState(null);
   const [error, setError] = useState(false);
 
@@ -26,13 +28,13 @@ export default function TopWinesPanel({ onSelectWine }) {
   }, []);
 
   if (error) {
-    return <p className="empty-note">Couldn't load the leaderboard right now.</p>;
+    return <p className="empty-note">{t("top.error")}</p>;
   }
   if (wines === null) {
     return null;
   }
   if (wines.length === 0) {
-    return <p className="empty-note">No price data yet.</p>;
+    return <p className="empty-note">{t("top.empty")}</p>;
   }
 
   const maxCount = wines[0].lot_count;
@@ -40,8 +42,7 @@ export default function TopWinesPanel({ onSelectWine }) {
   return (
     <div>
       <p className="wine-detail-sub" style={{ marginBottom: 16 }}>
-        The wines with the richest auction history in the database — the most
-        reliable price time series to start exploring with.
+        {t("top.intro")}
       </p>
       <ul className="leaderboard">
         {wines.map((w, i) => (
@@ -71,7 +72,9 @@ export default function TopWinesPanel({ onSelectWine }) {
             </span>
             <span className="leaderboard-count">
               {w.lot_count}
-              <span className="leaderboard-count-label">lots</span>
+              <span className="leaderboard-count-label">
+                {t("common.lotsWord", { count: w.lot_count })}
+              </span>
             </span>
           </li>
         ))}

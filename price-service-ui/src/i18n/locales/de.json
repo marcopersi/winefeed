@@ -1,0 +1,48 @@
+{
+  "app": { "title": "Weinpreis-Suche" },
+  "tabs": { "search": "Suche", "top": "Meiste Preisdaten" },
+  "search": {
+    "placeholder": "Wein suchen…",
+    "ariaLabel": "Wein suchen",
+    "unavailable": "Die Suche ist gerade nicht verfügbar."
+  },
+  "wineDetail": { "defaultSubtitle": "Preisverlauf" },
+  "vintage": { "label": "Jahrgang" },
+  "prices": {
+    "loading": "Preisverlauf wird geladen…",
+    "error": "Der Preisverlauf konnte gerade nicht geladen werden."
+  },
+  "common": {
+    "lots_one": "{{count}} Los",
+    "lots_other": "{{count}} Lose",
+    "lotsWord_one": "Los",
+    "lotsWord_other": "Lose"
+  },
+  "top": {
+    "intro": "Die Weine mit der umfangreichsten Auktionshistorie in der Datenbank — die zuverlässigsten Preisreihen zum Einstieg.",
+    "error": "Die Bestenliste konnte gerade nicht geladen werden.",
+    "empty": "Noch keine Preisdaten vorhanden."
+  },
+  "chart": { "priceEmpty": "Für diesen Wein liegt noch kein Preisverlauf vor." },
+  "forecast": {
+    "error": "Die Preisschätzung konnte gerade nicht geladen werden.",
+    "empty": "Für eine Preisschätzung liegen noch nicht genug Daten vor.",
+    "disclaimer": "Schätzung: Median + 50/80/95%-Bereiche — keine Anlageberatung.",
+    "tooltipPriceSuffix": "EUR (Schätzung)",
+    "horizon": {
+      "12m": {
+        "tick": "+12 Monate",
+        "tooltip": "Schätzung für 12 Monate",
+        "extrapolationNote": "Die Schätzung für 12 Monate geht deutlich über die jüngsten Preise hinaus — mit besonderer Vorsicht zu lesen.",
+        "missingNote": "Für eine Schätzung über 12 Monate liegen noch nicht genug Daten vor."
+      },
+      "next": {
+        "tick": "Nächste Auktion",
+        "tooltip": "Schätzung für die nächste Auktion",
+        "extrapolationNote": "Die Schätzung für die nächste Auktion geht deutlich über die jüngsten Preise hinaus — mit besonderer Vorsicht zu lesen.",
+        "missingNote": "Für eine Schätzung zur nächsten Auktion liegen noch nicht genug Daten vor."
+      }
+    }
+  },
+  "languageSwitcher": { "groupLabel": "Sprache" }
+}

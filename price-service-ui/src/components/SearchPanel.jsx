@@ -1,27 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { fetchForecast, fetchPrices, fetchVintages, searchWines } from "../lib/api.js";
 import ForecastChart from "./ForecastChart.jsx";
 import PriceChart from "./PriceChart.jsx";
-
-// Both horizons are wired up: the backend (price_forecasts /
-// calibrate.py) already serves each density_class its own
-// forecast/INSUFFICIENT_DATA decision per horizon, and ForecastChart's
-// own INSUFFICIENT_DATA handling already renders that correctly either
-// way -- so no UI-side gate is needed to keep "next" hidden for the
-// classes it still doesn't cover. "next" used to be hidden entirely
-// here because it failed its held-out coverage band in EVERY density
-// class; as of the 2026-11-22 review-fix recalibration it passes for
-// "10+" (see docs/forecast-calibration-report.md), so it is now shown
-// too -- listed second (not first) since "12m" covers every density
-// class and "next" still only covers one of the five, so the horizon
-// that actually has an estimate for most wines leads. `tick` is the
-// chart's own x-axis category label for that horizon's point (kept
-// short/plain, unlike `label`'s prose use in "Not enough data yet for
-// a {label} estimate.").
-const FORECAST_HORIZONS = [
-  { key: "12m", label: "12-month", tick: "+12 months" },
-  { key: "next", label: "next-sale", tick: "Next sale" },
-];
 
 function SearchIcon() {
   return (
@@ -45,6 +26,34 @@ function SearchIcon() {
 }
 
 export default function SearchPanel({ selectedWine, onSelectWine }) {
+  const { t } = useTranslation();
+  // Both horizons are wired up: the backend (price_forecasts /
+  // calibrate.py) already serves each density_class its own
+  // forecast/INSUFFICIENT_DATA decision per horizon, and ForecastChart's
+  // own INSUFFICIENT_DATA handling already renders that correctly either
+  // way -- so no UI-side gate is needed to keep "next" hidden for the
+  // classes it still doesn't cover. "next" used to be hidden entirely
+  // here because it failed its held-out coverage band in EVERY density
+  // class; as of the 2026-11-22 review-fix recalibration it passes for
+  // "10+" (see docs/forecast-calibration-report.md), so it is now shown
+  // too -- listed second (not first) since "12m" covers every density
+  // class and "next" still only covers one of the five, so the horizon
+  // that actually has an estimate for most wines leads. `tick` is the
+  // chart's own x-axis category label for that horizon's point.
+  // ForecastChart looks up its own prose (tooltip/extrapolation/missing
+  // sentences) by `key` under `forecast.horizon.<key>.*` directly -- no
+  // `label` field here, since a bare noun-phrase label can't be spliced
+  // into a grammatical DE/IT/FR sentence (e.g. "für {label}" needs an
+  // article the label doesn't carry). Lives inside the component (not a
+  // module-level constant) since `tick` needs t(). Memoized on `t` alone
+  // (react-i18next's `t` reference itself changes on language change,
+  // verified empirically -- see App.jsx's TABS) -- a fresh array per
+  // render would defeat any reference-identity memoization added
+  // downstream later (review finding).
+  const FORECAST_HORIZONS = useMemo(() => [
+    { key: "12m", tick: t("forecast.horizon.12m.tick") },
+    { key: "next", tick: t("forecast.horizon.next.tick") },
+  ], [t]);
   const [query, setQuery] = useState(selectedWine?.canonical_name ?? "");
   const [results, setResults] = useState([]);
   const [searchError, setSearchError] = useState(false);
@@ -271,14 +280,14 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
               onSelectWine(null);
             }
           }}
-          placeholder="Search for a wine…"
+          placeholder={t("search.placeholder")}
           autoFocus
-          aria-label="Search for a wine"
+          aria-label={t("search.ariaLabel")}
         />
       </div>
 
       {searchError && (
-        <p className="empty-note">Search is unavailable right now.</p>
+        <p className="empty-note">{t("search.unavailable")}</p>
       )}
 
       {results.length > 0 && (
@@ -298,7 +307,9 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
                 )}
                 {r.region && <span className="search-result-meta">({r.region})</span>}
               </span>
-              <span className="search-result-count">{r.lot_count} lots</span>
+              <span className="search-result-count">
+                {t("common.lots", { count: r.lot_count })}
+              </span>
             </li>
           ))}
         </ul>
@@ -309,7 +320,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           <h2 className="wine-detail-heading">{selectedWine.canonical_name}</h2>
           <p className="wine-detail-sub">
             {[selectedWine.producer, selectedWine.region].filter(Boolean).join(" · ") ||
-              "Price history"}
+              t("wineDetail.defaultSubtitle")}
           </p>
 
           {/* Gated on displayedVintage too: vintages and the default-
@@ -320,7 +331,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           {vintages.length > 1 && displayedVintage != null && (
             <div className="vintage-picker">
               <label htmlFor="vintage-select" className="vintage-picker-label">
-                Vintage
+                {t("vintage.label")}
               </label>
               <select
                 id="vintage-select"
@@ -338,9 +349,9 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           )}
 
           {pricesLoading ? (
-            <p className="empty-note">Loading price history…</p>
+            <p className="empty-note">{t("prices.loading")}</p>
           ) : pricesError ? (
-            <p className="empty-note">Couldn't load the price history right now.</p>
+            <p className="empty-note">{t("prices.error")}</p>
           ) : (
             <PriceChart prices={prices} />
           )}

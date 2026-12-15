@@ -1,0 +1,48 @@
+{
+  "app": { "title": "Recherche de prix du vin" },
+  "tabs": { "search": "Recherche", "top": "Le plus de données de prix" },
+  "search": {
+    "placeholder": "Rechercher un vin…",
+    "ariaLabel": "Rechercher un vin",
+    "unavailable": "La recherche n'est pas disponible pour le moment."
+  },
+  "wineDetail": { "defaultSubtitle": "Historique des prix" },
+  "vintage": { "label": "Millésime" },
+  "prices": {
+    "loading": "Chargement de l'historique des prix…",
+    "error": "Impossible de charger l'historique des prix pour le moment."
+  },
+  "common": {
+    "lots_one": "{{count}} lot",
+    "lots_other": "{{count}} lots",
+    "lotsWord_one": "lot",
+    "lotsWord_other": "lots"
+  },
+  "top": {
+    "intro": "Les vins avec l'historique d'enchères le plus riche de la base de données — les séries de prix les plus fiables pour commencer.",
+    "error": "Impossible de charger le classement pour le moment.",
+    "empty": "Aucune donnée de prix pour le moment."
+  },
+  "chart": { "priceEmpty": "Aucun historique de prix disponible pour ce vin pour le moment." },
+  "forecast": {
+    "error": "Impossible de charger l'estimation de prix pour le moment.",
+    "empty": "Pas encore assez de données pour une estimation de prix.",
+    "disclaimer": "Estimation : médiane + intervalles 50/80/95 % — pas un conseil d'investissement.",
+    "tooltipPriceSuffix": "EUR (estimation)",
+    "horizon": {
+      "12m": {
+        "tick": "+12 mois",
+        "tooltip": "Estimation à 12 mois",
+        "extrapolationNote": "L'estimation à 12 mois va bien au-delà des prix récents — à lire avec une prudence particulière.",
+        "missingNote": "Pas encore assez de données pour une estimation à 12 mois."
+      },
+      "next": {
+        "tick": "Prochaine vente",
+        "tooltip": "Estimation pour la prochaine vente",
+        "extrapolationNote": "L'estimation pour la prochaine vente va bien au-delà des prix récents — à lire avec une prudence particulière.",
+        "missingNote": "Pas encore assez de données pour une estimation de la prochaine vente."
+      }
+    }
+  },
+  "languageSwitcher": { "groupLabel": "Langue" }
+}

@@ -1,0 +1,236 @@
+"""The price API's 5 endpoints, mounted under /v1 (see main.py).
+
+Split out of main.py (Phase 1 "Fundament" REST/OpenAPI rework) -- db.py owns
+connections/queries, schemas.py owns response shapes, this module just wires
+the two together per endpoint. Docstrings carried over verbatim from the
+pre-split main.py.
+"""
+from fastapi import APIRouter, Query
+
+import db
+from schemas import (
+    ForecastQuantiles,
+    ForecastResponse,
+    PriceObservation,
+    PricesResponse,
+    SearchResponse,
+    TopWinesResponse,
+    VintageEntry,
+    VintagesResponse,
+    WineSummary,
+)
+
+router = APIRouter(prefix="/v1")
+
+
+def _empty_forecast():
+    return ForecastQuantiles(
+        median=None, q025=None, q10=None, q25=None,
+        q75=None, q90=None, q975=None,
+        flags="INSUFFICIENT_DATA", n_obs=0, last_obs_date=None,
+    )
+
+
+@router.get("/search", response_model=SearchResponse)
+def search(q: str = Query(..., min_length=2),
+           n: int = Query(20, ge=1, le=100)):
+    """Return up to ``n`` wines matching ``q`` in name or producer.
+
+    Ordering: prefix match on name first, then substring, then lot count
+    desc. ``lot_count`` here is a raw row count (fast: a plain index
+    lookup per matched wine), unlike /wines/top's priceable-only count --
+    this endpoint runs on every keystroke, so it can't afford a filter
+    that requires fetching every candidate lot row (see the perf note on
+    ``PRICEABLE``'s other uses). It's a relevance/tie-break signal here,
+    not a promise about what the chart will show.
+
+    The wine-matching filter runs in a CTE, evaluated once per ``wines``
+    row, before the join to ``lots`` -- with a scalar function (ulower)
+    in the filter, letting the planner evaluate it inline on the joined
+    result instead made it run once per *joined* row, i.e. once per lot
+    of every matched wine (confirmed: ~40x slower for a wine with many
+    lots) instead of once per wine.
+    """
+    escaped = db.escape_like(q)
+    like, prefix = f"%{escaped}%", f"{escaped}%"
+    rows = db.query(
+        """
+        WITH matched AS (
+            SELECT id, canonical_name, producer, region
+            FROM wines
+            WHERE ulower(canonical_name) LIKE ulower(?) ESCAPE '\\'
+               OR ulower(producer) LIKE ulower(?) ESCAPE '\\'
+        )
+        SELECT m.id, m.canonical_name, m.producer, m.region,
+               COUNT(l.id) AS lot_count
+        FROM matched m
+        LEFT JOIN lots l ON l.wine_ref_id = m.id
+        GROUP BY m.id
+        ORDER BY
+          CASE WHEN ulower(m.canonical_name) LIKE ulower(?) ESCAPE '\\' THEN 0
+               WHEN ulower(m.canonical_name) LIKE ulower(?) ESCAPE '\\' THEN 1
+               ELSE 2 END,
+          lot_count DESC
+        LIMIT ?
+        """,
+        (like, like, prefix, like, n))
+    return SearchResponse(results=[
+        WineSummary(wine_id=r["id"], canonical_name=r["canonical_name"],
+                    producer=r["producer"], region=r["region"],
+                    lot_count=r["lot_count"]) for r in rows])
+
+
+@router.get("/wines/top", response_model=TopWinesResponse)
+def top_wines(n: int = Query(10, ge=1, le=50)):
+    """Return the ``n`` wines with the most priceable observations.
+
+    This is a coverage ranking, not a price ranking: it answers "which
+    wines do we have the richest, chartable auction history for," useful
+    as a starting point when a reader doesn't already know what to
+    search for. Uses the same ``PRICEABLE`` definition as /search and
+    the price chart, so this count always matches what the chart plots.
+    """
+    rows = db.query(
+        f"""
+        SELECT w.id, w.canonical_name, w.producer, w.region, lc.lot_count
+        FROM wines w
+        JOIN (
+            SELECT l.wine_ref_id, COUNT(*) AS lot_count
+            FROM lots l WHERE {db.PRICEABLE}
+            GROUP BY l.wine_ref_id
+        ) lc ON lc.wine_ref_id = w.id
+        ORDER BY lc.lot_count DESC
+        LIMIT ?
+        """,
+        (n,))
+    return TopWinesResponse(results=[
+        WineSummary(wine_id=r["id"], canonical_name=r["canonical_name"],
+                    producer=r["producer"], region=r["region"],
+                    lot_count=r["lot_count"]) for r in rows])
+
+
+@router.get("/wines/{wine_id}/vintages", response_model=VintagesResponse)
+def vintages(wine_id: int):
+    """List vintages with priceable observations for a wine, by count desc.
+
+    Lets the UI offer a vintage picker instead of /wines/{id}/prices
+    silently mixing every vintage's prices into one undifferentiated
+    series.
+    """
+    rows = db.query(
+        f"""
+        SELECT l.vintage_final AS vintage, COUNT(*) AS lot_count
+        FROM lots l
+        WHERE l.wine_ref_id = ? AND {db.PRICEABLE}
+        GROUP BY l.vintage_final
+        ORDER BY lot_count DESC
+        """,
+        (wine_id,))
+    return VintagesResponse(wine_id=wine_id, vintages=[
+        VintageEntry(vintage=r["vintage"], lot_count=r["lot_count"])
+        for r in rows])
+
+
+@router.get("/wines/{wine_id}/forecast", response_model=ForecastResponse)
+def forecast(wine_id: int, vintage: int | None = Query(None)):
+    """Return Stufe-4-kalibrierte local_level-Prognosebaender fuer ein
+    (wine_id, vintage), Flasche 0,75l, ueber beide Horizonte ("next"/
+    "12m" -- literal strings, not imported from the ``forecast``
+    package: the API intentionally has no dependency on that package's
+    heavier requirements (pandas/statsmodels/...), only on the plain
+    ``price_forecasts`` table it writes -- see data/forecast/
+    build_price_forecasts.py's own module docstring for that contract
+    and MUST match its ``HORIZON_NEXT``/``HORIZON_12M`` constants).
+    Pinned to ``FORECAST_MODEL_VERSION`` (module-level, same literal-
+    constant convention) so a backtest/recalibration run that leaves
+    an older model_version's rows behind can't get served instead.
+
+    Values are EUR-per-0.75l, house-neutral estimates (no specific
+    future auction house's premium baked in, see build_price_forecasts
+    .py's own docstring on why) -- present them as an estimate, not a
+    specific house's expected hammer price.
+
+    Same default-vintage pick as /prices (most observations). A
+    horizon with no row (table not yet populated for this wine, or the
+    Stufe-3 decision rule flagged its density_class INSUFFICIENT_DATA)
+    comes back with every quantile ``null`` and
+    ``flags: "INSUFFICIENT_DATA"`` -- the plan's own 5.4 wording
+    ("Antwort ohne Punktwert bei INSUFFICIENT_DATA"), never a missing
+    key the UI would have to special-case.
+    """
+    def run(conn):
+        nonlocal vintage
+        if vintage is None:
+            vintage = db.default_vintage(conn, wine_id)
+            if vintage is None:
+                return None
+        return conn.execute(
+            """
+            SELECT horizon,
+                   median_eur AS median, q025_eur AS q025, q10_eur AS q10,
+                   q25_eur AS q25, q75_eur AS q75, q90_eur AS q90,
+                   q975_eur AS q975,
+                   flags, n_obs, last_obs_date
+            FROM price_forecasts
+            WHERE wine_ref_id = ? AND vintage = ? AND size_class = 7.5
+                  AND model_version = ?
+            """,
+            (wine_id, vintage, db.FORECAST_MODEL_VERSION)).fetchall()
+
+    rows = db.with_conn(run)
+    by_horizon = {r["horizon"]: ForecastQuantiles(
+        median=r["median"], q025=r["q025"], q10=r["q10"],
+        q25=r["q25"], q75=r["q75"], q90=r["q90"],
+        q975=r["q975"], flags=r["flags"], n_obs=r["n_obs"],
+        last_obs_date=r["last_obs_date"],
+    ) for r in (rows or [])}
+    for horizon in ("next", "12m"):
+        by_horizon.setdefault(horizon, _empty_forecast())
+    return ForecastResponse(wine_id=wine_id, vintage=vintage, size_class=7.5,
+                             forecasts=by_horizon)
+
+
+@router.get("/wines/{wine_id}/prices", response_model=PricesResponse)
+def prices(wine_id: int, vintage: int | None = Query(None)):
+    """Return the EUR/per-bottle price series for one (wine, vintage).
+
+    ``price_per_bottle_eur`` already normalizes currency, but a vintage is
+    a genuinely different product, not a unit-conversion issue -- mixing
+    vintages into one line previously plotted e.g. a 2015 bottle sold in
+    HKD right next to a 1982 bottle sold in GBP as if they were one
+    comparable series. Defaults to the vintage with the most observations
+    when none is given. ``PRICEABLE`` additionally restricts every
+    series here to standard 750ml bottles (see its own docstring) -- a
+    large-format lot's real price premium survives the currency/divide-
+    by-size conversion, so it isn't a comparable point on this line
+    either.
+    """
+    def run(conn):
+        nonlocal vintage
+        if vintage is None:
+            vintage = db.default_vintage(conn, wine_id)
+            if vintage is None:
+                return None
+        return conn.execute(
+            f"""
+            SELECT l.lot_date, l.price_per_bottle_eur AS price,
+                   p.name AS provider, a.location
+            FROM lots l
+            JOIN auctions a ON a.id = l.auction_id
+            JOIN providers p ON p.id = a.provider_id
+            WHERE l.wine_ref_id = ? AND l.vintage_final = ? AND {db.PRICEABLE}
+            ORDER BY l.lot_date
+            """,
+            (wine_id, vintage)).fetchall()
+
+    # Both statements (the default-vintage lookup and the series fetch)
+    # run on one connection via with_conn -- using query() twice here
+    # would open two separate connections for one logical request.
+    rows = db.with_conn(run)
+    if rows is None:
+        return PricesResponse(wine_id=wine_id, vintage=None, prices=[])
+    return PricesResponse(wine_id=wine_id, vintage=vintage, prices=[
+        PriceObservation(lot_date=r["lot_date"], price=r["price"],
+                          currency="EUR", provider=r["provider"],
+                          location=r["location"])
+        for r in rows])

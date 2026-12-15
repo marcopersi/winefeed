@@ -33,5 +33,7 @@ act push -v
 
 - act verwendet Docker-Container, um GitHub Actions lokal zu emulieren
 - Die `.actrc` Datei enthält die Standard-Konfiguration
-- Secrets werden aus `.github/workflows/.act-secrets` geladen
+- Secrets werden aus `.github/workflows/.act-secrets` geladen (nicht
+  versioniert -- einmalig von `.act-secrets.example` kopieren und bei
+  Bedarf echte Werte eintragen)
 - Der komplette Build dauert je nach Maschine 5-15 Minuten

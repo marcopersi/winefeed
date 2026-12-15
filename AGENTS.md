@@ -80,6 +80,16 @@
   `_apply_premium_policy` (Premium/Fees), `_apply_tax` (MwSt aufs Aufgeld),
   `_fill_lot_date` (auction_date → lot_date).
 
+## Webapp-Architektur
+
+- Server/Client-Trennung: `api/` (FastAPI, REST unter `/v1/...`) ist die
+  einzige Komponente mit Datenzugriff; `price-service-ui/` (React/Vite)
+  spricht ausschließlich diese API an. Siehe
+  `docs/adr-0001-server-client-boundary.md` für die verbindliche Regel
+  (insbesondere: kein Supabase-Key je im Frontend) und
+  `docs/data-api-security-plan.md` für das Security-/Tiering-Konzept
+  dahinter (Stufe 0-7, nur teilweise umgesetzt).
+
 ## Preis-Prognose (Stufe 0-5, docs/price-prediction-plan.md)
 
 - Stufe 0-4 (Datengrundlage, Baselines, local_level/Kalman, Kalibrierung)
