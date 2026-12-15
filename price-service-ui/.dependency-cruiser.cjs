@@ -9,10 +9,12 @@ module.exports = {
       to: { circular: true },
     },
     {
-      // Phase 2 introduces Supabase Auth, accessed only server-side (see
-      // docs/adr-0001-server-client-boundary.md). This rule makes that
-      // boundary technically enforceable from the first commit that
-      // could violate it, before any Supabase dependency exists at all.
+      // Phase 2 ended up NOT introducing Supabase (self-built FastAPI+JWT
+      // auth instead, see docs/adr-0001-server-client-boundary.md's
+      // 2026-12-15 correction) -- this rule stays anyway as a general
+      // "never a data-layer client directly in the browser" guardrail,
+      // enforceable from the first commit that could violate it even
+      // before any such dependency exists at all.
       //
       // `to.path` matches the RESOLVED path, not the bare import
       // specifier -- for an installed npm package that's
@@ -41,7 +43,7 @@ module.exports = {
       severity: "error",
       comment:
         "Only src/lib/api.js may call axios directly. Test files are " +
-        "exempt -- mocking axios there (vi.mock(\"axios\")) intercepts " +
+        'exempt -- mocking axios there (vi.mock("axios")) intercepts ' +
         "calls for assertions, it doesn't add a second production HTTP " +
         "call site.",
       from: { path: "^src", pathNot: "(^src/lib/api\\.js$|\\.test\\.jsx?$)" },

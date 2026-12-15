@@ -23,7 +23,9 @@
     "error": "Die Bestenliste konnte gerade nicht geladen werden.",
     "empty": "Noch keine Preisdaten vorhanden."
   },
-  "chart": { "priceEmpty": "Für diesen Wein liegt noch kein Preisverlauf vor." },
+  "chart": {
+    "priceEmpty": "Für diesen Wein liegt noch kein Preisverlauf vor."
+  },
   "forecast": {
     "error": "Die Preisschätzung konnte gerade nicht geladen werden.",
     "empty": "Für eine Preisschätzung liegen noch nicht genug Daten vor.",
@@ -44,5 +46,34 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Sprache" }
+  "languageSwitcher": { "groupLabel": "Sprache" },
+  "auth": {
+    "login": "Anmelden",
+    "logout": "Abmelden",
+    "register": "Registrieren",
+    "profile": "Profil",
+    "email": "E-Mail",
+    "password": "Passwort",
+    "currentPassword": "Aktuelles Passwort",
+    "newPassword": "Neues Passwort",
+    "tosAcceptPrefix": "Ich akzeptiere die",
+    "tosAcceptLinkText": "Nutzungsbedingungen",
+    "tosPageTitle": "Nutzungsbedingungen",
+    "tosLoading": "Wird geladen…",
+    "loginButton": "Anmelden",
+    "registerButton": "Konto erstellen",
+    "saveButton": "Speichern",
+    "noAccountYet": "Noch kein Konto?",
+    "haveAccountAlready": "Schon ein Konto?",
+    "role": { "admin": "Admin", "user": "Nutzer" },
+    "memberSince": "Mitglied seit {{date}}",
+    "passwordChanged": "Passwort geändert.",
+    "errors": {
+      "invalidCredentials": "E-Mail oder Passwort falsch.",
+      "emailTaken": "Für diese E-Mail existiert bereits ein Konto.",
+      "generic": "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
+      "wrongCurrentPassword": "Das aktuelle Passwort ist falsch.",
+      "accountLocked": "Dieses Konto ist gesperrt. Bitte wende dich an einen Administrator."
+    }
+  }
 }

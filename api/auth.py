@@ -1,0 +1,237 @@
+"""Identity endpoints: register/login/logout/me -- Phase 2 "Auth-Fundament"
+(docs/data-api-security-plan.md Stufe 2, decisions D1-D3: own login
+session as identity, JWT/session-cookie, no public API-key product).
+
+Session model: a signed JWT carries ``sub``/``jti``/``role``/``exp`` in an
+HttpOnly cookie; ``jti`` doubles as the row id in auth_db.sessions, so
+logout/lock can revoke server-side (2.2) instead of only clearing the
+client's cookie, which a stolen cookie would ignore anyway.
+"""
+import logging
+import os
+import time
+
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from passlib.context import CryptContext
+
+import auth_db
+from schemas import LoginRequest, RegisterRequest, TosResponse, UpdatePasswordRequest, UserResponse
+
+router = APIRouter(prefix="/v1/auth")
+
+_pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# A fixed, never-matching hash used solely to make login() run a bcrypt
+# verify for an unknown email too -- otherwise the unknown-email path
+# returns in roughly DB-lookup time while the wrong-password path takes an
+# extra bcrypt verify, a timing side-channel that re-enables the exact
+# email enumeration the identical error message below is meant to prevent.
+_DUMMY_HASH = _pwd_context.hash("not-a-real-password-just-for-timing")
+
+
+def _verify_password(plain, password_hash):
+    """``_pwd_context.verify`` wrapper -- bcrypt hard-rejects (ValueError)
+    any input over 72 bytes. schemas.py's validators block that on
+    register/update_password's *new* password, but login's and
+    update_me's *current*-password fields are compared against an
+    existing hash with no length validator of their own (an attacker
+    doesn't owe us a plausible password), so the over-length case must be
+    handled here too instead of surfacing as an uncaught 500."""
+    try:
+        return _pwd_context.verify(plain, password_hash)
+    except ValueError:
+        return False
+
+
+COOKIE_NAME = "wf_session"
+SESSION_TTL_SECONDS = 7 * 24 * 3600
+
+# Synced by hand with docs/tos-anti-scraping-clause.md's own version marker
+# (currently v0.2) -- no machine-readable version in that document to read
+# instead.
+TOS_VERSION = "0.2"
+# Served verbatim by GET /tos below so a user can actually read what
+# tos_accepted=true on /register means (plan step: Register's checkbox
+# links to the ToS text) -- same file TOS_VERSION is hand-synced to, so
+# the two can never drift apart from each other, even though both still
+# have to be kept in sync with the file by hand.
+_TOS_PATH = os.path.join(os.path.dirname(__file__), "..", "docs", "tos-anti-scraping-clause.md")
+
+JWT_ALGORITHM = "HS256"
+JWT_SECRET = os.environ.get("JWT_SECRET")
+if not JWT_SECRET:
+    # >=32 bytes -- PyJWT warns (InsecureKeyLengthWarning) below that for
+    # HS256 per RFC 7518 Section 3.2.
+    JWT_SECRET = "dev-insecure-secret-change-me-please-32-bytes-plus"
+    logging.warning(
+        "JWT_SECRET not set -- using an insecure default. Fine for local "
+        "dev, never for a real deployment.")
+
+# Only `true` when COOKIE_SECURE=true: local dev runs on http://localhost,
+# where a Secure cookie would simply never be sent back by the browser.
+# Stufe 1 (TLS-only) of the security plan is the real deployment
+# prerequisite for flipping this -- not done yet, not blocking this phase
+# (the app isn't publicly deployed at all, see data-api-security-plan.md
+# Section 2).
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
+
+
+def _set_session_cookie(response, session_id, user_id, role, expires_at_epoch):
+    token = jwt.encode(
+        # `sub` must be a string -- PyJWT enforces RFC 7519's "StringOrURI"
+        # type for the registered `sub` claim and rejects a bare int.
+        {"sub": str(user_id), "jti": session_id, "role": role, "exp": expires_at_epoch},
+        JWT_SECRET, algorithm=JWT_ALGORITHM)
+    response.set_cookie(
+        COOKIE_NAME, token, httponly=True, secure=COOKIE_SECURE,
+        samesite="lax", max_age=SESSION_TTL_SECONDS)
+
+
+def get_current_user(request: Request):
+    """FastAPI dependency for any endpoint that needs to know who's
+    asking -- verifies the JWT signature/expiry AND that the session
+    hasn't been server-side revoked (logout, future lock/ban), so a
+    cookie copied before a revocation stops working immediately instead
+    of surviving until its own `exp`."""
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        raise HTTPException(401, "not authenticated")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "invalid or expired session") from None
+
+    def run(conn):
+        session = auth_db.get_active_session(conn, payload["jti"])
+        if session is None:
+            return None
+        # Identity comes from the session row's own user_id, never from
+        # the token's `sub` claim -- the session row is the documented
+        # source of truth (docs/data-api-security-plan.md's STRIDE
+        # matrix for this endpoint group), and `sub` is attacker-visible
+        # payload that happens to be signed, not a second independent
+        # check. If `sub` were ever trusted instead, a token whose `sub`
+        # doesn't match its own session's real owner would authenticate
+        # as the wrong user.
+        return auth_db.get_user_by_id(conn, session["user_id"])
+
+    user = auth_db.with_conn(run)
+    if user is None:
+        raise HTTPException(401, "invalid or expired session")
+    if user["is_locked"]:
+        raise HTTPException(403, "account is locked")
+    # Stashed so update_me can revoke every *other* session on a password
+    # change without logging the current one out too (sqlite3.Row doesn't
+    # support item assignment, hence the dict copy).
+    result = dict(user)
+    result["_session_id"] = payload["jti"]
+    return result
+
+
+# The file's own appendix ("## Anhang -- Vollstaendigkeits-Check gegen
+# das 6.1.2-Abnahmekriterium") is internal review-process documentation
+# -- a completeness checklist and a list of open points for the pending
+# legal review (6.1.4) -- not part of the clause a user is agreeing to.
+# Served content stops there; the clause body above it (including its
+# own inline review-finding annotations, which explain the scope of
+# specific provisions and are left untouched) is served verbatim.
+_TOS_APPENDIX_MARKER = "## Anhang"
+
+
+@router.get("/tos", response_model=TosResponse)
+def get_tos():
+    """Public, unauthenticated -- the whole point is that a prospective
+    user can read this *before* registering (the checkbox on Register.jsx
+    links here), not just after agreeing to it."""
+    with open(_TOS_PATH, encoding="utf-8") as f:
+        content = f.read()
+    content = content.split(_TOS_APPENDIX_MARKER, 1)[0].rstrip()
+    return TosResponse(version=TOS_VERSION, content=content)
+
+
+@router.post("/register", response_model=UserResponse, status_code=201)
+def register(body: RegisterRequest):
+    password_hash = _pwd_context.hash(body.password)
+    user = auth_db.create_user(body.email, password_hash, TOS_VERSION)
+    if user is None:
+        raise HTTPException(409, "an account with this email already exists")
+    return UserResponse(email=user["email"], role=user["role"],
+                         created_at=user["created_at"])
+
+
+@router.post("/login", response_model=UserResponse)
+def login(body: LoginRequest, request: Request, response: Response):
+    def run(conn):
+        return auth_db.get_user_by_email(conn, body.email.lower())
+
+    user = auth_db.with_conn(run)
+    # Same "invalid email or password" message whether the email doesn't
+    # exist or the password is wrong -- distinguishing the two would let
+    # an attacker enumerate registered emails one guess at a time. Always
+    # run a bcrypt verify, even for an unknown email (against _DUMMY_HASH),
+    # so the unknown-email path doesn't return measurably faster than the
+    # wrong-password path -- a timing side-channel that would reopen the
+    # same enumeration the identical message is meant to close.
+    password_hash = user["password_hash"] if user is not None else _DUMMY_HASH
+    password_ok = _verify_password(body.password, password_hash)
+    if user is None or not password_ok:
+        raise HTTPException(401, "invalid email or password")
+    if user["is_locked"]:
+        raise HTTPException(403, "account is locked")
+
+    def create(conn):
+        return auth_db.create_session(
+            conn, user["id"], SESSION_TTL_SECONDS,
+            request.headers.get("user-agent"), request.client.host if request.client else None)
+
+    # auth_db.create_session's own expires_at (an ISO string, for the DB
+    # row) is intentionally unused here -- the JWT's `exp` claim needs a
+    # Unix epoch int instead, computed fresh right below.
+    session_id, _expires_at = auth_db.with_conn(create)
+    expires_epoch = int(time.time()) + SESSION_TTL_SECONDS
+    _set_session_cookie(response, session_id, user["id"], user["role"], expires_epoch)
+    return UserResponse(email=user["email"], role=user["role"],
+                         created_at=user["created_at"])
+
+
+@router.post("/logout", status_code=204)
+def logout(request: Request, response: Response):
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        try:
+            payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+            auth_db.with_conn(lambda conn: auth_db.revoke_session(conn, payload["jti"]))
+        except jwt.InvalidTokenError:
+            pass
+    response.delete_cookie(COOKIE_NAME)
+
+
+@router.get("/me", response_model=UserResponse)
+def me(current_user=Depends(get_current_user)):
+    return UserResponse(email=current_user["email"], role=current_user["role"],
+                         created_at=current_user["created_at"])
+
+
+@router.patch("/me", response_model=UserResponse)
+def update_me(body: UpdatePasswordRequest, current_user=Depends(get_current_user)):
+    if not _verify_password(body.current_password, current_user["password_hash"]):
+        # 400, not 401/403 -- get_current_user's own 401s (missing/
+        # expired/revoked session) and 403 (account locked) must both
+        # stay distinguishable from "you're properly authenticated and
+        # not locked, but that's not your current password"; reusing 403
+        # here would collide with the locked-account case above it on
+        # the exact same status code.
+        raise HTTPException(400, "current password is incorrect")
+    new_hash = _pwd_context.hash(body.new_password)
+
+    def run(conn):
+        auth_db.update_password(conn, current_user["id"], new_hash)
+        # A changed password is exactly the moment to kick out any other
+        # session (e.g. a stolen cookie on another device) -- the current
+        # one is kept so this request's own user isn't logged out by it.
+        auth_db.revoke_other_sessions(conn, current_user["id"], current_user["_session_id"])
+
+    auth_db.with_conn(run)
+    return UserResponse(email=current_user["email"], role=current_user["role"],
+                         created_at=current_user["created_at"])

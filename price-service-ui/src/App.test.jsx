@@ -1,10 +1,26 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import axios from "axios";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "./i18n/index.js";
 import App from "./App.jsx";
 
+vi.mock("axios");
+
 describe("App", () => {
+  beforeEach(() => {
+    // Every render mounts AuthProvider, which fires GET /v1/auth/me on
+    // mount -- default every test to "logged out" so SearchPanel/
+    // TopWinesPanel (which call axios.get too, via the same mocked
+    // module) don't receive an un-awaited `undefined` from an
+    // unconfigured auto-mock.
+    axios.get.mockRejectedValue({ response: { status: 401 } });
+  });
+
+  afterEach(() => {
+    vi.resetAllMocks();
+  });
+
   it("renders title and search input", () => {
     render(
       <MemoryRouter>
@@ -38,6 +54,46 @@ describe("App", () => {
       expect(screen.getByRole("tab", { name: "Suche" })).toBeInTheDocument();
       expect(
         screen.getByRole("tab", { name: "Meiste Preisdaten" }),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("auth header", () => {
+    it("shows a Log in link when logged out, which opens the login form", async () => {
+      render(
+        <MemoryRouter>
+          <App />
+        </MemoryRouter>,
+      );
+
+      const loginLink = await screen.findByRole("link", { name: /log in/i });
+      fireEvent.click(loginLink);
+
+      expect(
+        await screen.findByRole("heading", { name: /log in/i }),
+      ).toBeInTheDocument();
+      // The search/top tab bar doesn't apply to an account page.
+      expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    });
+
+    it("shows the user's email and a Log out control once a session exists", async () => {
+      axios.get.mockResolvedValue({
+        data: {
+          email: "a@b.com",
+          role: "user",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      });
+
+      render(
+        <MemoryRouter>
+          <App />
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByText("a@b.com")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /log out/i }),
       ).toBeInTheDocument();
     });
   });

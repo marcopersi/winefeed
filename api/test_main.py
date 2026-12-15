@@ -337,13 +337,16 @@ class TestSearch(unittest.TestCase):
         resp = self.client.get("/v1/search", params={"q": "montrose"})
         self.assertEqual(resp.status_code, 503)
 
-    def test_openapi_lists_all_five_endpoints(self):
+    def test_openapi_lists_all_endpoints(self):
         resp = self.client.get("/v1/openapi.json")
         self.assertEqual(resp.status_code, 200)
         paths = set(resp.json()["paths"].keys())
         self.assertEqual(paths, {
             "/v1/search", "/v1/wines/top", "/v1/wines/{wine_id}/vintages",
             "/v1/wines/{wine_id}/forecast", "/v1/wines/{wine_id}/prices",
+            # Phase 2 "Auth-Fundament":
+            "/v1/auth/register", "/v1/auth/login", "/v1/auth/logout",
+            "/v1/auth/me", "/v1/auth/tos",
         })
 
     def test_docs_ui_is_served(self):
