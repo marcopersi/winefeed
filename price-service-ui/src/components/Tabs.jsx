@@ -31,7 +31,12 @@ export default function Tabs({ tabs, activeId, onChange }) {
           role="tab"
           id={`tab-${tab.id}`}
           aria-selected={activeId === tab.id}
-          aria-controls={`tabpanel-${tab.id}`}
+          // Only the active route's panel div is actually mounted (App.jsx
+          // renders one matching <Route> at a time) -- pointing the
+          // inactive tab's aria-controls at a panel id that doesn't exist
+          // in the DOM is itself an accessibility bug, so it's omitted
+          // instead.
+          aria-controls={activeId === tab.id ? `tabpanel-${tab.id}` : undefined}
           className="tab-button"
           onClick={() => onChange(tab.id)}
         >

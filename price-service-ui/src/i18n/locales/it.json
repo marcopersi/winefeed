@@ -1,0 +1,48 @@
+{
+  "app": { "title": "Ricerca prezzi vino" },
+  "tabs": { "search": "Cerca", "top": "Più dati di prezzo" },
+  "search": {
+    "placeholder": "Cerca un vino…",
+    "ariaLabel": "Cerca un vino",
+    "unavailable": "La ricerca non è disponibile al momento."
+  },
+  "wineDetail": { "defaultSubtitle": "Andamento prezzi" },
+  "vintage": { "label": "Annata" },
+  "prices": {
+    "loading": "Caricamento dello storico prezzi…",
+    "error": "Impossibile caricare lo storico prezzi al momento."
+  },
+  "common": {
+    "lots_one": "{{count}} lotto",
+    "lots_other": "{{count}} lotti",
+    "lotsWord_one": "lotto",
+    "lotsWord_other": "lotti"
+  },
+  "top": {
+    "intro": "I vini con la storia d'asta più ricca nel database — le serie di prezzo più affidabili da cui iniziare.",
+    "error": "Impossibile caricare la classifica al momento.",
+    "empty": "Ancora nessun dato di prezzo."
+  },
+  "chart": { "priceEmpty": "Nessuno storico prezzi ancora disponibile per questo vino." },
+  "forecast": {
+    "error": "Impossibile caricare la stima di prezzo al momento.",
+    "empty": "Dati ancora insufficienti per una stima di prezzo.",
+    "disclaimer": "Stima: mediana + intervalli 50/80/95% — non è un consiglio di investimento.",
+    "tooltipPriceSuffix": "EUR (stima)",
+    "horizon": {
+      "12m": {
+        "tick": "+12 mesi",
+        "tooltip": "Stima a 12 mesi",
+        "extrapolationNote": "La stima a 12 mesi si estende ben oltre i prezzi recenti — da leggere con particolare cautela.",
+        "missingNote": "Dati ancora insufficienti per una stima a 12 mesi."
+      },
+      "next": {
+        "tick": "Prossima asta",
+        "tooltip": "Stima per la prossima asta",
+        "extrapolationNote": "La stima per la prossima asta si estende ben oltre i prezzi recenti — da leggere con particolare cautela.",
+        "missingNote": "Dati ancora insufficienti per una stima della prossima asta."
+      }
+    }
+  },
+  "languageSwitcher": { "groupLabel": "Lingua" }
+}

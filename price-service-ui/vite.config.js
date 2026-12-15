@@ -5,8 +5,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      "/search": "http://localhost:8000",
-      "/wines": "http://localhost:8000",
+      "/v1": "http://localhost:8000",
     },
   },
   test: {

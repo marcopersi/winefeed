@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import axios from "axios";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
 
@@ -7,7 +8,7 @@ vi.mock("axios");
 
 function mockAxios() {
   axios.get.mockImplementation((url) => {
-    if (url === "/wines/top") {
+    if (url === "/v1/wines/top") {
       return Promise.resolve({
         data: {
           results: [
@@ -22,18 +23,23 @@ function mockAxios() {
         },
       });
     }
-    if (url === "/wines/1/prices") {
+    if (url === "/v1/wines/1/prices") {
       return Promise.resolve({
         data: {
           wine_id: 1,
           vintage: 2015,
           prices: [
-            { lot_date: "2020-01-01", price: 500, currency: "EUR", provider: "demo" },
+            {
+              lot_date: "2020-01-01",
+              price: 500,
+              currency: "EUR",
+              provider: "demo",
+            },
           ],
         },
       });
     }
-    if (url === "/wines/1/vintages") {
+    if (url === "/v1/wines/1/vintages") {
       return Promise.resolve({ data: { wine_id: 1, vintages: [] } });
     }
     return Promise.resolve({ data: { results: [] } });
@@ -43,7 +49,11 @@ function mockAxios() {
 describe("cross-tab navigation", () => {
   it("opens a wine selected from the leaderboard on the search tab", async () => {
     mockAxios();
-    render(<App />);
+    render(
+      <MemoryRouter initialEntries={["/search"]}>
+        <App />
+      </MemoryRouter>,
+    );
 
     fireEvent.click(screen.getByRole("tab", { name: /most price data/i }));
 

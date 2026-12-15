@@ -1,14 +1,31 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
-  CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
   YAxis,
 } from "recharts";
 
-// "2020-06-15" -> "15.06.2020" (dd.MM.yyyy); unparseable input is shown as-is
-// rather than guessed at.
-export function formatDate(isoDate) {
+// "2020-06-15" -> "14. Dez. 2026"-style, in the given locale (follows the
+// active UI language, per the user's own decision for this phase) via
+// Intl.DateTimeFormat; unparseable input (e.g. a forecast tick label like
+// "+12 months", not a date at all) is shown as-is rather than guessed at.
+export function formatDate(isoDate, locale = "en") {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate || "");
-  return m ? `${m[3]}.${m[2]}.${m[1]}` : isoDate;
+  if (!m) {
+    return isoDate;
+  }
+  const date = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
 }
 
 // Shared with ForecastChart.jsx, whose fan chart plots the same kind of
@@ -16,12 +33,15 @@ export function formatDate(isoDate) {
 // real auction point's tooltip looking identical in both charts instead
 // of two markups that can quietly drift apart.
 export function HistoryTooltipBody({ point }) {
+  const { i18n } = useTranslation();
   return (
     <>
-      <p className="chart-tooltip-date">{formatDate(point.lot_date)}</p>
+      <p className="chart-tooltip-date">
+        {formatDate(point.lot_date, i18n.language)}
+      </p>
       <p className="chart-tooltip-value">
         <span className="chart-tooltip-swatch" aria-hidden="true" />
-        {point.price.toLocaleString(undefined, {
+        {point.price.toLocaleString(i18n.language, {
           maximumFractionDigits: 0,
         })}{" "}
         {point.currency}
@@ -66,21 +86,25 @@ export function useRevealOnData(hasData) {
 }
 
 export default function PriceChart({ prices }) {
+  const { t, i18n } = useTranslation();
   const hasData = prices.length > 0;
   const visible = useRevealOnData(hasData);
 
   if (!hasData) {
-    return <p className="empty-note">No price history found for this wine yet.</p>;
+    return <p className="empty-note">{t("chart.priceEmpty")}</p>;
   }
 
   return (
     <div className={`chart-card${visible ? " is-visible" : ""}`}>
       <ResponsiveContainer width="100%" height={380}>
-        <LineChart data={prices} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
+        <LineChart
+          data={prices}
+          margin={{ top: 8, right: 24, bottom: 0, left: 0 }}
+        >
           <CartesianGrid vertical={false} stroke="var(--gridline)" />
           <XAxis
             dataKey="lot_date"
-            tickFormatter={formatDate}
+            tickFormatter={(value) => formatDate(value, i18n.language)}
             tick={{ fill: "var(--text-muted)", fontSize: 12 }}
             axisLine={{ stroke: "var(--baseline)" }}
             tickLine={false}

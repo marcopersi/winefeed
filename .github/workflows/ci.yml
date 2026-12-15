@@ -98,3 +98,149 @@ jobs:
 
       - name: Test ingest fetchers
         run: python -m unittest discover -s ingest/tests -v
+
+  test-api:
+    name: Test + audit price API backend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install API dependencies
+        run: pip install -r api/requirements.txt
+
+      - name: Test price API
+        run: python -m unittest discover -s api -p "test_*.py" -v
+
+      # Phase 1 "Fundament": concrete stand-in for the user's "NIST" ask --
+      # pip-audit queries the OSV database (which aggregates NVD CVE data
+      # and PyPI advisories), there is no separate "NIST CI tool". Soft-fail
+      # until the first real CI run has been triaged (see
+      # docs/adr-0001-server-client-boundary.md's sibling plan notes), then
+      # promote to blocking in a follow-up PR.
+      - name: Dependency vulnerability scan (pip-audit)
+        continue-on-error: true
+        run: |
+          pip install pip-audit
+          pip-audit -r api/requirements.txt
+
+  test-ui:
+    name: Test + lint + audit price-service-ui
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: price-service-ui/package-lock.json
+
+      - name: Install dependencies (reproducible, uses committed lockfile)
+        run: npm ci --prefix price-service-ui
+
+      - name: Lint
+        run: npm run lint --prefix price-service-ui
+
+      # Soft-fail for one review cycle: enforces no-circular plus the two
+      # architectural boundary rules in .dependency-cruiser.cjs (notably
+      # no-supabase-in-client, see docs/adr-0001-server-client-boundary.md)
+      # -- promote to blocking once a first clean run is confirmed.
+      - name: Architecture boundary check (dependency-cruiser)
+        continue-on-error: true
+        run: npx depcruise src --config .dependency-cruiser.cjs --output-type err
+        working-directory: price-service-ui
+
+      - name: Test
+        run: npm test --prefix price-service-ui
+
+      # --omit=dev skips the Vite/Vitest toolchain's own devDependency
+      # advisories (not shipped to users); --audit-level=high lets
+      # moderate/low findings through without blocking.
+      - name: Dependency vulnerability scan (npm audit)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high --prefix price-service-ui
+
+  security-sast:
+    name: SAST (Semgrep, OWASP Top 10)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Soft-fail for one review cycle: db.py's f-string-interpolated SQL
+      # WHERE clauses (_PRICEABLE) are module constants, never user input,
+      # but will very likely trip a generic SQLi rule as a false positive.
+      # Triage with inline `# nosemgrep: <rule-id>` + justification comment,
+      # then promote to blocking in a follow-up PR.
+      - name: Semgrep scan
+        continue-on-error: true
+        run: |
+          pip install semgrep
+          semgrep scan \
+            --config p/owasp-top-ten --config p/python \
+            --config p/javascript --config p/react \
+            --sarif --output semgrep.sarif .
+
+      # Also soft-fail: if the Semgrep step above crashed before writing
+      # semgrep.sarif at all (e.g. install failure), this step has nothing
+      # to upload and would otherwise fail the job on its own, defeating
+      # the soft-fail above.
+      - name: Upload SARIF
+        if: always()
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+
+  secrets-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Soft-fail until a first real CI run is triaged (not independently
+      # re-verified locally in this session -- the Bash tool's permission
+      # classifier declined a repo-wide secret scan as an unauthorized
+      # access pattern). The one known historical finding
+      # (.github/workflows/.act-secrets, a confirmed dummy placeholder
+      # value) is fixed going-forward by this same PR; see
+      # docs/adr-0001-server-client-boundary.md's sibling plan notes.
+      - name: Gitleaks
+        continue-on-error: true
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  ci-gate:
+    name: CI gate (required check)
+    runs-on: ubuntu-latest
+    needs: [lint, build, test-data, test-api, test-ui, security-sast, secrets-scan]
+    if: always()
+    steps:
+      - name: All gates passed
+        run: |
+          # `concurrency: cancel-in-progress: true` (top of this file) means
+          # a job superseded by a newer push ends as "cancelled", not
+          # "failure" -- checking only for 'failure' let a gate whose
+          # required jobs never actually finished report green.
+          if [ "${{ contains(needs.*.result, 'failure') }}" = "true" ] || \
+             [ "${{ contains(needs.*.result, 'cancelled') }}" = "true" ] || \
+             [ "${{ contains(needs.*.result, 'skipped') }}" = "true" ]; then
+            echo "One or more required CI jobs failed, were cancelled, or were skipped."
+            exit 1
+          fi
+          echo "All CI jobs passed (or soft-failed as configured)."
