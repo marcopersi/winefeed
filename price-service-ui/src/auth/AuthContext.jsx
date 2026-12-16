@@ -23,21 +23,59 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .fetchMe()
-      .then((resp) => {
-        if (!cancelled && !authResolvedRef.current) setUser(resp.data);
-      })
-      .catch(() => {
-        // No session yet, or an expired/invalid one -- both just mean
-        // "not logged in," never a surfaced error on initial load.
-        if (!cancelled && !authResolvedRef.current) setUser(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    let retried = false;
+    let retryTimer = null;
+
+    function probe() {
+      api
+        .fetchMe()
+        .then((resp) => {
+          if (cancelled) return;
+          if (!authResolvedRef.current) setUser(resp.data);
+          setLoading(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          if (authResolvedRef.current) {
+            // An explicit login()/register()/logout() already resolved
+            // auth state while this probe was still in flight -- its
+            // result is moot (don't touch `user`), but `loading` must
+            // still clear here, since nothing else will: returning
+            // early without this left `loading` stuck at `true` forever
+            // whenever that race landed on a rejected probe.
+            setLoading(false);
+            return;
+          }
+          const status = err.response?.status;
+          // Inconclusive = no response at all (network error/timeout) or
+          // a 5xx (e.g. auth_db.with_conn's own 503 path) -- a valid
+          // session cookie may still exist, so one bounded retry avoids
+          // permanently showing a logged-in user as logged out until
+          // their next full page reload. Any other status (401 = no
+          // session, 403 = locked, ...) is conclusive and must not wait
+          // a second before showing it.
+          // Trade-off, accepted on purpose: this roughly doubles the
+          // worst case `loading` stays true (two full request timeouts
+          // -- lib/api.js's TIMEOUT_MS -- plus this delay, instead of
+          // one) in exchange for not showing a validly logged-in user as
+          // logged out on a single transient blip. Not shortened further
+          // here since lib/api.js's TIMEOUT_MS is shared across every
+          // request in the app, not just this probe.
+          const inconclusive = status === undefined || status >= 500;
+          if (inconclusive && !retried) {
+            retried = true;
+            retryTimer = setTimeout(probe, 1000);
+            return;
+          }
+          setUser(null);
+          setLoading(false);
+        });
+    }
+
+    probe();
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, []);
 
@@ -54,7 +92,18 @@ export function AuthProvider({ children }) {
   const register = useCallback(
     async (email, password, tosAccepted) => {
       await api.register(email, password, tosAccepted);
-      return login(email, password);
+      try {
+        return await login(email, password);
+      } catch (err) {
+        // The account now exists (the register() call above already
+        // succeeded/committed) even though this immediate auto-login
+        // failed (e.g. a transient network blip). Marking the error lets
+        // Register.jsx tell the user to just log in instead of retrying
+        // register with the same email, which would only get a
+        // confusing 409 "already exists" with no hint why.
+        err.accountCreatedButLoginFailed = true;
+        throw err;
+      }
     },
     [login],
   );
@@ -66,15 +115,24 @@ export function AuthProvider({ children }) {
     // are still live, so a reload would just log the user back in. A
     // failed request rethrows; callers that want a best-effort logout
     // regardless (Profile.jsx's 401 branch, where the session is already
-    // known dead) catch it themselves.
+    // known dead) catch it themselves and fall back to clearSession().
     authResolvedRef.current = true;
     await api.logout();
     setUser(null);
   }, []);
 
+  // For callers that already know -- independently of this specific
+  // logout() call's own success/failure -- that the session is dead
+  // server-side (e.g. Profile.jsx just got a 401 from a different
+  // request). Clears local state unconditionally, unlike logout() above.
+  const clearSession = useCallback(() => {
+    authResolvedRef.current = true;
+    setUser(null);
+  }, []);
+
   const value = useMemo(
-    () => ({ user, loading, login, register, logout }),
-    [user, loading, login, register, logout],
+    () => ({ user, loading, login, register, logout, clearSession }),
+    [user, loading, login, register, logout, clearSession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

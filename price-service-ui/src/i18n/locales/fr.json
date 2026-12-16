@@ -73,7 +73,10 @@
       "emailTaken": "Un compte existe déjà avec cet e-mail.",
       "generic": "Une erreur s'est produite. Veuillez réessayer.",
       "wrongCurrentPassword": "Le mot de passe actuel est incorrect.",
-      "accountLocked": "Ce compte est verrouillé. Veuillez contacter un administrateur."
+      "accountLocked": "Ce compte est verrouillé. Veuillez contacter un administrateur.",
+      "registeredButLoginFailed": "Votre compte a été créé, mais la connexion automatique a échoué. Veuillez utiliser la page de connexion.",
+      "invalidInput": "Veuillez vérifier l'adresse e-mail et le mot de passe (les mots de passe doivent comporter de 8 à 72 octets).",
+      "invalidPassword": "Veuillez vérifier votre nouveau mot de passe (il doit comporter de 8 à 72 octets)."
     }
   }
 }

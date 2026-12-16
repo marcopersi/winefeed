@@ -44,6 +44,17 @@ def _verify_password(plain, password_hash):
         return False
 
 
+def _extract_jti(payload):
+    """``jti`` is PyJWT's own registered claim name but isn't in its
+    default required-claims set, so a validly-signed token missing it
+    (e.g. forged against a leaked/insecure JWT_SECRET) would otherwise
+    reach ``payload["jti"]`` and raise an uncaught KeyError -- a plain 500
+    instead of a clean "no session" outcome. Single chokepoint so a future
+    call site can't reintroduce that bug by indexing the claim directly;
+    callers decide what "no session" means for them (401 vs. a no-op)."""
+    return payload.get("jti")
+
+
 COOKIE_NAME = "wf_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600
 
@@ -101,9 +112,12 @@ def get_current_user(request: Request):
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
     except jwt.InvalidTokenError:
         raise HTTPException(401, "invalid or expired session") from None
+    jti = _extract_jti(payload)
+    if jti is None:
+        raise HTTPException(401, "invalid or expired session")
 
     def run(conn):
-        session = auth_db.get_active_session(conn, payload["jti"])
+        session = auth_db.get_active_session(conn, jti)
         if session is None:
             return None
         # Identity comes from the session row's own user_id, never from
@@ -125,7 +139,7 @@ def get_current_user(request: Request):
     # change without logging the current one out too (sqlite3.Row doesn't
     # support item assignment, hence the dict copy).
     result = dict(user)
-    result["_session_id"] = payload["jti"]
+    result["_session_id"] = jti
     return result
 
 
@@ -144,8 +158,16 @@ def get_tos():
     """Public, unauthenticated -- the whole point is that a prospective
     user can read this *before* registering (the checkbox on Register.jsx
     links here), not just after agreeing to it."""
-    with open(_TOS_PATH, encoding="utf-8") as f:
-        content = f.read()
+    try:
+        with open(_TOS_PATH, encoding="utf-8") as f:
+            content = f.read()
+    except OSError:
+        # A deployment that ships api/ without docs/ alongside it, or a
+        # later rename of this file, would otherwise surface as a raw
+        # unhandled 500 on a mandatory step of the registration flow --
+        # mirror auth_db.with_conn's own clean-503 convention instead.
+        logging.exception("failed to read ToS file at %s", _TOS_PATH)
+        raise HTTPException(503, "terms of service text unavailable") from None
     content = content.split(_TOS_APPENDIX_MARKER, 1)[0].rstrip()
     return TosResponse(version=TOS_VERSION, content=content)
 
@@ -201,7 +223,11 @@ def logout(request: Request, response: Response):
     if token:
         try:
             payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-            auth_db.with_conn(lambda conn: auth_db.revoke_session(conn, payload["jti"]))
+            # Same missing-`jti` edge case as get_current_user above --
+            # a session-less token has nothing to revoke, not a crash.
+            jti = _extract_jti(payload)
+            if jti is not None:
+                auth_db.with_conn(lambda conn: auth_db.revoke_session(conn, jti))
         except jwt.InvalidTokenError:
             pass
     response.delete_cookie(COOKIE_NAME)
@@ -224,14 +250,22 @@ def update_me(body: UpdatePasswordRequest, current_user=Depends(get_current_user
         # the exact same status code.
         raise HTTPException(400, "current password is incorrect")
     new_hash = _pwd_context.hash(body.new_password)
-
-    def run(conn):
-        auth_db.update_password(conn, current_user["id"], new_hash)
-        # A changed password is exactly the moment to kick out any other
-        # session (e.g. a stolen cookie on another device) -- the current
-        # one is kept so this request's own user isn't logged out by it.
-        auth_db.revoke_other_sessions(conn, current_user["id"], current_user["_session_id"])
-
-    auth_db.with_conn(run)
+    # A changed password is exactly the moment to kick out any other
+    # session (e.g. a stolen cookie on another device) -- the current one
+    # is kept so this request's own user isn't logged out by it.
+    # auth_db.change_password_and_revoke_others makes these two writes
+    # atomic WITH RESPECT TO EACH OTHER: a failure between them can never
+    # leave the new password committed while the old sessions it meant to
+    # revoke are still live. It does NOT serialize against a login() that
+    # is concurrently in flight -- login() verifies the password and
+    # creates its session as two separate statements of its own (login(),
+    # not update_me), so a login() that already passed the password check right
+    # before this transaction commits can still create its new session
+    # just after the revoke ran, leaving that one session alive on the
+    # new password. Narrow (needs the valid old password plus a login
+    # racing the exact commit instant) and out of scope for this fix --
+    # noted here so the comment doesn't overclaim.
+    auth_db.with_conn(lambda conn: auth_db.change_password_and_revoke_others(
+        conn, current_user["id"], new_hash, current_user["_session_id"]))
     return UserResponse(email=current_user["email"], role=current_user["role"],
                          created_at=current_user["created_at"])

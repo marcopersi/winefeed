@@ -71,7 +71,10 @@
       "emailTaken": "An account with this email already exists.",
       "generic": "Something went wrong. Please try again.",
       "wrongCurrentPassword": "Current password is incorrect.",
-      "accountLocked": "This account is locked. Please contact an administrator."
+      "accountLocked": "This account is locked. Please contact an administrator.",
+      "registeredButLoginFailed": "Your account was created, but we couldn't log you in automatically. Please use the login page instead.",
+      "invalidInput": "Please check your email address and password (passwords must be 8 to 72 bytes long).",
+      "invalidPassword": "Please check your new password (it must be 8 to 72 bytes long)."
     }
   }
 }

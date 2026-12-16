@@ -69,6 +69,31 @@ describe("Login", () => {
     expect(screen.queryByText("profile page")).not.toBeInTheDocument();
   });
 
+  it("shows a generic error (not 'invalid credentials') on a network/5xx failure", async () => {
+    axios.get.mockRejectedValue({ response: { status: 401 } });
+    // No `response` at all -- a network error/timeout, same shape as a
+    // real failed axios request with no server reply (retroactive
+    // PR #201 review finding: this used to fall into the same branch as
+    // a genuine 401, telling a user with a correct password that it was
+    // wrong).
+    axios.post.mockRejectedValue(new Error("network error"));
+
+    renderLogin();
+    fireEvent.change(screen.getByLabelText(/email/i), {
+      target: { value: "a@b.com" },
+    });
+    fireEvent.change(screen.getByLabelText(/^password$/i), {
+      target: { value: "password123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /log in/i }));
+
+    await screen.findByText(/something went wrong/i);
+    expect(
+      screen.queryByText(/invalid email or password/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("profile page")).not.toBeInTheDocument();
+  });
+
   it("shows a distinct message for a locked account (403), without navigating", async () => {
     axios.get.mockRejectedValue({ response: { status: 401 } });
     axios.post.mockRejectedValue({ response: { status: 403 } });

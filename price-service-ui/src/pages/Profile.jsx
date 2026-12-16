@@ -7,7 +7,7 @@ import { updatePassword } from "../lib/api.js";
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, clearSession } = useAuth();
   const navigate = useNavigate();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -32,28 +32,48 @@ export default function Profile() {
       setNewPassword("");
     } catch (err) {
       // 400 = authenticated, account not locked, but that wasn't the
-      // current password. 401 = get_current_user's own check (session
-      // expired/revoked) ran first, before update_me's password check
-      // even executed -- a materially different situation that must not
-      // be told to the user as "wrong password" (api/auth.py's
-      // update_me).
+      // current password. 401 = get_current_user's own session check
+      // (expired/revoked) ran first, before update_me's password check
+      // even executed. 403 = get_current_user's OTHER check -- the
+      // account was locked after this session cookie was issued (e.g. an
+      // admin action mid-session). Both 401 and 403 mean this session
+      // can't do anything else here either way, so both get the same
+      // forced-logout treatment instead of "wrong password" (api/auth.py's
+      // update_me / get_current_user).
       if (err.response?.status === 400) {
         setStatus({
           kind: "error",
           message: t("auth.errors.wrongCurrentPassword"),
         });
-      } else if (err.response?.status === 401) {
+      } else if (err.response?.status === 401 || err.response?.status === 403) {
         navigatedAway = true;
         // Best-effort: logout()'s own POST can itself fail (e.g. the
-        // same network issue that just surfaced as this 401) -- the
-        // navigation away from a known-stale session must happen
+        // same network issue that just surfaced as this 401/403) -- the
+        // navigation away from a known-unusable session must happen
         // regardless, so this doesn't re-throw into the outer catch.
+        // clearSession() forces the local `user` state to clear even
+        // then, since this response already proves the session can't be
+        // used server-side independently of whether this logout POST
+        // itself succeeds -- otherwise AuthHeaderStatus etc. would keep
+        // rendering the stale user as logged in after the redirect.
         try {
           await logout();
         } catch {
-          // already navigating away below
+          clearSession();
         }
         navigate("/login", { replace: true });
+      } else if (err.response?.status === 422) {
+        // Backend validation on the NEW password (api/schemas.py: 8-72
+        // bytes, NUL byte) -- without this branch a password just over
+        // 72 bytes fell into the generic "try again" message, which a
+        // retry can never fix (removing the old maxLength={72} stopped
+        // truncating it, but left this gap). Profile's form has no email
+        // field, so this needs its own password-only wording instead of
+        // Register.jsx's combined "email and password" message.
+        setStatus({
+          kind: "error",
+          message: t("auth.errors.invalidPassword"),
+        });
       } else {
         setStatus({ kind: "error", message: t("auth.errors.generic") });
       }
@@ -92,8 +112,9 @@ export default function Profile() {
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             minLength={8}
-            // UX hint only -- see Register.jsx's identical note.
-            maxLength={72}
+            // No maxLength -- see Register.jsx's identical note on why
+            // that would silently truncate instead of surfacing the
+            // backend's 422.
             required
           />
         </label>
