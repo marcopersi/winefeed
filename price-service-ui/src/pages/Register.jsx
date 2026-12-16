@@ -21,14 +21,27 @@ export default function Register() {
       await register(email, password, tosAccepted);
       navigate("/profile");
     } catch (err) {
-      // 409 = email already registered (api/auth.py's register()); any
-      // other failure (422 validation, network, ...) gets the generic
-      // message rather than echoing a raw backend error string.
-      setError(
-        err.response?.status === 409
-          ? t("auth.errors.emailTaken")
-          : t("auth.errors.generic"),
-      );
+      if (err.accountCreatedButLoginFailed) {
+        // AuthContext's register() marks this: the account was actually
+        // created, only the immediate auto-login failed. Retrying this
+        // form would just get a confusing 409 "already exists" -- point
+        // at the login page instead.
+        setError(t("auth.errors.registeredButLoginFailed"));
+      } else if (err.response?.status === 409) {
+        // email already registered (api/auth.py's register()).
+        setError(t("auth.errors.emailTaken"));
+      } else if (err.response?.status === 422) {
+        // Backend validation (api/schemas.py: email format, password 8-72
+        // bytes, NUL byte, ToS not accepted) -- without this branch a
+        // password just over 72 bytes fell into the generic "try again"
+        // message, which a retry can never fix (removing the old
+        // maxLength={72} stopped truncating it, but left this gap).
+        setError(t("auth.errors.invalidInput"));
+      } else {
+        // Any other failure (network, timeout, 5xx, ...) gets the
+        // generic message rather than echoing a raw backend error string.
+        setError(t("auth.errors.generic"));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -55,12 +68,14 @@ export default function Register() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           minLength={8}
-          // UX hint only, not the real boundary -- bcrypt's 72-byte limit
-          // is bytes, not characters (api/schemas.py's MAX_PASSWORD_BYTES
-          // enforces that), so a password with multi-byte characters can
-          // still land at 422 even under this. Still catches the common
-          // ASCII case before a round trip.
-          maxLength={72}
+          // No maxLength here on purpose: it would silently truncate a
+          // typed/pasted password at the browser level (no warning), so
+          // the account gets created from a different password than the
+          // user believes they set -- the next login then fails against
+          // the full, untruncated string with no recovery flow. The
+          // backend's 422 (api/schemas.py's MAX_PASSWORD_BYTES) is the
+          // real boundary; over-length now surfaces the specific
+          // invalidInput message above instead of truncating.
           required
         />
       </label>

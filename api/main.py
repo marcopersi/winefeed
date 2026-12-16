@@ -37,10 +37,21 @@ CORS_ORIGINS = [
 ]
 
 # Phase 2 "Auth-Fundament": the session cookie needs allow_credentials --
-# without it, a browser on a different origin than the API (not the
-# vite-dev-proxy case, but any real deployment) silently drops the
-# Set-Cookie response header. Requires a concrete allow_origins list (never
-# "*"), which CORS_ORIGINS already is.
+# without it, a browser on a different *subdomain/port* than the API
+# (not the vite-dev-proxy case, but a same-site deployment) silently
+# drops the Set-Cookie response header. Requires a concrete allow_origins
+# list (never "*"), which CORS_ORIGINS already is.
+#
+# This alone is NOT sufficient for a genuinely cross-SITE deployment
+# (frontend and API on different registrable domains): the session
+# cookie is set with SameSite=Lax (auth.py's _set_session_cookie), which
+# browsers never send on cross-site fetch/XHR requests regardless of
+# CORS -- allow_credentials only controls whether the browser is willing
+# to send/accept a cookie that SameSite would allow in the first place.
+# The assumed deployment shape is therefore same-site (api./app. under
+# one registrable domain, or a same-origin reverse-proxy path), not
+# "any two arbitrary domains" -- a genuinely cross-site deployment would
+# need SameSite=None (plus Secure) instead, not attempted here.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,

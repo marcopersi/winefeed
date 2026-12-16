@@ -73,7 +73,10 @@
       "emailTaken": "Esiste già un account con questa email.",
       "generic": "Qualcosa è andato storto. Riprova.",
       "wrongCurrentPassword": "La password attuale non è corretta.",
-      "accountLocked": "Questo account è bloccato. Contatta un amministratore."
+      "accountLocked": "Questo account è bloccato. Contatta un amministratore.",
+      "registeredButLoginFailed": "Il tuo account è stato creato, ma non siamo riusciti ad accedere automaticamente. Usa invece la pagina di accesso.",
+      "invalidInput": "Controlla l'indirizzo email e la password (le password devono essere lunghe da 8 a 72 byte).",
+      "invalidPassword": "Controlla la tua nuova password (deve essere lunga da 8 a 72 byte)."
     }
   }
 }

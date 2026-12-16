@@ -25,10 +25,17 @@ export default function Login() {
         // the password may well have been correct, and the generic
         // message would send the user into a pointless retry loop.
         setError(t("auth.errors.accountLocked"));
-      } else {
+      } else if (err.response?.status === 401) {
         // Same generic message for "unknown email" and "wrong password" --
         // matches the backend's own non-enumerating 401 (see api/auth.py).
         setError(t("auth.errors.invalidCredentials"));
+      } else {
+        // A network error, timeout, or 503 (e.g. auth_db.with_conn's own
+        // error path) has no `response.status` of 401/403 at all -- telling
+        // the user their password is wrong here would be actively false
+        // and send them into a pointless retry loop with a correct
+        // password, instead of a transient-error message.
+        setError(t("auth.errors.generic"));
       }
     } finally {
       setSubmitting(false);

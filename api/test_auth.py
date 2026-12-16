@@ -71,6 +71,20 @@ class TestAuth(unittest.TestCase):
         resp = self.client.get("/v1/auth/tos")
         self.assertNotIn("Anhang", resp.json()["content"])
 
+    def test_tos_file_missing_is_503_not_500(self):
+        # A deployment that ships api/ without docs/ alongside it (or a
+        # later rename of this file) must surface as a clean 503, not an
+        # uncaught FileNotFoundError 500 (retroactive PR #201 review
+        # finding) -- mirrors auth_db.with_conn's own convention.
+        # pylint: disable=protected-access
+        original_path = auth._TOS_PATH
+        auth._TOS_PATH = "/no-such-directory-xyz/no-such-file.md"
+        try:
+            resp = self.client.get("/v1/auth/tos")
+        finally:
+            auth._TOS_PATH = original_path
+        self.assertEqual(resp.status_code, 503)
+
     def test_register_creates_account(self):
         resp = self._register()
         self.assertEqual(resp.status_code, 201)
@@ -194,6 +208,28 @@ class TestAuth(unittest.TestCase):
         resp = self.client.get("/v1/auth/me")
         self.assertEqual(resp.status_code, 401)
 
+    def test_me_with_token_missing_jti_is_401_not_500(self):
+        # `jti` isn't in PyJWT's default required-claims set, so a
+        # validly-signed token that simply omits it must still be
+        # rejected cleanly -- not reach payload["jti"] as an uncaught
+        # KeyError (retroactive PR #201 review finding).
+        token = jwt.encode(
+            {"sub": "1", "role": "user", "exp": int(time.time()) + 3600},
+            auth.JWT_SECRET, algorithm=auth.JWT_ALGORITHM)
+        forging_client = TestClient(main.app)
+        forging_client.cookies.set("wf_session", token)
+        resp = forging_client.get("/v1/auth/me")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_logout_with_token_missing_jti_does_not_crash(self):
+        token = jwt.encode(
+            {"sub": "1", "role": "user", "exp": int(time.time()) + 3600},
+            auth.JWT_SECRET, algorithm=auth.JWT_ALGORITHM)
+        forging_client = TestClient(main.app)
+        forging_client.cookies.set("wf_session", token)
+        resp = forging_client.post("/v1/auth/logout")
+        self.assertEqual(resp.status_code, 204)
+
     def test_logout_invalidates_session(self):
         self._register()
         self.client.post(
@@ -278,6 +314,42 @@ class TestAuth(unittest.TestCase):
         self.assertEqual(device_a.get("/v1/auth/me").status_code, 200)
         # Device B's session -- a stolen-cookie stand-in -- is kicked out.
         self.assertEqual(device_b.get("/v1/auth/me").status_code, 401)
+
+    def test_update_password_rolls_back_if_session_revoke_fails(self):
+        # change_password_and_revoke_others wraps both writes in one
+        # BEGIN IMMEDIATE/COMMIT (retroactive PR #201 review finding: as
+        # two separate autocommit statements, a failure in the second
+        # one -- revoking other sessions -- could leave the new password
+        # committed while a stolen cookie elsewhere stays live, the
+        # opposite of the intended security property). Simulate that
+        # second statement failing and confirm the FIRST one (the
+        # password change) was rolled back too, not left half-applied.
+        self._register()
+        self.client.post(
+            "/v1/auth/login", json={"email": "a@b.com", "password": "password123"})
+
+        original = auth_db.revoke_other_sessions
+
+        def failing_revoke(conn, user_id, keep_session_id):
+            raise sqlite3.OperationalError("simulated failure")
+
+        auth_db.revoke_other_sessions = failing_revoke
+        try:
+            resp = self.client.patch("/v1/auth/me", json={
+                "current_password": "password123", "new_password": "newpassword456",
+            })
+        finally:
+            auth_db.revoke_other_sessions = original
+        self.assertEqual(resp.status_code, 503)
+
+        # The password change must NOT have taken effect -- a fresh login
+        # with the OLD password still works, the new one does not.
+        still_old = self.client.post(
+            "/v1/auth/login", json={"email": "a@b.com", "password": "password123"})
+        self.assertEqual(still_old.status_code, 200)
+        not_new = self.client.post(
+            "/v1/auth/login", json={"email": "a@b.com", "password": "newpassword456"})
+        self.assertEqual(not_new.status_code, 401)
 
     def test_create_user_is_race_safe_for_duplicate_email(self):
         # Two threads registering the SAME email concurrently must not

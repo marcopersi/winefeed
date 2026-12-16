@@ -73,7 +73,10 @@
       "emailTaken": "Für diese E-Mail existiert bereits ein Konto.",
       "generic": "Etwas ist schiefgelaufen. Bitte erneut versuchen.",
       "wrongCurrentPassword": "Das aktuelle Passwort ist falsch.",
-      "accountLocked": "Dieses Konto ist gesperrt. Bitte wende dich an einen Administrator."
+      "accountLocked": "Dieses Konto ist gesperrt. Bitte wende dich an einen Administrator.",
+      "registeredButLoginFailed": "Dein Konto wurde erstellt, aber die automatische Anmeldung ist fehlgeschlagen. Bitte melde dich stattdessen über die Login-Seite an.",
+      "invalidInput": "Bitte überprüfe E-Mail-Adresse und Passwort (Passwörter müssen 8 bis 72 Bytes lang sein).",
+      "invalidPassword": "Bitte überprüfe dein neues Passwort (es muss 8 bis 72 Bytes lang sein)."
     }
   }
 }

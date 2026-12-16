@@ -126,6 +126,29 @@ def update_password(conn, user_id, password_hash):
         (password_hash, user_id))
 
 
+def change_password_and_revoke_others(conn, user_id, password_hash, keep_session_id):
+    """Atomically update the password AND revoke every other session --
+    as two separate autocommit statements (this module's connections run
+    with isolation_level=None), a failure between them could commit the
+    new password while a stolen cookie on another device stays live,
+    the exact opposite of the intended security property. BEGIN IMMEDIATE
+    mirrors create_user's own pattern for the same reason."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        update_password(conn, user_id, password_hash)
+        revoke_other_sessions(conn, user_id, keep_session_id)
+        conn.execute("COMMIT")
+    except Exception:
+        # Broader than sqlite3.Error on purpose: with_conn only maps
+        # sqlite3.Error to a clean 503, so this ROLLBACK is the one place
+        # that explicitly closes the transaction instead of leaving it to
+        # with_conn's connection-close-on-exit to roll back implicitly --
+        # cheap insurance against ANY failure between the two writes, not
+        # just a database-level one.
+        conn.execute("ROLLBACK")
+        raise
+
+
 def create_session(conn, user_id, ttl_seconds, user_agent, ip):
     session_id = str(uuid.uuid4())
     now = _now()
