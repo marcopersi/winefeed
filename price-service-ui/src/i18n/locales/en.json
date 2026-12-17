@@ -1,13 +1,22 @@
 {
-  "app": { "title": "Wine Price Search" },
-  "tabs": { "search": "Search", "top": "Most price data" },
+  "app": {
+    "title": "Wine Price Search"
+  },
+  "tabs": {
+    "search": "Search",
+    "top": "Most price data"
+  },
   "search": {
     "placeholder": "Search for a wine…",
     "ariaLabel": "Search for a wine",
     "unavailable": "Search is unavailable right now."
   },
-  "wineDetail": { "defaultSubtitle": "Price history" },
-  "vintage": { "label": "Vintage" },
+  "wineDetail": {
+    "defaultSubtitle": "Price history"
+  },
+  "vintage": {
+    "label": "Vintage"
+  },
   "prices": {
     "loading": "Loading price history…",
     "error": "Couldn't load the price history right now."
@@ -23,7 +32,9 @@
     "error": "Couldn't load the leaderboard right now.",
     "empty": "No price data yet."
   },
-  "chart": { "priceEmpty": "No price history found for this wine yet." },
+  "chart": {
+    "priceEmpty": "No price history found for this wine yet."
+  },
   "forecast": {
     "error": "Couldn't load the price estimate right now.",
     "empty": "Not enough data yet for a price estimate.",
@@ -44,7 +55,9 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Language" },
+  "languageSwitcher": {
+    "groupLabel": "Language"
+  },
   "auth": {
     "login": "Log in",
     "logout": "Log out",
@@ -63,7 +76,10 @@
     "saveButton": "Save",
     "noAccountYet": "No account yet?",
     "haveAccountAlready": "Already have an account?",
-    "role": { "admin": "Admin", "user": "User" },
+    "role": {
+      "admin": "Admin",
+      "user": "User"
+    },
     "memberSince": "Member since {{date}}",
     "passwordChanged": "Password changed.",
     "errors": {
@@ -105,5 +121,31 @@
       "loadFailed": "Couldn't load the user list right now.",
       "actionFailed": "That action failed. Please try again."
     }
+  },
+  "mfa": {
+    "title": "Two-factor authentication (TOTP)",
+    "enabled": "Two-factor authentication is enabled.",
+    "disabledHint": "Two-factor authentication is not enabled yet.",
+    "enableButton": "Enable two-factor authentication",
+    "disableButton": "Disable two-factor authentication",
+    "regenerateButton": "Generate new backup codes",
+    "continueButton": "Continue",
+    "confirmButton": "Confirm",
+    "codeLabel": "6-digit code",
+    "qrAlt": "QR code for your authenticator app",
+    "loginTitle": "Enter your two-factor code",
+    "backupCodesIntro": "Save these backup codes somewhere safe -- each one works once, and they won't be shown again:",
+    "backupCodesAck": "I've saved these codes",
+    "disabled": "Two-factor authentication has been disabled.",
+    "errors": {
+      "wrongPassword": "Current password is incorrect.",
+      "invalidCode": "Invalid or expired code.",
+      "alreadyEnabled": "Two-factor authentication is already enabled.",
+      "lockedOut": "Too many failed attempts -- try again in a few minutes.",
+      "notEnabled": "Two-factor authentication is not enabled."
+    },
+    "cancelButton": "Cancel",
+    "codeOrBackupLabel": "Code or backup code",
+    "qrFailed": "Couldn't render the QR code -- enter the secret above manually instead."
   }
 }

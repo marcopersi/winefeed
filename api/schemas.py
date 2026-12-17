@@ -165,11 +165,53 @@ class UserResponse(BaseModel):
     email: str
     role: str
     created_at: str
+    mfa_enabled: bool
 
 
 class TosResponse(BaseModel):
     version: str
     content: str
+
+
+# -- Phase 3b "MFA/TOTP" ------------------------------------------------
+
+
+class MfaRequiredResponse(BaseModel):
+    """login()'s alternate response shape when the account has MFA
+    enabled: no session cookie is set yet, ``pending_token`` must be
+    submitted together with a code to POST /v1/auth/mfa/verify."""
+    mfa_required: bool = True
+    pending_token: str
+
+
+class MfaVerifyLoginRequest(BaseModel):
+    pending_token: str
+    code: str
+
+
+class MfaEnrollStartRequest(BaseModel):
+    current_password: str
+
+
+class MfaEnrollStartResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+
+
+class MfaVerifyCodeRequest(BaseModel):
+    code: str
+
+
+class DisableMfaRequest(BaseModel):
+    current_password: str
+    code: str
+
+
+class MfaBackupCodesResponse(BaseModel):
+    """Backup codes in plaintext -- returned exactly once, right after
+    enroll/verify or backup-codes/regenerate succeeds; never retrievable
+    again afterwards (only their hashes are stored)."""
+    backup_codes: list[str]
 
 
 # -- Phase 3a "Admin-Fundament" ----------------------------------------------

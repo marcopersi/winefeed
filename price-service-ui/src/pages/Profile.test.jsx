@@ -254,4 +254,36 @@ describe("Profile", () => {
       "maxLength",
     );
   });
+
+  it("shows the MFA settings section for an admin", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        email: "admin@b.com",
+        role: "admin",
+        created_at: "2026-01-01T00:00:00Z",
+        mfa_enabled: false,
+      },
+    });
+    renderProfile();
+    await screen.findByText("admin@b.com");
+    expect(
+      screen.getByRole("button", { name: /enable two-factor/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the MFA settings section for a non-admin user", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        email: "a@b.com",
+        role: "user",
+        created_at: "2026-01-01T00:00:00Z",
+        mfa_enabled: false,
+      },
+    });
+    renderProfile();
+    await screen.findByText("a@b.com");
+    expect(
+      screen.queryByRole("button", { name: /enable two-factor/i }),
+    ).not.toBeInTheDocument();
+  });
 });

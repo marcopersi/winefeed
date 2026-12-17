@@ -123,3 +123,46 @@ export function deleteUser(userId) {
     withCredentials: true,
   });
 }
+
+// Phase 3b "MFA/TOTP": login()'s second step for an MFA-enabled account --
+// `pendingToken` comes from login()'s mfa_required response body, not a
+// cookie (no session exists yet at that point).
+export function verifyMfaLogin(pendingToken, code) {
+  return axios.post(
+    `${API_BASE}/auth/mfa/verify`,
+    { pending_token: pendingToken, code },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+export function enrollMfaStart(currentPassword) {
+  return axios.post(
+    `${API_BASE}/auth/mfa/enroll/start`,
+    { current_password: currentPassword },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+export function enrollMfaVerify(code) {
+  return axios.post(
+    `${API_BASE}/auth/mfa/enroll/verify`,
+    { code },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+export function disableMfa(currentPassword, code) {
+  return axios.post(
+    `${API_BASE}/auth/mfa/disable`,
+    { current_password: currentPassword, code },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+export function regenerateBackupCodes(code) {
+  return axios.post(
+    `${API_BASE}/auth/mfa/backup-codes/regenerate`,
+    { code },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}

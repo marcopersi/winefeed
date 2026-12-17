@@ -3,12 +3,13 @@ import { useTranslation } from "react-i18next";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { useForceLogout } from "../auth/useForceLogout.js";
+import MfaSettings from "../components/MfaSettings.jsx";
 import { formatDate } from "../components/PriceChart.jsx";
 import { updatePassword } from "../lib/api.js";
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { user, loading } = useAuth();
+  const { user, loading, refreshUser } = useAuth();
   const forceLogout = useForceLogout();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -116,6 +117,10 @@ export default function Profile() {
           {t("auth.saveButton")}
         </button>
       </form>
+
+      {user.role === "admin" && (
+        <MfaSettings user={user} onMfaChanged={refreshUser} />
+      )}
     </div>
   );
 }

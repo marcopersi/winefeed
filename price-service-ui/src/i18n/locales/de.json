@@ -1,13 +1,22 @@
 {
-  "app": { "title": "Weinpreis-Suche" },
-  "tabs": { "search": "Suche", "top": "Meiste Preisdaten" },
+  "app": {
+    "title": "Weinpreis-Suche"
+  },
+  "tabs": {
+    "search": "Suche",
+    "top": "Meiste Preisdaten"
+  },
   "search": {
     "placeholder": "Wein suchen…",
     "ariaLabel": "Wein suchen",
     "unavailable": "Die Suche ist gerade nicht verfügbar."
   },
-  "wineDetail": { "defaultSubtitle": "Preisverlauf" },
-  "vintage": { "label": "Jahrgang" },
+  "wineDetail": {
+    "defaultSubtitle": "Preisverlauf"
+  },
+  "vintage": {
+    "label": "Jahrgang"
+  },
   "prices": {
     "loading": "Preisverlauf wird geladen…",
     "error": "Der Preisverlauf konnte gerade nicht geladen werden."
@@ -46,7 +55,9 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Sprache" },
+  "languageSwitcher": {
+    "groupLabel": "Sprache"
+  },
   "auth": {
     "login": "Anmelden",
     "logout": "Abmelden",
@@ -65,7 +76,10 @@
     "saveButton": "Speichern",
     "noAccountYet": "Noch kein Konto?",
     "haveAccountAlready": "Schon ein Konto?",
-    "role": { "admin": "Admin", "user": "Nutzer" },
+    "role": {
+      "admin": "Admin",
+      "user": "Nutzer"
+    },
     "memberSince": "Mitglied seit {{date}}",
     "passwordChanged": "Passwort geändert.",
     "errors": {
@@ -107,5 +121,31 @@
       "loadFailed": "Die Nutzerliste konnte gerade nicht geladen werden.",
       "actionFailed": "Das hat nicht funktioniert. Bitte erneut versuchen."
     }
+  },
+  "mfa": {
+    "title": "Zwei-Faktor-Authentifizierung (TOTP)",
+    "enabled": "Zwei-Faktor-Authentifizierung ist aktiviert.",
+    "disabledHint": "Zwei-Faktor-Authentifizierung ist noch nicht aktiviert.",
+    "enableButton": "Zwei-Faktor-Authentifizierung aktivieren",
+    "disableButton": "Zwei-Faktor-Authentifizierung deaktivieren",
+    "regenerateButton": "Neue Backup-Codes erzeugen",
+    "continueButton": "Weiter",
+    "confirmButton": "Bestätigen",
+    "codeLabel": "6-stelliger Code",
+    "qrAlt": "QR-Code für deine Authenticator-App",
+    "loginTitle": "Gib deinen Zwei-Faktor-Code ein",
+    "backupCodesIntro": "Speichere diese Backup-Codes an einem sicheren Ort -- jeder funktioniert nur einmal und wird nicht erneut angezeigt:",
+    "backupCodesAck": "Ich habe diese Codes gespeichert",
+    "disabled": "Zwei-Faktor-Authentifizierung wurde deaktiviert.",
+    "errors": {
+      "wrongPassword": "Das aktuelle Passwort ist falsch.",
+      "invalidCode": "Ungültiger oder abgelaufener Code.",
+      "alreadyEnabled": "Zwei-Faktor-Authentifizierung ist bereits aktiviert.",
+      "lockedOut": "Zu viele Fehlversuche -- bitte in einigen Minuten erneut versuchen.",
+      "notEnabled": "Zwei-Faktor-Authentifizierung ist nicht aktiviert."
+    },
+    "cancelButton": "Abbrechen",
+    "codeOrBackupLabel": "Code oder Backup-Code",
+    "qrFailed": "QR-Code konnte nicht angezeigt werden -- gib stattdessen das Secret oben manuell ein."
   }
 }

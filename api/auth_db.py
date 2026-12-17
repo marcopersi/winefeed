@@ -35,6 +35,14 @@ TOUCH_LAST_SEEN_THROTTLE_SECONDS = 60
 # requests doesn't flicker someone to "offline".
 ONLINE_WINDOW_SECONDS = 5 * 60
 
+# Phase 3b "MFA/TOTP": lockout threshold/duration for repeated wrong
+# TOTP/backup codes -- shared across EVERY endpoint that checks one
+# (enroll/verify, disable, backup-codes/regenerate, login's second-step
+# verify) via attempt_totp_verification below. A per-endpoint counter
+# would let an attacker dodge the lockout by switching endpoints.
+TOTP_LOCKOUT_THRESHOLD = 5
+TOTP_LOCKOUT_SECONDS = 5 * 60
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,7 +54,13 @@ CREATE TABLE IF NOT EXISTS users (
     is_deleted INTEGER NOT NULL DEFAULT 0,
     email_hash_at_deletion TEXT,
     tos_version TEXT NOT NULL,
-    tos_accepted_at TEXT NOT NULL
+    tos_accepted_at TEXT NOT NULL,
+    totp_secret TEXT,
+    totp_pending_secret TEXT,
+    totp_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_failed_attempts INTEGER NOT NULL DEFAULT 0,
+    totp_locked_until TEXT,
+    totp_last_used_step INTEGER
 );
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -59,6 +73,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     ip TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS mfa_backup_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    code_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mfa_backup_codes_user_id ON mfa_backup_codes(user_id);
 """
 
 
@@ -83,6 +105,12 @@ def migrate_schema(conn):
             "last_seen_at" not in session_cols
             or "is_deleted" not in user_cols
             or "email_hash_at_deletion" not in user_cols
+            or "totp_secret" not in user_cols
+            or "totp_pending_secret" not in user_cols
+            or "totp_enabled" not in user_cols
+            or "totp_failed_attempts" not in user_cols
+            or "totp_locked_until" not in user_cols
+            or "totp_last_used_step" not in user_cols
         )
 
     if not missing_columns():
@@ -98,6 +126,20 @@ def migrate_schema(conn):
                 "ALTER TABLE users ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0")
         if "email_hash_at_deletion" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN email_hash_at_deletion TEXT")
+        if "totp_secret" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT")
+        if "totp_pending_secret" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN totp_pending_secret TEXT")
+        if "totp_enabled" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
+        if "totp_failed_attempts" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN totp_failed_attempts INTEGER NOT NULL DEFAULT 0")
+        if "totp_locked_until" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN totp_locked_until TEXT")
+        if "totp_last_used_step" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN totp_last_used_step INTEGER")
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -434,6 +476,186 @@ def revoke_all_sessions(conn, user_id):
     conn.execute(
         "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
         (_now(), user_id))
+
+
+def attempt_totp_verification(conn, user_id, verify_fn, on_success=None):
+    """Shared, ATOMIC lockout check-and-record for EVERY endpoint that
+    checks a TOTP/backup code (enroll/verify, disable, backup-codes/
+    regenerate, login's second-step verify) -- a per-endpoint counter
+    would let an attacker dodge the lockout by switching endpoints.
+
+    The lockout read, the actual code verification (``verify_fn``,
+    which may itself write -- e.g. the anti-replay step/backup-code
+    consumption below -- and MUST re-read whatever secret it checks
+    fresh from ``conn`` itself rather than trust an already-fetched
+    user dict, see totp.py), the optional ``on_success`` callback (DB
+    work that must only happen once the code is proven valid, e.g.
+    promoting a pending secret to active -- see mfa.py's enroll_verify),
+    and the failed-attempt write all happen inside ONE ``BEGIN
+    IMMEDIATE`` transaction. A previous version checked the lockout and
+    recorded the result in two SEPARATE transactions, with the actual
+    verification unlocked in between -- a burst of parallel requests
+    could all pass the (not-yet-updated) lockout check before any of
+    them recorded a failure, giving an attacker roughly "thread-count"
+    guesses per lockout window instead of TOTP_LOCKOUT_THRESHOLD.
+    Serializing the whole attempt removes that window: only one request
+    per user can be inside this function at a time, so every attempt
+    genuinely counts -- and, since nothing else can write to this row
+    while the BEGIN IMMEDIATE lock is held, ``on_success`` is guaranteed
+    to see the exact same secret value ``verify_fn`` just checked.
+
+    Returns ``"success"``, ``"locked"`` (verify_fn was never called --
+    a locked-out caller must not get another free guess), or ``"failed"``.
+    """
+    now_epoch = time.time()
+    now_iso = _iso(now_epoch)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT totp_locked_until, totp_failed_attempts FROM users WHERE id = ?",
+            (user_id,)).fetchone()
+        locked_until = row["totp_locked_until"] if row else None
+        if locked_until is not None and locked_until > now_iso:
+            conn.execute("COMMIT")
+            return "locked"
+        # A lock that has since expired starts the counter fresh -- otherwise
+        # a single wrong guess right after expiry would re-lock immediately.
+        attempts = (row["totp_failed_attempts"] or 0) if row else 0
+        if locked_until is not None and locked_until <= now_iso:
+            attempts = 0
+        if verify_fn(conn, now_epoch):
+            conn.execute(
+                "UPDATE users SET totp_failed_attempts = 0, totp_locked_until = NULL"
+                " WHERE id = ?", (user_id,))
+            if on_success is not None:
+                on_success(conn)
+            conn.execute("COMMIT")
+            return "success"
+        attempts += 1
+        new_locked_until = (
+            _iso(now_epoch + TOTP_LOCKOUT_SECONDS)
+            if attempts >= TOTP_LOCKOUT_THRESHOLD else None)
+        conn.execute(
+            "UPDATE users SET totp_failed_attempts = ?, totp_locked_until = ?"
+            " WHERE id = ?", (attempts, new_locked_until, user_id))
+        conn.execute("COMMIT")
+        return "failed"
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def record_totp_step_if_new(conn, user_id, step):
+    """Anti-replay for a LIVE (non-backup) TOTP code: a code is valid
+    for more than one step (see totp.py's offset window), so accepting
+    it once is not enough to prevent a second, later replay of the same
+    intercepted/shoulder-surfed code. Returns False (and does not
+    advance the stored step) if ``step`` is not strictly newer than the
+    last accepted one. Always called from within attempt_totp_verification's
+    own BEGIN IMMEDIATE above -- no transaction of its own here (SQLite
+    does not support nested transactions), which is exactly what makes
+    the lockout-plus-anti-replay check atomic as a whole."""
+    row = conn.execute(
+        "SELECT totp_last_used_step FROM users WHERE id = ?", (user_id,)).fetchone()
+    last_step = row["totp_last_used_step"] if row else None
+    if last_step is not None and step <= last_step:
+        return False
+    conn.execute(
+        "UPDATE users SET totp_last_used_step = ? WHERE id = ?", (step, user_id))
+    return True
+
+
+def start_totp_enrollment(conn, user_id, pending_secret):
+    """Store a new, not-yet-verified TOTP secret for ``user_id`` --
+    overwrites only totp_pending_secret, NEVER the active totp_secret, so
+    repeatedly calling this (e.g. restarting enrollment after closing the
+    browser mid-flow) can never touch an already-active MFA setup. Raises
+    409 if MFA is already enabled: re-enrollment must go through
+    disable_totp() first -- otherwise a hijacked session could silently
+    swap in its own secret and bypass disable()'s own password+code
+    guard, taking over MFA instead of merely failing to add it."""
+    user = get_user_by_id(conn, user_id)
+    if user["totp_enabled"]:
+        raise HTTPException(409, "MFA is already enabled -- disable it before re-enrolling")
+    conn.execute(
+        "UPDATE users SET totp_pending_secret = ? WHERE id = ?", (pending_secret, user_id))
+
+
+def complete_totp_enrollment(conn, user_id, backup_code_hashes, keep_session_id):
+    """Promote the pending secret to active, store the backup-code
+    hashes, and revoke every OTHER session for this user -- a session
+    hijacked BEFORE MFA was set up would otherwise keep working with
+    full admin rights for up to SESSION_TTL_SECONDS (7 days) even after
+    MFA is turned on; this closes that window the moment enrollment
+    succeeds.
+
+    Always called as attempt_totp_verification's ``on_success`` callback
+    -- no transaction of its own here (SQLite does not support nested
+    transactions). This is deliberate, not just for atomicity between
+    these three writes: it's what guarantees the secret promoted to
+    ``totp_secret`` here is the EXACT SAME value totp.py's verify_fn
+    just checked the submitted code against, with no writer able to
+    sneak in a different totp_pending_secret in between (closes a real
+    TOCTOU an earlier version had, see docs/data-api-security-plan.md
+    Section 2.5 / the §7 review log).
+
+    Deliberately does NOT reset totp_last_used_step: the pending secret
+    becomes the active secret, so the step that was just accepted to
+    *verify* enrollment must stay blocked for the active secret too --
+    resetting it here would let that same code (still inside pyotp's
+    verification window) be replayed immediately against a login's
+    second step."""
+    now = _now()
+    conn.execute(
+        "UPDATE users SET totp_secret = totp_pending_secret, totp_pending_secret = NULL,"
+        " totp_enabled = 1, totp_failed_attempts = 0, totp_locked_until = NULL"
+        " WHERE id = ?", (user_id,))
+    conn.executemany(
+        "INSERT INTO mfa_backup_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)",
+        [(user_id, h, now) for h in backup_code_hashes])
+    revoke_other_sessions(conn, user_id, keep_session_id)
+
+
+def disable_totp(conn, user_id):
+    """Turn MFA off and discard every backup code -- a disabled-then-
+    re-enrolled account must never be able to reuse an old backup code
+    from a previous enrollment."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL,"
+            " totp_enabled = 0, totp_failed_attempts = 0, totp_locked_until = NULL,"
+            " totp_last_used_step = NULL WHERE id = ?", (user_id,))
+        conn.execute("DELETE FROM mfa_backup_codes WHERE user_id = ?", (user_id,))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def replace_backup_codes(conn, user_id, code_hashes):
+    now = _now()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("DELETE FROM mfa_backup_codes WHERE user_id = ?", (user_id,))
+        conn.executemany(
+            "INSERT INTO mfa_backup_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)",
+            [(user_id, h, now) for h in code_hashes])
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def consume_backup_code(conn, user_id, code_hash):
+    """Atomically mark one unused backup code as used. The ``rowcount``
+    check (not a preceding SELECT) is what actually prevents a TOCTOU
+    double-spend if two requests race to redeem the same code -- only
+    the one whose UPDATE actually matched a still-unused row succeeds."""
+    cur = conn.execute(
+        "UPDATE mfa_backup_codes SET used_at = ? WHERE user_id = ? AND code_hash = ?"
+        " AND used_at IS NULL", (_now(), user_id, code_hash))
+    return cur.rowcount == 1
 
 
 def _now():
