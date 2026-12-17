@@ -221,7 +221,7 @@ jobs:
       # docs/adr-0001-server-client-boundary.md's sibling plan notes.
       - name: Gitleaks
         continue-on-error: true
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
