@@ -191,3 +191,35 @@ export function fetchAuditLog(limit = 50, offset = 0) {
     withCredentials: true,
   });
 }
+
+// Phase 3d "Admin-Dashboard/Import-Trigger": admin-only, same
+// session-cookie auth as the rest of /v1/admin/*.
+export function fetchDashboard() {
+  return axios.get(`${API_BASE}/admin/dashboard`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+// DELIBERATE CSRF defense, not dead code -- do not "simplify" this away.
+// The server decides what it dispatches (always ingest.yml@master), so
+// this body carries no information the backend reads; it exists purely
+// to make axios set a `Content-Type: application/json` header, which is
+// NOT a CORS "simple" content type. Unlike admin.py's PATCH/DELETE
+// routes (always browser-preflighted by HTTP method alone), a body-less
+// POST here would skip the preflight entirely and rely on SameSite=Lax
+// alone -- the one exception among /v1/admin/*'s write endpoints to the
+// "CORS allowlist + SameSite=Lax together" convention documented in
+// docs/data-api-security-plan.md's STRIDE row for this endpoint.
+// Replacing this with `axios.post(url, null, ...)` or `axios.post(url)`
+// would silently drop that preflight.
+const _FORCE_PREFLIGHT_BODY = {};
+
+export function triggerImport() {
+  // A longer timeout than the module default, since this round-trips to
+  // the GitHub Actions API, not just the local auth DB.
+  return axios.post(`${API_BASE}/admin/import/trigger`, _FORCE_PREFLIGHT_BODY, {
+    timeout: 15000,
+    withCredentials: true,
+  });
+}

@@ -1,12 +1,18 @@
 """Admin endpoints: user list/lock/unlock/soft-delete (Phase 3a
 "Admin-Fundament", docs/data-api-security-plan.md Stufe 2.4) plus
-search-log/session-history/audit-log (Phase 3c, Stufe 5).
+search-log/session-history/audit-log (Phase 3c, Stufe 5) plus the
+dashboard/import-trigger (Phase 3d).
 """
+import logging
+import os
 import secrets
+from datetime import datetime, timezone
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
 import auth_db
+import db
 # _pwd_context: reusing auth.py's own bcrypt CryptContext rather than
 # creating a second one -- hashing happens in this API layer, same
 # convention as auth.py's own register()/update_me(), never in auth_db.py
@@ -14,9 +20,20 @@ import auth_db
 from auth import _pwd_context, client_ip, require_admin  # pylint: disable=protected-access
 from schemas import (
     AdminActionLogEntry, AdminActionLogResponse, AdminUserResponse,
-    SearchLogEntry, SearchLogResponse, SessionEntry, UpdateUserLockRequest,
-    UserSessionsResponse,
+    BuildInfo, DashboardCounts, DashboardResponse, ImportTriggerResponse,
+    LastImportTrigger, SearchLogEntry, SearchLogResponse, SessionEntry,
+    UpdateUserLockRequest, UserSessionsResponse,
 )
+
+# Phase 3d: fine-grained PAT scoped to just this one repo, `Actions:
+# write` only (see docs/data-api-security-plan.md's STRIDE row for this
+# endpoint) -- deliberately not named GITHUB_TOKEN, which would collide
+# conceptually with both the `gh` CLI's own env var convention and
+# process.yml's built-in, differently-scoped `secrets.GITHUB_TOKEN`.
+INGEST_TRIGGER_TOKEN_ENV = "INGEST_TRIGGER_TOKEN"
+GITHUB_REPO = "marcopersi/winefeed"
+_DISPATCH_URL = (
+    f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/ingest.yml/dispatches")
 
 # dependencies=[Depends(require_admin)] on the ROUTER, not per endpoint --
 # a single forgotten Depends(require_admin) on one route can't happen this
@@ -118,3 +135,172 @@ def get_audit_log(limit: int = _LOG_LIMIT, offset: int = _LOG_OFFSET):
             action=r["action"], target_user_id=r["target_user_id"],
             target_email=r["target_email"], occurred_at=r["occurred_at"], ip=r["ip"])
         for r in rows])
+
+
+# -- Phase 3d "Admin-Dashboard/Import-Trigger" ------------------------------
+
+
+def _dashboard_counts(conn):
+    # One static query with four scalar subselects, not four separate
+    # round-trips (each paying its own statement-prepare/round-trip
+    # overhead) and not an f-string looped over table names either --
+    # CI's security-sast Semgrep scan flags dynamic SQL construction on
+    # sight even when, as here, nothing attacker-controlled ever reaches
+    # the query text (same reasoning as auth_db.list_users's own
+    # comment on this).
+    row = conn.execute("""
+        SELECT
+            (SELECT COUNT(*) FROM wines) AS wines,
+            (SELECT COUNT(*) FROM lots) AS lots,
+            (SELECT COUNT(*) FROM auctions) AS auctions,
+            (SELECT COUNT(*) FROM providers) AS providers
+    """).fetchone()
+    return DashboardCounts(
+        wines=row["wines"], lots=row["lots"], auctions=row["auctions"],
+        providers=row["providers"])
+
+
+def _last_build(conn):
+    # data/build_db.py's _record_build_metadata runs exactly once, right
+    # at the end of main() -- started_at == completed_at always, status
+    # is always the literal "OK" (no row at all on a crash). ORDER BY
+    # started_at, not rowid: build ids are content hashes, not
+    # sequential, so insertion order and id order aren't guaranteed to
+    # agree.
+    row = conn.execute(
+        "SELECT id, started_at, completed_at, status FROM builds"
+        " ORDER BY started_at DESC LIMIT 1").fetchone()
+    if row is None:
+        return None
+    return BuildInfo(
+        id=row["id"], started_at=row["started_at"],
+        completed_at=row["completed_at"], status=row["status"])
+
+
+def _next_scheduled_run_iso(now=None):
+    """Next firing of .github/workflows/ingest.yml's cron ("0 0 1 * *",
+    00:00 UTC on the 1st of the month) strictly after ``now`` (defaults
+    to the real current time). A closed-form calculation, not a
+    cron-parsing library -- the schedule is a single fixed literal, not
+    user-configurable input. Any ``now`` within a month is necessarily
+    at or after that month's own 00:00-on-the-1st occurrence (the first
+    instant of the month IS that occurrence), so the next one is always
+    in the following month, regardless of ``now``'s own day/time."""
+    now = now or datetime.now(timezone.utc)
+    if now.month == 12:
+        nxt = now.replace(
+            year=now.year + 1, month=1, day=1, hour=0, minute=0, second=0,
+            microsecond=0)
+    else:
+        nxt = now.replace(
+            month=now.month + 1, day=1, hour=0, minute=0, second=0,
+            microsecond=0)
+    return nxt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@router.get("/dashboard", response_model=DashboardResponse)
+def get_dashboard():
+    # One connection for both price-DB reads, not two -- db.with_conn's
+    # own docstring is explicit that a logically single request should
+    # open exactly one connection (the same reasoning as /prices picking
+    # a default vintage and then fetching its series in one call).
+    counts, last_build = db.with_conn(
+        lambda conn: (_dashboard_counts(conn), _last_build(conn)))
+    last_trigger_row = auth_db.with_conn(auth_db.get_last_import_trigger)
+    last_manual_trigger = (
+        LastImportTrigger(
+            triggered_at=last_trigger_row["triggered_at"],
+            triggered_by_email=last_trigger_row["email"],
+            outcome=last_trigger_row["outcome"])
+        if last_trigger_row is not None else None)
+    return DashboardResponse(
+        counts=counts, last_build=last_build,
+        next_scheduled_run=_next_scheduled_run_iso(),
+        last_manual_trigger=last_manual_trigger)
+
+
+def _finalize_trigger_best_effort(trigger_id, outcome):
+    """Called from trigger_import's own except blocks below, which are
+    about to raise their own HTTPException(502) regardless -- wrapped
+    in try/except so a failure HERE (e.g. the auth DB momentarily
+    contended) can't pre-empt that intended 502 with auth_db.with_conn's
+    own, less specific HTTPException(503): without this, the admin
+    would see an opaque 503 that hides the real GitHub-side cause, AND
+    (for the release case) the cooldown reservation would be left in
+    place since the DELETE never committed either. ``outcome=None``
+    means "release the reservation entirely" (nothing was dispatched);
+    any other value is passed straight to mark_import_trigger_outcome."""
+    try:
+        if outcome is None:
+            auth_db.with_conn(
+                lambda conn: auth_db.release_import_trigger_cooldown(conn, trigger_id))
+        else:
+            auth_db.with_conn(
+                lambda conn: auth_db.mark_import_trigger_outcome(conn, trigger_id, outcome))
+    except HTTPException:
+        logging.warning("failed to finalize import trigger %s bookkeeping", trigger_id)
+
+
+@router.post("/import/trigger", response_model=ImportTriggerResponse, status_code=202)
+def trigger_import(current_user=Depends(require_admin)):
+    # Phase 3d's whole reason for existing after 3b (MFA), not just
+    # alongside it: a real GitHub token sits behind this endpoint, so it
+    # must actually be enforced here, not merely documented as a
+    # sequencing assumption -- MFA is opt-in (3b), so this check is what
+    # makes the sequencing real instead of just a plan note.
+    if not current_user["totp_enabled"]:
+        raise HTTPException(
+            403,
+            "two-factor authentication must be enabled on this account "
+            "before triggering an import")
+    token = os.environ.get(INGEST_TRIGGER_TOKEN_ENV)
+    if not token:
+        # A clean, explicit 500 -- never a silent no-op that looks to the
+        # admin like the workflow was dispatched when nothing happened.
+        raise HTTPException(
+            500, f"{INGEST_TRIGGER_TOKEN_ENV} is not configured on the server")
+    reservation = auth_db.with_conn(
+        lambda conn: auth_db.record_import_trigger_if_not_cooling_down(
+            conn, current_user["id"]))
+    if reservation is None:
+        raise HTTPException(
+            429, "an import was already triggered recently -- please wait before retrying")
+    trigger_id, triggered_at = reservation
+    try:
+        resp = httpx.post(
+            _DISPATCH_URL, json={"ref": "master"},
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=10.0)
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        logging.warning("ingest dispatch rejected by GitHub (status %s)", status)
+        if status < 500:
+            # A 4xx is DEFINITIVE: GitHub rejected the request before
+            # queuing it (e.g. a bad/expired/mis-scoped token), so the
+            # cooldown reservation above is released rather than making
+            # the admin wait the full IMPORT_TRIGGER_COOLDOWN_SECONDS
+            # just to retry after fixing the token.
+            _finalize_trigger_best_effort(trigger_id, None)
+        else:
+            # A 5xx does NOT prove the dispatch was never queued
+            # server-side -- treat it the same as the ambiguous
+            # transport failure below, not as definitive: releasing the
+            # cooldown here could let an immediate retry double-dispatch
+            # a run GitHub actually accepted before erroring.
+            _finalize_trigger_best_effort(trigger_id, "ambiguous")
+        raise HTTPException(502, "failed to trigger the ingest workflow") from None
+    except httpx.HTTPError as exc:
+        # Network/timeout/connection failure -- AMBIGUOUS: GitHub may or
+        # may not have received the dispatch, so the cooldown slot is
+        # deliberately NOT released (kept via outcome="ambiguous" rather
+        # than deleted); a tight retry loop here would risk a double
+        # dispatch instead of just a wasted wait.
+        logging.warning("ingest dispatch failed: %s", exc)
+        _finalize_trigger_best_effort(trigger_id, "ambiguous")
+        raise HTTPException(502, "failed to trigger the ingest workflow") from None
+    _finalize_trigger_best_effort(trigger_id, "dispatched")
+    return ImportTriggerResponse(triggered_at=triggered_at)

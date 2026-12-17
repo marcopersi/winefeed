@@ -162,7 +162,47 @@
         "delete": "Supprimé"
       }
     },
-    "activitySummary": "{{count}} entrées, {{first}} – {{last}}"
+    "activitySummary": "{{count}} entrées, {{first}} – {{last}}",
+    "dashboard": {
+      "navLabel": "Tableau de bord",
+      "title": "Tableau de bord",
+      "counts": {
+        "wines": "Vins",
+        "lots": "Lots",
+        "auctions": "Enchères",
+        "providers": "Maisons"
+      },
+      "lastBuild": {
+        "title": "Dernière build de la base",
+        "hint": "Il s'agit de la dernière build de la base de données, pas de la dernière exécution d'import -- ingest.yml ne fait que valider le manifeste/l'archive brute, il n'écrit jamais ici.",
+        "none": "Aucune build enregistrée pour le moment.",
+        "started": "Démarrée",
+        "completed": "Terminée",
+        "status": "Statut",
+        "timeNote": "Ces deux horodatages sont affichés exactement comme la machine de build les a enregistrés (son horloge locale) -- sans conversion vers un fuseau horaire particulier.",
+        "deployNote": "Une nouvelle build ne devient qu'un artefact CI -- elle n'est pas déployée automatiquement. Elle doit toujours être déplacée manuellement là où l'API en cours d'exécution lit sa base de données."
+      },
+      "nextRun": {
+        "title": "Prochaine exécution planifiée",
+        "note": "Calculée à partir du calendrier mensuel fixe ; une exécution précédente encore en cours peut la repousser."
+      },
+      "lastTrigger": {
+        "title": "Dernier déclenchement manuel",
+        "none": "Jamais déclenché manuellement.",
+        "by": "{{email}} le {{date}}",
+        "unconfirmed": "Résultat non confirmé -- le déclenchement n'a peut-être pas atteint GitHub."
+      },
+      "triggerButton": "Déclencher l'import maintenant",
+      "triggering": "Déclenchement…",
+      "triggerSuccess": "Le workflow d'import a été déclenché.",
+      "mfaRequired": "Activez l'authentification à deux facteurs dans votre profil pour déclencher un import.",
+      "errors": {
+        "cooldown": "Un import a déjà été déclenché récemment -- veuillez patienter avant de réessayer.",
+        "notConfigured": "Le déclencheur d'import n'est pas configuré sur le serveur.",
+        "dispatchFailed": "Le déclenchement du workflow a échoué. Veuillez réessayer plus tard.",
+        "generic": "Échec de l'opération. Veuillez réessayer."
+      }
+    }
   },
   "mfa": {
     "title": "Authentification à deux facteurs (TOTP)",

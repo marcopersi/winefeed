@@ -290,3 +290,62 @@ class AdminActionLogEntry(BaseModel):
 class AdminActionLogResponse(BaseModel):
     total: int
     results: list[AdminActionLogEntry]
+
+
+# -- Phase 3d "Admin-Dashboard/Import-Trigger" -------------------------------
+
+
+class DashboardCounts(BaseModel):
+    wines: int
+    lots: int
+    auctions: int
+    providers: int
+
+
+class BuildInfo(BaseModel):
+    """The last DB BUILD (data/build_db.py via .github/workflows/
+    process.yml), NOT the last INGEST run (ingest.yml only commits the
+    manifest/archive, it never writes to the `builds` table) -- the
+    dashboard UI must label this clearly as "last DB build" so it isn't
+    mistaken for "last ingest".
+
+    ``started_at``/``completed_at``: verbatim from data/build_db.py's
+    own ``datetime.now().isoformat()`` -- naive, LOCAL to whatever
+    machine ran the build, no "Z"/offset, not normalized here. The
+    frontend must render these as opaque strings, never re-parse and
+    reformat them as if they carried a UTC timestamp (unlike every
+    other timestamp in this file, which really is UTC -- see
+    auth_db._iso)."""
+    id: str
+    started_at: str
+    completed_at: str | None
+    status: str
+
+
+class LastImportTrigger(BaseModel):
+    triggered_at: str
+    triggered_by_email: str
+    # "dispatched" (GitHub accepted it), "ambiguous" (GitHub never
+    # answered, or answered with a 5xx that doesn't prove nothing was
+    # queued) or null (the outcome UPDATE itself never landed -- a
+    # process crash, or a swallowed best-effort bookkeeping failure,
+    # possibly after an otherwise-successful dispatch -- both accepted,
+    # unresolved edge cases) -- the dashboard must not show every row
+    # as if it were a confirmed success; see auth_db.
+    # mark_import_trigger_outcome's own docstring.
+    outcome: str | None
+
+
+class DashboardResponse(BaseModel):
+    counts: DashboardCounts
+    last_build: BuildInfo | None
+    # Purely computed from the known, fixed monthly cron (ingest.yml's
+    # "0 0 1 * *") -- not a promise that a run will actually fire then
+    # (a held-open previous run, concurrency: cancel-in-progress: false,
+    # could push it later).
+    next_scheduled_run: str
+    last_manual_trigger: LastImportTrigger | None
+
+
+class ImportTriggerResponse(BaseModel):
+    triggered_at: str

@@ -162,7 +162,47 @@
         "delete": "Gelöscht"
       }
     },
-    "activitySummary": "{{count}} Einträge, {{first}} – {{last}}"
+    "activitySummary": "{{count}} Einträge, {{first}} – {{last}}",
+    "dashboard": {
+      "navLabel": "Dashboard",
+      "title": "Dashboard",
+      "counts": {
+        "wines": "Weine",
+        "lots": "Lose",
+        "auctions": "Auktionen",
+        "providers": "Häuser"
+      },
+      "lastBuild": {
+        "title": "Letzter DB-Build",
+        "hint": "Dies ist der letzte Datenbank-Build, nicht der letzte Ingest-Lauf -- ingest.yml committet nur das Rohmanifest/Archiv und schreibt nie hierher.",
+        "none": "Noch kein Build erfasst.",
+        "started": "Gestartet",
+        "completed": "Abgeschlossen",
+        "status": "Status",
+        "timeNote": "Diese beiden Zeitstempel werden genau so angezeigt, wie die Build-Maschine sie erfasst hat (ihre eigene lokale Uhr) -- nicht auf eine bestimmte Zeitzone umgerechnet.",
+        "deployNote": "Ein neuer Build entsteht nur als CI-Artefakt -- er wird nicht automatisch ausgeliefert. Er muss weiterhin manuell dorthin verschoben werden, wo die laufende API ihre Datenbank liest."
+      },
+      "nextRun": {
+        "title": "Nächster geplanter Lauf",
+        "note": "Rein rechnerisch aus dem festen monatlichen Zeitplan hergeleitet; ein noch laufender vorheriger Lauf kann dies nach hinten verschieben."
+      },
+      "lastTrigger": {
+        "title": "Letzter manueller Trigger",
+        "none": "Noch nie manuell ausgelöst.",
+        "by": "{{email}} am {{date}}",
+        "unconfirmed": "Ergebnis nicht bestätigt -- der Dispatch hat GitHub möglicherweise nicht erreicht."
+      },
+      "triggerButton": "Import jetzt auslösen",
+      "triggering": "Wird ausgelöst…",
+      "triggerSuccess": "Import-Workflow wurde ausgelöst.",
+      "mfaRequired": "Aktiviere die Zwei-Faktor-Authentifizierung in deinem Profil, um einen Import auszulösen.",
+      "errors": {
+        "cooldown": "Ein Import wurde bereits vor Kurzem ausgelöst -- bitte warte, bevor du es erneut versuchst.",
+        "notConfigured": "Der Import-Trigger ist auf dem Server nicht konfiguriert.",
+        "dispatchFailed": "Das Auslösen des Workflows ist fehlgeschlagen. Bitte versuche es später erneut.",
+        "generic": "Das hat nicht funktioniert. Bitte erneut versuchen."
+      }
+    }
   },
   "mfa": {
     "title": "Zwei-Faktor-Authentifizierung (TOTP)",

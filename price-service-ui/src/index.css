@@ -808,6 +808,59 @@ code {
   margin-top: 16px;
 }
 
+/* ------------------------------------------------------------------ */
+/* Admin Dashboard/Import-Trigger (Phase 3d)                           */
+/* ------------------------------------------------------------------ */
+
+.admin-dashboard-counts {
+  display: flex;
+  gap: 16px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.admin-dashboard-stat {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+  min-width: 100px;
+}
+
+.admin-dashboard-stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.admin-dashboard-stat-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.admin-dashboard-section {
+  margin-top: 24px;
+}
+
+.admin-dashboard-section h3 {
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.admin-dashboard-fact-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.admin-dashboard-fact-list li {
+  padding: 2px 0;
+}
+
 .tos-page {
   max-width: 640px;
 }
