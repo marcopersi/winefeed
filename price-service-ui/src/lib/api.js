@@ -95,3 +95,31 @@ export function updatePassword(currentPassword, newPassword) {
 export function fetchTos() {
   return axios.get(`${API_BASE}/auth/tos`, { timeout: TIMEOUT_MS });
 }
+
+// Phase 3a "Admin-Fundament": admin-only, same session-cookie auth as the
+// rest of /auth/* (withCredentials), enforced server-side by
+// require_admin on the whole /v1/admin router.
+export function fetchAdminUsers() {
+  return axios.get(`${API_BASE}/admin/users`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+// A single PATCH, not a lockUser()/unlockUser() pair -- mirrors
+// api/admin.py's one route for both directions (PATCH is always
+// CORS-preflighted, which a body-less POST would not be).
+export function setUserLocked(userId, locked) {
+  return axios.patch(
+    `${API_BASE}/admin/users/${userId}`,
+    { is_locked: locked },
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+export function deleteUser(userId) {
+  return axios.delete(`${API_BASE}/admin/users/${userId}`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}

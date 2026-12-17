@@ -102,9 +102,9 @@ def _set_session_cookie(response, session_id, user_id, role, expires_at_epoch):
 def get_current_user(request: Request):
     """FastAPI dependency for any endpoint that needs to know who's
     asking -- verifies the JWT signature/expiry AND that the session
-    hasn't been server-side revoked (logout, future lock/ban), so a
-    cookie copied before a revocation stops working immediately instead
-    of surviving until its own `exp`."""
+    hasn't been server-side revoked (logout, or Phase 3a's admin
+    lock/delete), so a cookie copied before a revocation stops working
+    immediately instead of surviving until its own `exp`."""
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise HTTPException(401, "not authenticated")
@@ -120,6 +120,25 @@ def get_current_user(request: Request):
         session = auth_db.get_active_session(conn, jti)
         if session is None:
             return None
+        # Best-effort "last seen" bump for Phase 3a's online-status admin
+        # view, on the SAME connection as the session lookup below --
+        # not a second auth_db.with_conn() call, which would open/close
+        # a whole separate connection for every single authenticated
+        # request. is_last_seen_stale() checks the session row already
+        # fetched above in Python FIRST, so the ~59/60 up-to-date
+        # requests skip touch_last_seen's own UPDATE entirely instead of
+        # relying on ITS OWN WHERE clause to turn it into a no-op write
+        # -- a no-op UPDATE still takes SQLite's write lock to evaluate.
+        # Must never raise and break the request, hence the blanket
+        # swallow -- this is a single, cheap statement (not a CPU-bound
+        # operation that could hold this connection's write lock for
+        # any meaningful time, contrast soft_delete_user's own bcrypt
+        # hash, deliberately computed before its BEGIN IMMEDIATE).
+        try:
+            if auth_db.is_last_seen_stale(session["last_seen_at"]):
+                auth_db.touch_last_seen(conn, jti)
+        except Exception:  # pylint: disable=broad-except
+            pass
         # Identity comes from the session row's own user_id, never from
         # the token's `sub` claim -- the session row is the documented
         # source of truth (docs/data-api-security-plan.md's STRIDE
@@ -141,6 +160,17 @@ def get_current_user(request: Request):
     result = dict(user)
     result["_session_id"] = jti
     return result
+
+
+def require_admin(current_user=Depends(get_current_user)):
+    """FastAPI dependency for the /v1/admin/* router. Only checks
+    current_user["role"] -- no separate is_deleted check here: a
+    soft-deleted row is also is_locked=1 (auth_db.soft_delete_user sets
+    both), and get_current_user above already raises 403 for that, so a
+    second check here would be dead, never-reachable duplication."""
+    if current_user["role"] != "admin":
+        raise HTTPException(403, "admin privileges required")
+    return current_user
 
 
 # The file's own appendix ("## Anhang -- Vollstaendigkeits-Check gegen

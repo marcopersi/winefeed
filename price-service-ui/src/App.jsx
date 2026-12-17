@@ -13,6 +13,7 @@ import LanguageSwitcher from "./components/LanguageSwitcher.jsx";
 import SearchPanel from "./components/SearchPanel.jsx";
 import Tabs from "./components/Tabs.jsx";
 import TopWinesPanel from "./components/TopWinesPanel.jsx";
+import AdminUsers from "./pages/AdminUsers.jsx";
 import Login from "./pages/Login.jsx";
 import Profile from "./pages/Profile.jsx";
 import Register from "./pages/Register.jsx";
@@ -54,9 +55,13 @@ function AppShell() {
   // management, not a wine-browsing view -- so the search/top tab bar
   // (which has no "active" state that would make sense there) is hidden
   // on those routes instead of misleadingly showing "Search" as active.
-  const isAccountRoute = ["/login", "/register", "/profile", "/tos"].includes(
-    location.pathname,
-  );
+  const isAccountRoute = [
+    "/login",
+    "/register",
+    "/profile",
+    "/tos",
+    "/admin/users",
+  ].includes(location.pathname);
 
   function openWineFromLeaderboard(wine) {
     setSelectedWine(wine);
@@ -119,6 +124,7 @@ function AppShell() {
         <Route path="/register" element={<Register />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/tos" element={<TermsOfService />} />
+        <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="*" element={<Navigate to="/search" replace />} />
       </Routes>
     </div>

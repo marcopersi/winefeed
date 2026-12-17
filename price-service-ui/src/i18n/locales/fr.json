@@ -78,5 +78,34 @@
       "invalidInput": "Veuillez vérifier l'adresse e-mail et le mot de passe (les mots de passe doivent comporter de 8 à 72 octets).",
       "invalidPassword": "Veuillez vérifier votre nouveau mot de passe (il doit comporter de 8 à 72 octets)."
     }
+  },
+  "admin": {
+    "navLabel": "Admin",
+    "title": "Gestion des utilisateurs",
+    "yes": "Oui",
+    "no": "Non",
+    "neverSeen": "Jamais",
+    "columns": {
+      "email": "E-mail",
+      "role": "Rôle",
+      "loggedIn": "Connecté",
+      "online": "En ligne",
+      "lastSeen": "Dernière activité",
+      "actions": "Actions"
+    },
+    "badges": {
+      "locked": "Verrouillé",
+      "deleted": "Supprimé"
+    },
+    "lockButton": "Verrouiller",
+    "unlockButton": "Déverrouiller",
+    "deleteButton": "Supprimer",
+    "confirmDelete": "Vraiment supprimer ? Cette action est irréversible.",
+    "confirmDeleteButton": "Oui, supprimer",
+    "cancelButton": "Annuler",
+    "errors": {
+      "loadFailed": "Impossible de charger la liste des utilisateurs pour le moment.",
+      "actionFailed": "Échec de l'opération. Veuillez réessayer."
+    }
   }
 }

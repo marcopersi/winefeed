@@ -170,3 +170,28 @@ class UserResponse(BaseModel):
 class TosResponse(BaseModel):
     version: str
     content: str
+
+
+# -- Phase 3a "Admin-Fundament" ----------------------------------------------
+
+
+class AdminUserResponse(BaseModel):
+    """email_hash_at_deletion is deliberately NOT included here -- it's a
+    DB column for a hypothetical future legal need (see auth_db.py's
+    soft_delete_user), not a field the admin UI routinely shows."""
+    id: int
+    email: str
+    role: str
+    is_locked: bool
+    is_deleted: bool
+    created_at: str
+    # "eingeloggt" (a non-revoked, non-expired session exists -- can stay
+    # true for up to 7 days) vs. "online" (last_seen_at within the last 5
+    # minutes) are deliberately separate signals -- see auth_db.list_users.
+    has_active_session: bool
+    is_online: bool
+    last_seen_at: str | None
+
+
+class UpdateUserLockRequest(BaseModel):
+    is_locked: bool
