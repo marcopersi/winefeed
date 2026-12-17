@@ -296,6 +296,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           placeholder={t("search.placeholder")}
           autoFocus
           aria-label={t("search.ariaLabel")}
+          maxLength={200}
         />
       </div>
 

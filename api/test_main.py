@@ -6,6 +6,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+import auth_db
 import db
 import main
 
@@ -114,10 +115,21 @@ class TestSearch(unittest.TestCase):
         conn.commit()
         conn.close()
         db.DB_PATH = self.tmp_path
+        # Phase 3c: /v1/search now best-effort writes to auth_db on every
+        # call -- without this override it would hit whatever
+        # auth_db.AUTH_DB_PATH happens to default to (the real
+        # app_auth.sqlite next to this module), same convention as every
+        # other test file that touches auth_db.
+        with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
+            self.auth_tmp_path = tmp.name
+        self.original_auth_db_path = auth_db.AUTH_DB_PATH
+        auth_db.AUTH_DB_PATH = self.auth_tmp_path
         self.client = TestClient(main.app)
 
     def tearDown(self):
         os.unlink(self.tmp_path)
+        auth_db.AUTH_DB_PATH = self.original_auth_db_path
+        os.unlink(self.auth_tmp_path)
 
     def test_search_returns_matches(self):
         resp = self.client.get("/v1/search", params={"q": "montrose"})
@@ -353,6 +365,9 @@ class TestSearch(unittest.TestCase):
             "/v1/auth/mfa/verify", "/v1/auth/mfa/enroll/start",
             "/v1/auth/mfa/enroll/verify", "/v1/auth/mfa/disable",
             "/v1/auth/mfa/backup-codes/regenerate",
+            # Phase 3c "Search-Log/Aktivitätshistorie/Admin-Aktions-Log":
+            "/v1/admin/users/{user_id}/sessions", "/v1/admin/search-log",
+            "/v1/admin/audit-log",
         })
 
     def test_docs_ui_is_served(self):

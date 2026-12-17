@@ -5,9 +5,11 @@ connections/queries, schemas.py owns response shapes, this module just wires
 the two together per endpoint. Docstrings carried over verbatim from the
 pre-split main.py.
 """
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
+import auth_db
 import db
+from auth import client_ip
 from schemas import (
     ForecastQuantiles,
     ForecastResponse,
@@ -32,7 +34,7 @@ def _empty_forecast():
 
 
 @router.get("/search", response_model=SearchResponse)
-def search(q: str = Query(..., min_length=2),
+def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
            n: int = Query(20, ge=1, le=100)):
     """Return up to ``n`` wines matching ``q`` in name or producer.
 
@@ -50,6 +52,12 @@ def search(q: str = Query(..., min_length=2),
     result instead made it run once per *joined* row, i.e. once per lot
     of every matched wine (confirmed: ~40x slower for a wine with many
     lots) instead of once per wine.
+
+    Phase 3c (docs/data-api-security-plan.md Stufe 5): best-effort logs
+    this query to auth_db's search_log (masked IP, truncated query,
+    user_id always NULL today -- this endpoint has no auth dependency)
+    -- logging failure must never break a search, same convention as
+    api/auth.py's touch_last_seen call.
     """
     escaped = db.escape_like(q)
     like, prefix = f"%{escaped}%", f"{escaped}%"
@@ -74,10 +82,24 @@ def search(q: str = Query(..., min_length=2),
         LIMIT ?
         """,
         (like, like, prefix, like, n))
-    return SearchResponse(results=[
+    results = [
         WineSummary(wine_id=r["id"], canonical_name=r["canonical_name"],
                     producer=r["producer"], region=r["region"],
-                    lot_count=r["lot_count"]) for r in rows])
+                    lot_count=r["lot_count"]) for r in rows]
+    try:
+        ip = client_ip(request)
+        # Short busy_timeout: this is a public, unauthenticated path --
+        # a contended admin action holding the auth DB's write lock
+        # must never stall search itself, see with_conn's own
+        # busy_timeout_ms docstring. 200ms is here to let an
+        # UNCONTENDED write still succeed normally, not to simulate an
+        # always-immediate failure.
+        auth_db.with_conn(
+            lambda conn: auth_db.record_search(conn, None, q, len(results), ip),
+            busy_timeout_ms=200)
+    except Exception:  # pylint: disable=broad-except
+        pass
+    return SearchResponse(results=results)
 
 
 @router.get("/wines/top", response_model=TopWinesResponse)

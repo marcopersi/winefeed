@@ -38,9 +38,17 @@ export default function AuthHeaderStatus() {
   return (
     <div className="app-auth-status">
       {user.role === "admin" && (
-        <Link to="/admin/users" className="app-auth-link">
-          {t("admin.navLabel")}
-        </Link>
+        <>
+          <Link to="/admin/users" className="app-auth-link">
+            {t("admin.navLabel")}
+          </Link>
+          <Link to="/admin/search-log" className="app-auth-link">
+            {t("admin.searchLog.navLabel")}
+          </Link>
+          <Link to="/admin/audit-log" className="app-auth-link">
+            {t("admin.auditLog.navLabel")}
+          </Link>
+        </>
       )}
       <Link to="/profile" className="app-auth-link">
         {user.email}

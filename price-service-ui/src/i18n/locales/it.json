@@ -105,7 +105,12 @@
       "loggedIn": "Connesso",
       "online": "Online",
       "lastSeen": "Ultimo accesso",
-      "actions": "Azioni"
+      "actions": "Azioni",
+      "sessionCreated": "Creata",
+      "sessionRevoked": "Revocata",
+      "sessionIp": "IP",
+      "sessionActivity": "Attività",
+      "sessionUserAgent": "Dispositivo"
     },
     "badges": {
       "locked": "Bloccato",
@@ -120,7 +125,44 @@
     "errors": {
       "loadFailed": "Impossibile caricare l'elenco utenti al momento.",
       "actionFailed": "Operazione non riuscita. Riprova."
-    }
+    },
+    "historyButton": "Cronologia",
+    "hideHistoryButton": "Nascondi cronologia",
+    "loading": "Caricamento…",
+    "noSessions": "Ancora nessuna sessione.",
+    "noActivity": "Nessuna attività registrata",
+    "pagination": {
+      "prev": "Precedente",
+      "next": "Successivo",
+      "summary": "{{from}}–{{to}} di {{total}}"
+    },
+    "searchLog": {
+      "title": "Registro ricerche",
+      "navLabel": "Registro ricerche",
+      "columns": {
+        "searchedAt": "Data",
+        "query": "Ricerca",
+        "resultCount": "Risultati",
+        "ip": "IP (mascherato)"
+      }
+    },
+    "auditLog": {
+      "title": "Registro azioni admin",
+      "navLabel": "Registro di controllo",
+      "columns": {
+        "occurredAt": "Data",
+        "actor": "Admin",
+        "action": "Azione",
+        "target": "Utente target",
+        "ip": "IP"
+      },
+      "actions": {
+        "lock": "Bloccato",
+        "unlock": "Sbloccato",
+        "delete": "Eliminato"
+      }
+    },
+    "activitySummary": "{{count}} voci, {{first}} – {{last}}"
   },
   "mfa": {
     "title": "Autenticazione a due fattori (TOTP)",

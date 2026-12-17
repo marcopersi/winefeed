@@ -306,6 +306,32 @@ class TestMfa(unittest.TestCase):
         self.assertEqual(resp.status_code, 401)
         self.assertNotIn(auth.COOKIE_NAME, resp.cookies)
 
+    def test_mfa_verify_with_non_ascii_code_is_401_not_500(self):
+        # hmac.compare_digest raises TypeError (not a plain mismatch)
+        # when a str argument has a non-ASCII character -- without
+        # comparing as bytes, a code like full-width digits would 500
+        # here instead of the ordinary 401 a wrong code gets, and --
+        # because the exception fires before attempt_totp_verification's
+        # own failed-attempt bookkeeping runs -- never counts toward the
+        # shared lockout either.
+        client = self._admin_client()
+        self._enroll(client)
+        login_resp = self._login(TestClient(main.app), "admin@b.com")
+        pending_token = login_resp.json()["pending_token"]
+
+        resp = TestClient(main.app).post(
+            "/v1/auth/mfa/verify",
+            json={"pending_token": pending_token, "code": "１２３４５６"})
+        self.assertEqual(resp.status_code, 401)
+
+        # The security property that actually matters: this attempt must
+        # have been counted toward the shared lockout, not silently
+        # swallowed by an uncaught exception before attempt_totp_
+        # verification's own bookkeeping ran.
+        user = auth_db.with_conn(
+            lambda conn: auth_db.get_user_by_email(conn, "admin@b.com"))
+        self.assertEqual(user["totp_failed_attempts"], 1)
+
     def test_mfa_verify_rejects_a_pending_token_with_wrong_purpose_claim(self):
         import jwt  # pylint: disable=import-outside-toplevel
         client = self._admin_client()

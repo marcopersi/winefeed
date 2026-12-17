@@ -4,15 +4,37 @@
 FastAPI backend reading the master SQLite DB in read-only mode. Endpoints
 live under /v1 (see routes.py); this module only wires up the app itself.
 """
+import asyncio
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import auth_db
 from admin import router as admin_router
 from auth import router as auth_router
 from mfa import router as mfa_router
 from routes import router
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    # Phase 3c: prune search_log/session_activity/admin_action_log rows
+    # older than auth_db.LOG_RETENTION_DAYS once per process start --
+    # not on a cron, today's traffic doesn't justify a scheduled job.
+    # Best-effort: a prune failure (e.g. the auth DB not yet reachable)
+    # must never prevent the API itself from starting up. asyncio.to_thread:
+    # auth_db.with_conn is a blocking sqlite3 call -- running it directly
+    # inside this async function would block the entire event loop (every
+    # concurrent request) for its whole duration, not just this startup
+    # path.
+    try:
+        await asyncio.to_thread(auth_db.with_conn, auth_db.prune_old_logs)
+    except Exception:  # pylint: disable=broad-except
+        pass
+    yield
+
 
 app = FastAPI(
     title="winefeed price API",
@@ -20,6 +42,7 @@ app = FastAPI(
     docs_url="/v1/docs",
     redoc_url="/v1/redoc",
     openapi_url="/v1/openapi.json",
+    lifespan=lifespan,
 )
 
 # CORS is a browser-only courtesy, never a security control (see

@@ -166,3 +166,28 @@ export function regenerateBackupCodes(code) {
     { timeout: TIMEOUT_MS, withCredentials: true },
   );
 }
+
+// Phase 3c "Search-Log/Aktivitätshistorie/Admin-Aktions-Log": admin-only,
+// same session-cookie auth as the rest of /v1/admin/*.
+export function fetchUserSessions(userId) {
+  return axios.get(`${API_BASE}/admin/users/${userId}/sessions`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function fetchSearchLog(limit = 50, offset = 0) {
+  return axios.get(`${API_BASE}/admin/search-log`, {
+    params: { limit, offset },
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function fetchAuditLog(limit = 50, offset = 0) {
+  return axios.get(`${API_BASE}/admin/audit-log`, {
+    params: { limit, offset },
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}

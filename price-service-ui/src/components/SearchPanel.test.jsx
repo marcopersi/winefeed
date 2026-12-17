@@ -189,6 +189,14 @@ describe("SearchPanel search", () => {
     ).toBeInTheDocument();
   });
 
+  it("caps the search input at the same length the backend enforces (200 chars)", () => {
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    expect(screen.getByPlaceholderText(/search for a wine/i)).toHaveAttribute(
+      "maxLength",
+      "200",
+    );
+  });
+
   it("does not let a slower, earlier keystroke's response overwrite a newer one", async () => {
     const slowFirst = deferred();
     const fastSecond = deferred();

@@ -105,7 +105,12 @@
       "loggedIn": "Eingeloggt",
       "online": "Online",
       "lastSeen": "Zuletzt gesehen",
-      "actions": "Aktionen"
+      "actions": "Aktionen",
+      "sessionCreated": "Erstellt",
+      "sessionRevoked": "Widerrufen",
+      "sessionIp": "IP",
+      "sessionActivity": "Aktivität",
+      "sessionUserAgent": "Gerät"
     },
     "badges": {
       "locked": "Gesperrt",
@@ -120,7 +125,44 @@
     "errors": {
       "loadFailed": "Die Nutzerliste konnte gerade nicht geladen werden.",
       "actionFailed": "Das hat nicht funktioniert. Bitte erneut versuchen."
-    }
+    },
+    "historyButton": "Verlauf",
+    "hideHistoryButton": "Verlauf ausblenden",
+    "loading": "Lädt…",
+    "noSessions": "Noch keine Sessions.",
+    "noActivity": "Keine erfasste Aktivität",
+    "pagination": {
+      "prev": "Zurück",
+      "next": "Weiter",
+      "summary": "{{from}}–{{to}} von {{total}}"
+    },
+    "searchLog": {
+      "title": "Such-Log",
+      "navLabel": "Such-Log",
+      "columns": {
+        "searchedAt": "Zeitpunkt",
+        "query": "Suchbegriff",
+        "resultCount": "Treffer",
+        "ip": "IP (maskiert)"
+      }
+    },
+    "auditLog": {
+      "title": "Admin-Aktions-Log",
+      "navLabel": "Audit-Log",
+      "columns": {
+        "occurredAt": "Zeitpunkt",
+        "actor": "Admin",
+        "action": "Aktion",
+        "target": "Ziel-Nutzer",
+        "ip": "IP"
+      },
+      "actions": {
+        "lock": "Gesperrt",
+        "unlock": "Entsperrt",
+        "delete": "Gelöscht"
+      }
+    },
+    "activitySummary": "{{count}} Einträge, {{first}} – {{last}}"
   },
   "mfa": {
     "title": "Zwei-Faktor-Authentifizierung (TOTP)",

@@ -237,3 +237,56 @@ class AdminUserResponse(BaseModel):
 
 class UpdateUserLockRequest(BaseModel):
     is_locked: bool
+
+
+# -- Phase 3c "Search-Log/Aktivitätshistorie/Admin-Aktions-Log" --------------
+
+
+class SearchLogEntry(BaseModel):
+    id: int
+    user_id: int | None
+    query: str
+    result_count: int
+    searched_at: str
+    # Never the full client IP here -- see auth_db.mask_ip's own
+    # docstring for why search_log masks it and admin_action_log below
+    # doesn't.
+    ip_masked: str | None
+
+
+class SearchLogResponse(BaseModel):
+    total: int
+    results: list[SearchLogEntry]
+
+
+class SessionEntry(BaseModel):
+    """One session row plus its recorded session_activity timestamps --
+    together these are the real multi-point "who was online when"
+    picture (see auth_db.list_user_sessions's own docstring)."""
+    id: str
+    created_at: str
+    expires_at: str
+    revoked_at: str | None
+    user_agent: str | None
+    ip: str | None
+    activity: list[str]
+
+
+class UserSessionsResponse(BaseModel):
+    sessions: list[SessionEntry]
+
+
+class AdminActionLogEntry(BaseModel):
+    id: int
+    actor_user_id: int
+    actor_email: str | None
+    action: str
+    target_user_id: int | None
+    target_email: str | None
+    occurred_at: str
+    ip: str | None
+
+
+class AdminActionLogResponse(BaseModel):
+    total: int
+    results: list[AdminActionLogEntry]

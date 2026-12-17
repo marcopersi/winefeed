@@ -289,6 +289,135 @@ describe("AdminUsers", () => {
     await waitFor(() => expect(plainRow).toHaveTextContent("Locked"));
   });
 
+  it("shows a user's session/activity history on demand (Phase 3c)", async () => {
+    mockGet({ me: ADMIN_ME, users: USERS });
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/admin/users/2/sessions") {
+        return Promise.resolve({
+          data: {
+            sessions: [
+              {
+                id: "s1",
+                created_at: "2026-01-02T00:00:00Z",
+                revoked_at: null,
+                user_agent: "curl/8.7.1",
+                ip: "127.0.0.1",
+                activity: ["2026-01-02T01:00:00Z", "2026-01-02T02:00:00Z"],
+              },
+            ],
+          },
+        });
+      }
+      if (url.includes("/admin/users")) {
+        return Promise.resolve({ data: USERS });
+      }
+      return Promise.resolve({ data: ADMIN_ME });
+    });
+    renderAdminUsers();
+    await screen.findByText("plain@b.com");
+
+    const plainRow = screen.getByText("plain@b.com").closest("tr");
+    fireEvent.click(within(plainRow).getByRole("button", { name: /history/i }));
+
+    await screen.findByText("curl/8.7.1");
+    expect(axios.get).toHaveBeenCalledWith(
+      "/v1/admin/users/2/sessions",
+      expect.objectContaining({ withCredentials: true }),
+    );
+
+    // Toggling again hides it without a second request.
+    fireEvent.click(
+      within(plainRow).getByRole("button", { name: /hide history/i }),
+    );
+    expect(screen.queryByText("curl/8.7.1")).not.toBeInTheDocument();
+  });
+
+  it("a slow-resolving history fetch for one row never overwrites a later row's history", async () => {
+    mockGet({ me: ADMIN_ME, users: USERS });
+    let resolvePlainSessions;
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/admin/users/2/sessions") {
+        return new Promise((resolve) => {
+          resolvePlainSessions = () =>
+            resolve({
+              data: {
+                sessions: [
+                  {
+                    id: "slow",
+                    created_at: "2026-01-02T00:00:00Z",
+                    revoked_at: null,
+                    user_agent: "slow-row-agent",
+                    ip: "127.0.0.1",
+                    activity: [],
+                  },
+                ],
+              },
+            });
+        });
+      }
+      if (url === "/v1/admin/users/3/sessions") {
+        return Promise.resolve({
+          data: {
+            sessions: [
+              {
+                id: "fast",
+                created_at: "2026-01-03T00:00:00Z",
+                revoked_at: null,
+                user_agent: "fast-row-agent",
+                ip: "127.0.0.2",
+                activity: [],
+              },
+            ],
+          },
+        });
+      }
+      if (url.includes("/admin/users")) {
+        return Promise.resolve({ data: USERS });
+      }
+      return Promise.resolve({ data: ADMIN_ME });
+    });
+    renderAdminUsers();
+    await screen.findByText("plain@b.com");
+
+    const plainRow = screen.getByText("plain@b.com").closest("tr");
+    const thirdRow = screen.getByText("third@b.com").closest("tr");
+
+    // Open the slow row first (its fetch never resolves yet), then
+    // switch to the fast row before the slow one comes back.
+    fireEvent.click(within(plainRow).getByRole("button", { name: /history/i }));
+    fireEvent.click(within(thirdRow).getByRole("button", { name: /history/i }));
+
+    await screen.findByText("fast-row-agent");
+
+    // The slow row's response arrives late -- it must be discarded, not
+    // overwrite the now-displayed fast row.
+    resolvePlainSessions();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByText("fast-row-agent")).toBeInTheDocument();
+    expect(screen.queryByText("slow-row-agent")).not.toBeInTheDocument();
+  });
+
+  it("logs out and redirects to /login when loading history gets 401", async () => {
+    mockGet({ me: ADMIN_ME, users: USERS });
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/admin/users/2/sessions") {
+        return Promise.reject({ response: { status: 401 } });
+      }
+      if (url.includes("/admin/users")) {
+        return Promise.resolve({ data: USERS });
+      }
+      return Promise.resolve({ data: ADMIN_ME });
+    });
+    axios.post.mockResolvedValue({ data: {} });
+    renderAdminUsers();
+    await screen.findByText("plain@b.com");
+
+    const plainRow = screen.getByText("plain@b.com").closest("tr");
+    fireEvent.click(within(plainRow).getByRole("button", { name: /history/i }));
+
+    await screen.findByText("login page");
+  });
+
   it("reloads the list when a delete confirmation returns 404 (row already gone)", async () => {
     mockGet({ me: ADMIN_ME, users: USERS });
     axios.delete.mockRejectedValue({ response: { status: 404 } });
