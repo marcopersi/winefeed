@@ -56,6 +56,13 @@ LOG_RETENTION_DAYS = 90
 # only at the point of accepting the request.
 MAX_LOGGED_SEARCH_QUERY_LENGTH = 200
 
+# Phase 3d "Admin-Dashboard/Import-Trigger": a second manual trigger
+# within this window of the last one is rejected (429) rather than
+# dispatched -- protects CI minutes and the scraping targets themselves
+# from a double-click or impatient repeat click, not from a determined
+# attacker (that's require_admin + the totp_enabled check in api/admin.py).
+IMPORT_TRIGGER_COOLDOWN_SECONDS = 10 * 60
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,6 +129,20 @@ CREATE TABLE IF NOT EXISTS admin_action_log (
     ip TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_admin_action_log_occurred_at ON admin_action_log(occurred_at);
+CREATE TABLE IF NOT EXISTS import_triggers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    triggered_at TEXT NOT NULL,
+    -- NULL until the dispatch attempt resolves; "dispatched" (GitHub
+    -- accepted it), "ambiguous" (GitHub never answered, or answered
+    -- with a 5xx that doesn't prove nothing was queued -- see
+    -- api/admin.py's trigger_import). A definitive rejection (GitHub
+    -- answered with a 4xx) deletes the row instead via
+    -- release_import_trigger_cooldown, so "outcome" never needs a
+    -- "rejected" value of its own.
+    outcome TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_import_triggers_triggered_at ON import_triggers(triggered_at);
 """
 
 
@@ -923,6 +944,90 @@ def prune_old_logs(conn):
     conn.execute("DELETE FROM search_log WHERE searched_at < ?", (cutoff,))
     conn.execute("DELETE FROM session_activity WHERE seen_at < ?", (cutoff,))
     conn.execute("DELETE FROM admin_action_log WHERE occurred_at < ?", (cutoff,))
+
+
+# -- Phase 3d "Admin-Dashboard/Import-Trigger" ------------------------------
+
+
+def record_import_trigger_if_not_cooling_down(conn, user_id):
+    """Atomically check-and-record within ONE BEGIN IMMEDIATE -- a double
+    click (or two admins) must not both pass the "no recent trigger"
+    check before either commits; only the first reserves the slot.
+    Returns ``(trigger_id, triggered_at)`` on success, or ``None`` if
+    still within the cooldown (caller must then raise 429, never call
+    GitHub).
+
+    Deliberately NOT rolled back here if the GitHub dispatch that
+    follows then fails with an AMBIGUOUS (transport-level) error: the
+    attempt itself is what the cooldown rate-limits in that case, since
+    it's unknown whether GitHub actually received it. A caller that gets
+    back a DEFINITIVE failure (GitHub responded, nothing was dispatched
+    -- e.g. a bad token) should call release_import_trigger_cooldown
+    below instead of leaving an admin to wait out the full cooldown just
+    to retry after fixing a misconfiguration."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cutoff = _iso(time.time() - IMPORT_TRIGGER_COOLDOWN_SECONDS)
+        recent = conn.execute(
+            "SELECT 1 FROM import_triggers WHERE triggered_at >= ? LIMIT 1",
+            (cutoff,)).fetchone()
+        if recent is not None:
+            conn.execute("ROLLBACK")
+            return None
+        now = _now()
+        cur = conn.execute(
+            "INSERT INTO import_triggers (user_id, triggered_at) VALUES (?, ?)",
+            (user_id, now))
+        conn.execute("COMMIT")
+        return cur.lastrowid, now
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def release_import_trigger_cooldown(conn, trigger_id):
+    """Undo one record_import_trigger_if_not_cooling_down reservation by
+    its row id (not by triggered_at: two admins could in principle
+    share the same second-precision timestamp) -- see that function's
+    own docstring for when this is and isn't appropriate to call. The
+    row is deleted outright (not just marked) since a GitHub-rejected
+    dispatch never happened at all -- there's nothing for the dashboard
+    to show about it, unlike mark_import_trigger_outcome's "ambiguous"
+    below, which deliberately keeps the row visible."""
+    conn.execute("DELETE FROM import_triggers WHERE id = ?", (trigger_id,))
+
+
+def mark_import_trigger_outcome(conn, trigger_id, outcome):
+    """Record how a RESERVED trigger (one that record_import_trigger_
+    if_not_cooling_down didn't block) actually turned out --
+    ``"dispatched"`` (GitHub accepted it) or ``"ambiguous"`` (GitHub
+    never answered, or answered with a 5xx that doesn't prove nothing
+    was queued). Never called for a definitive rejection -- that path
+    uses release_import_trigger_cooldown above instead, so this
+    column's own NULL (the insert's initial value) only persists if
+    this very UPDATE itself never lands -- either the process crashed
+    between reservation and this call, or admin.py's own best-effort
+    wrapper (_finalize_trigger_best_effort) caught a failure here (e.g.
+    the auth DB momentarily contended) and swallowed it, including
+    after an otherwise-successful dispatch. Both are accepted,
+    unresolved edge cases the dashboard treats the same as
+    "ambiguous"."""
+    conn.execute(
+        "UPDATE import_triggers SET outcome = ? WHERE id = ?", (outcome, trigger_id))
+
+
+def get_last_import_trigger(conn):
+    """Most recent manual import trigger, joined against the LIVE users
+    table for the admin's current email -- unlike record_admin_action's
+    point-in-time snapshot above, a live join is safe here: the only
+    possible actor is an admin account, and those can never be
+    soft-deleted (the 409 guard on role=='admin' in
+    _get_lockable_user_or_raise), so there's no later-deleted case to
+    guard against the way there is for admin_action_log's targets."""
+    return conn.execute(
+        "SELECT it.triggered_at, it.outcome, u.email FROM import_triggers it"
+        " JOIN users u ON u.id = it.user_id"
+        " ORDER BY it.id DESC LIMIT 1").fetchone()
 
 
 def _now():

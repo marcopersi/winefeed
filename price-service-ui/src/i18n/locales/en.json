@@ -162,7 +162,47 @@
         "delete": "Deleted"
       }
     },
-    "activitySummary": "{{count}} ticks, {{first}} – {{last}}"
+    "activitySummary": "{{count}} ticks, {{first}} – {{last}}",
+    "dashboard": {
+      "navLabel": "Dashboard",
+      "title": "Dashboard",
+      "counts": {
+        "wines": "Wines",
+        "lots": "Lots",
+        "auctions": "Auctions",
+        "providers": "Houses"
+      },
+      "lastBuild": {
+        "title": "Last DB build",
+        "hint": "This is the last database build, not the last ingest run -- ingest.yml only commits the raw manifest/archive, it never writes here.",
+        "none": "No build recorded yet.",
+        "started": "Started",
+        "completed": "Completed",
+        "status": "Status",
+        "timeNote": "These two timestamps are shown exactly as the build machine recorded them (its own local clock) -- not converted to any particular time zone.",
+        "deployNote": "A new build only becomes a CI artifact -- it isn't deployed automatically. It still has to be moved manually to wherever the running API reads its database from."
+      },
+      "nextRun": {
+        "title": "Next scheduled run",
+        "note": "Calculated from the fixed monthly schedule; a still-running previous run can push this later."
+      },
+      "lastTrigger": {
+        "title": "Last manual trigger",
+        "none": "Never triggered manually.",
+        "by": "{{email}} at {{date}}",
+        "unconfirmed": "Outcome not confirmed -- the dispatch may not have reached GitHub."
+      },
+      "triggerButton": "Trigger import now",
+      "triggering": "Triggering…",
+      "triggerSuccess": "Import workflow triggered.",
+      "mfaRequired": "Enable two-factor authentication in your profile to trigger an import.",
+      "errors": {
+        "cooldown": "An import was already triggered recently -- please wait before retrying.",
+        "notConfigured": "The import trigger isn't configured on the server.",
+        "dispatchFailed": "Triggering the workflow failed. Please try again later.",
+        "generic": "That didn't work. Please try again."
+      }
+    }
   },
   "mfa": {
     "title": "Two-factor authentication (TOTP)",

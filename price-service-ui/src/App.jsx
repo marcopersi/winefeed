@@ -14,6 +14,7 @@ import SearchPanel from "./components/SearchPanel.jsx";
 import Tabs from "./components/Tabs.jsx";
 import TopWinesPanel from "./components/TopWinesPanel.jsx";
 import AdminAuditLog from "./pages/AdminAuditLog.jsx";
+import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AdminSearchLog from "./pages/AdminSearchLog.jsx";
 import AdminUsers from "./pages/AdminUsers.jsx";
 import Login from "./pages/Login.jsx";
@@ -65,6 +66,7 @@ function AppShell() {
     "/admin/users",
     "/admin/search-log",
     "/admin/audit-log",
+    "/admin/dashboard",
   ].includes(location.pathname);
 
   function openWineFromLeaderboard(wine) {
@@ -131,6 +133,7 @@ function AppShell() {
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/search-log" element={<AdminSearchLog />} />
         <Route path="/admin/audit-log" element={<AdminAuditLog />} />
+        <Route path="/admin/dashboard" element={<AdminDashboard />} />
         <Route path="*" element={<Navigate to="/search" replace />} />
       </Routes>
     </div>

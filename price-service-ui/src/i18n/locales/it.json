@@ -162,7 +162,47 @@
         "delete": "Eliminato"
       }
     },
-    "activitySummary": "{{count}} voci, {{first}} – {{last}}"
+    "activitySummary": "{{count}} voci, {{first}} – {{last}}",
+    "dashboard": {
+      "navLabel": "Dashboard",
+      "title": "Dashboard",
+      "counts": {
+        "wines": "Vini",
+        "lots": "Lotti",
+        "auctions": "Aste",
+        "providers": "Case d'asta"
+      },
+      "lastBuild": {
+        "title": "Ultima build del DB",
+        "hint": "Questa è l'ultima build del database, non l'ultima esecuzione di import -- ingest.yml si limita a registrare il manifest/archivio grezzo, non scrive mai qui.",
+        "none": "Nessuna build registrata finora.",
+        "started": "Avviata",
+        "completed": "Completata",
+        "status": "Stato",
+        "timeNote": "Questi due orari sono mostrati esattamente come registrati dalla macchina di build (il suo orologio locale) -- senza conversione in un fuso orario specifico.",
+        "deployNote": "Una nuova build diventa solo un artefatto CI -- non viene distribuita automaticamente. Deve comunque essere spostata manualmente dove l'API in esecuzione legge il proprio database."
+      },
+      "nextRun": {
+        "title": "Prossima esecuzione pianificata",
+        "note": "Calcolata dalla pianificazione mensile fissa; un'esecuzione precedente ancora in corso può posticiparla."
+      },
+      "lastTrigger": {
+        "title": "Ultimo avvio manuale",
+        "none": "Mai avviato manualmente.",
+        "by": "{{email}} il {{date}}",
+        "unconfirmed": "Esito non confermato -- l'avvio potrebbe non aver raggiunto GitHub."
+      },
+      "triggerButton": "Avvia import ora",
+      "triggering": "Avvio in corso…",
+      "triggerSuccess": "Il workflow di import è stato avviato.",
+      "mfaRequired": "Attiva l'autenticazione a due fattori nel tuo profilo per avviare un import.",
+      "errors": {
+        "cooldown": "Un import è già stato avviato di recente -- attendi prima di riprovare.",
+        "notConfigured": "Il trigger di import non è configurato sul server.",
+        "dispatchFailed": "L'avvio del workflow non è riuscito. Riprova più tardi.",
+        "generic": "Operazione non riuscita. Riprova."
+      }
+    }
   },
   "mfa": {
     "title": "Autenticazione a due fattori (TOTP)",

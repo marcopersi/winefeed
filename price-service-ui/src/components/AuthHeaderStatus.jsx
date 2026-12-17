@@ -48,6 +48,9 @@ export default function AuthHeaderStatus() {
           <Link to="/admin/audit-log" className="app-auth-link">
             {t("admin.auditLog.navLabel")}
           </Link>
+          <Link to="/admin/dashboard" className="app-auth-link">
+            {t("admin.dashboard.navLabel")}
+          </Link>
         </>
       )}
       <Link to="/profile" className="app-auth-link">

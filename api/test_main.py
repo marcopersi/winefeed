@@ -368,6 +368,8 @@ class TestSearch(unittest.TestCase):
             # Phase 3c "Search-Log/Aktivitätshistorie/Admin-Aktions-Log":
             "/v1/admin/users/{user_id}/sessions", "/v1/admin/search-log",
             "/v1/admin/audit-log",
+            # Phase 3d "Admin-Dashboard/Import-Trigger":
+            "/v1/admin/dashboard", "/v1/admin/import/trigger",
         })
 
     def test_docs_ui_is_served(self):
