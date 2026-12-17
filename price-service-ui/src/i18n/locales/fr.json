@@ -1,13 +1,22 @@
 {
-  "app": { "title": "Recherche de prix du vin" },
-  "tabs": { "search": "Recherche", "top": "Le plus de données de prix" },
+  "app": {
+    "title": "Recherche de prix du vin"
+  },
+  "tabs": {
+    "search": "Recherche",
+    "top": "Le plus de données de prix"
+  },
   "search": {
     "placeholder": "Rechercher un vin…",
     "ariaLabel": "Rechercher un vin",
     "unavailable": "La recherche n'est pas disponible pour le moment."
   },
-  "wineDetail": { "defaultSubtitle": "Historique des prix" },
-  "vintage": { "label": "Millésime" },
+  "wineDetail": {
+    "defaultSubtitle": "Historique des prix"
+  },
+  "vintage": {
+    "label": "Millésime"
+  },
   "prices": {
     "loading": "Chargement de l'historique des prix…",
     "error": "Impossible de charger l'historique des prix pour le moment."
@@ -46,7 +55,9 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Langue" },
+  "languageSwitcher": {
+    "groupLabel": "Langue"
+  },
   "auth": {
     "login": "Se connecter",
     "logout": "Se déconnecter",
@@ -65,7 +76,10 @@
     "saveButton": "Enregistrer",
     "noAccountYet": "Pas encore de compte ?",
     "haveAccountAlready": "Déjà un compte ?",
-    "role": { "admin": "Admin", "user": "Utilisateur" },
+    "role": {
+      "admin": "Admin",
+      "user": "Utilisateur"
+    },
     "memberSince": "Membre depuis le {{date}}",
     "passwordChanged": "Mot de passe modifié.",
     "errors": {
@@ -107,5 +121,31 @@
       "loadFailed": "Impossible de charger la liste des utilisateurs pour le moment.",
       "actionFailed": "Échec de l'opération. Veuillez réessayer."
     }
+  },
+  "mfa": {
+    "title": "Authentification à deux facteurs (TOTP)",
+    "enabled": "L'authentification à deux facteurs est activée.",
+    "disabledHint": "L'authentification à deux facteurs n'est pas encore activée.",
+    "enableButton": "Activer l'authentification à deux facteurs",
+    "disableButton": "Désactiver l'authentification à deux facteurs",
+    "regenerateButton": "Générer de nouveaux codes de secours",
+    "continueButton": "Continuer",
+    "confirmButton": "Confirmer",
+    "codeLabel": "Code à 6 chiffres",
+    "qrAlt": "Code QR pour votre application d'authentification",
+    "loginTitle": "Entrez votre code à deux facteurs",
+    "backupCodesIntro": "Enregistrez ces codes de secours en lieu sûr -- chacun ne fonctionne qu'une fois et ne sera plus affiché :",
+    "backupCodesAck": "J'ai enregistré ces codes",
+    "disabled": "L'authentification à deux facteurs a été désactivée.",
+    "errors": {
+      "wrongPassword": "Le mot de passe actuel est incorrect.",
+      "invalidCode": "Code invalide ou expiré.",
+      "alreadyEnabled": "L'authentification à deux facteurs est déjà activée.",
+      "lockedOut": "Trop de tentatives échouées -- veuillez réessayer dans quelques minutes.",
+      "notEnabled": "L'authentification à deux facteurs n'est pas activée."
+    },
+    "cancelButton": "Annuler",
+    "codeOrBackupLabel": "Code ou code de secours",
+    "qrFailed": "Impossible d'afficher le code QR -- saisissez plutôt le secret ci-dessus manuellement."
   }
 }

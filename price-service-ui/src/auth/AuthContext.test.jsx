@@ -6,7 +6,7 @@ import { AuthProvider, useAuth } from "./AuthContext.jsx";
 vi.mock("axios");
 
 function Probe() {
-  const { user, loading, login } = useAuth();
+  const { user, loading, login, completeMfaLogin } = useAuth();
   return (
     <>
       {loading ? (
@@ -15,6 +15,18 @@ function Probe() {
         <p>{user ? `logged in as ${user.email}` : "logged out"}</p>
       )}
       <button onClick={() => login("a@b.com", "password123")}>do-login</button>
+      <button
+        onClick={() =>
+          completeMfaLogin({
+            email: "a@b.com",
+            role: "admin",
+            created_at: "2026-01-01T00:00:00Z",
+            mfa_enabled: true,
+          })
+        }
+      >
+        do-complete-mfa-login
+      </button>
     </>
   );
 }
@@ -137,5 +149,35 @@ describe("AuthProvider mount probe", () => {
 
     await screen.findByText("logged in as a@b.com");
     expect(screen.queryByText("loading")).not.toBeInTheDocument();
+  });
+
+  it("login() does not set a user when the account requires MFA (Phase 3b)", async () => {
+    axios.get.mockRejectedValue({ response: { status: 401 } });
+    axios.post.mockResolvedValue({
+      data: { mfa_required: true, pending_token: "tok" },
+    });
+
+    renderProbe();
+    await screen.findByText("logged out");
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("do-login"));
+    });
+
+    // Still logged out -- no session was created server-side either, so
+    // setting `user` here would be a lie the real app can't back up.
+    await screen.findByText("logged out");
+  });
+
+  it("completeMfaLogin() sets the user, mirroring login()'s own non-MFA success", async () => {
+    axios.get.mockRejectedValue({ response: { status: 401 } });
+    renderProbe();
+    await screen.findByText("logged out");
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("do-complete-mfa-login"));
+    });
+
+    await screen.findByText("logged in as a@b.com");
   });
 });

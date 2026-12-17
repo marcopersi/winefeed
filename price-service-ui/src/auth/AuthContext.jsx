@@ -81,9 +81,33 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (email, password) => {
     const resp = await api.login(email, password);
+    // Phase 3b "MFA/TOTP": an account with MFA enabled gets no session
+    // here -- api/auth.py's login() deliberately withholds the cookie
+    // until the second step (completeMfaLogin below) succeeds too, so
+    // `user`/authResolvedRef must NOT be touched on this branch.
+    if (resp.data.mfa_required) {
+      return resp.data;
+    }
     authResolvedRef.current = true;
     setUser(resp.data);
     return resp.data;
+  }, []);
+
+  // Called by Login.jsx once the MFA second step (api.verifyMfaLogin) has
+  // actually succeeded -- mirrors login()'s own non-MFA success branch,
+  // just fed from a different endpoint's response.
+  const completeMfaLogin = useCallback((userData) => {
+    authResolvedRef.current = true;
+    setUser(userData);
+  }, []);
+
+  // Re-fetches the current user from the server and updates local state --
+  // used after an MFA enrollment/disable change, which the server already
+  // committed but which `user` (set at login/register time) doesn't yet
+  // reflect.
+  const refreshUser = useCallback(async () => {
+    const resp = await api.fetchMe();
+    setUser(resp.data);
   }, []);
 
   // Registration logs the account straight in (one submit, not a
@@ -131,8 +155,26 @@ export function AuthProvider({ children }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, register, logout, clearSession }),
-    [user, loading, login, register, logout, clearSession],
+    () => ({
+      user,
+      loading,
+      login,
+      register,
+      logout,
+      clearSession,
+      completeMfaLogin,
+      refreshUser,
+    }),
+    [
+      user,
+      loading,
+      login,
+      register,
+      logout,
+      clearSession,
+      completeMfaLogin,
+      refreshUser,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

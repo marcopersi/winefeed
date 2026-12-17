@@ -16,7 +16,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from passlib.context import CryptContext
 
 import auth_db
-from schemas import LoginRequest, RegisterRequest, TosResponse, UpdatePasswordRequest, UserResponse
+import totp as totp_lib
+from schemas import (
+    LoginRequest, MfaRequiredResponse, MfaVerifyLoginRequest, RegisterRequest,
+    TosResponse, UpdatePasswordRequest, UserResponse,
+)
 
 router = APIRouter(prefix="/v1/auth")
 
@@ -57,6 +61,13 @@ def _extract_jti(payload):
 
 COOKIE_NAME = "wf_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600
+
+# Phase 3b "MFA/TOTP": how long a login()-issued pending_token (the
+# second-step JWT, see login()/verify_mfa_login() below) stays valid --
+# deliberately short, since it's issued right before the user is
+# expected to type a 6-digit code from an already-open authenticator
+# app, not something meant to survive a long pause.
+MFA_PENDING_TTL_SECONDS = 5 * 60
 
 # Synced by hand with docs/tos-anti-scraping-clause.md's own version marker
 # (currently v0.2) -- no machine-readable version in that document to read
@@ -209,10 +220,10 @@ def register(body: RegisterRequest):
     if user is None:
         raise HTTPException(409, "an account with this email already exists")
     return UserResponse(email=user["email"], role=user["role"],
-                         created_at=user["created_at"])
+                         created_at=user["created_at"], mfa_enabled=bool(user["totp_enabled"]))
 
 
-@router.post("/login", response_model=UserResponse)
+@router.post("/login", response_model=UserResponse | MfaRequiredResponse)
 def login(body: LoginRequest, request: Request, response: Response):
     def run(conn):
         return auth_db.get_user_by_email(conn, body.email.lower())
@@ -232,6 +243,18 @@ def login(body: LoginRequest, request: Request, response: Response):
     if user["is_locked"]:
         raise HTTPException(403, "account is locked")
 
+    if user["totp_enabled"]:
+        # No session created yet -- a password-correct-but-MFA-pending
+        # login carries NO session-level privilege until verify_mfa_login
+        # below succeeds too. pending_token is returned in the response
+        # body, never as a cookie, so it's never confused with (or
+        # silently accepted in place of) the real wf_session cookie.
+        pending_token = jwt.encode(
+            {"sub": str(user["id"]), "purpose": "mfa_pending",
+             "exp": int(time.time()) + MFA_PENDING_TTL_SECONDS},
+            JWT_SECRET, algorithm=JWT_ALGORITHM)
+        return MfaRequiredResponse(pending_token=pending_token)
+
     def create(conn):
         return auth_db.create_session(
             conn, user["id"], SESSION_TTL_SECONDS,
@@ -244,7 +267,51 @@ def login(body: LoginRequest, request: Request, response: Response):
     expires_epoch = int(time.time()) + SESSION_TTL_SECONDS
     _set_session_cookie(response, session_id, user["id"], user["role"], expires_epoch)
     return UserResponse(email=user["email"], role=user["role"],
-                         created_at=user["created_at"])
+                         created_at=user["created_at"], mfa_enabled=False)
+
+
+@router.post("/mfa/verify", response_model=UserResponse)
+def verify_mfa_login(body: MfaVerifyLoginRequest, request: Request, response: Response):
+    """Second login step for an MFA-enabled account -- deliberately public
+    (no Depends(get_current_user)/require_admin): no session exists yet at
+    this point, there is nothing for either dependency to check."""
+    try:
+        payload = jwt.decode(body.pending_token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "invalid or expired code") from None
+    if payload.get("purpose") != "mfa_pending":
+        raise HTTPException(401, "invalid or expired code")
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(401, "invalid or expired code") from None
+
+    def run(conn):
+        # Re-checked fresh from the DB, not trusted from the token's own
+        # claims -- an account could have been locked/deleted, or had MFA
+        # disabled, in the (short) window since login() issued this token.
+        user = auth_db.get_user_by_id(conn, user_id)
+        if (user is None or user["is_locked"] or user["is_deleted"]
+                or not user["totp_enabled"]):
+            raise HTTPException(401, "invalid or expired code")
+        # A single undifferentiated 401 for "wrong code" AND "locked out"
+        # here (unlike mfa.py's enroll/disable/regenerate, which use 422
+        # vs 429) -- deliberately: this endpoint is public/pre-session, so
+        # telling an unauthenticated caller "this account is currently
+        # locked out" would be an oracle about account state it has no
+        # other way to learn yet.
+        if totp_lib.verify_active_code(conn, user["id"], body.code) != "success":
+            raise HTTPException(401, "invalid or expired code")
+        session_id, _expires_at = auth_db.create_session(
+            conn, user["id"], SESSION_TTL_SECONDS,
+            request.headers.get("user-agent"), request.client.host if request.client else None)
+        return user, session_id
+
+    user, session_id = auth_db.with_conn(run)
+    expires_epoch = int(time.time()) + SESSION_TTL_SECONDS
+    _set_session_cookie(response, session_id, user["id"], user["role"], expires_epoch)
+    return UserResponse(email=user["email"], role=user["role"],
+                         created_at=user["created_at"], mfa_enabled=True)
 
 
 @router.post("/logout", status_code=204)
@@ -266,7 +333,8 @@ def logout(request: Request, response: Response):
 @router.get("/me", response_model=UserResponse)
 def me(current_user=Depends(get_current_user)):
     return UserResponse(email=current_user["email"], role=current_user["role"],
-                         created_at=current_user["created_at"])
+                         created_at=current_user["created_at"],
+                         mfa_enabled=bool(current_user["totp_enabled"]))
 
 
 @router.patch("/me", response_model=UserResponse)
@@ -298,4 +366,5 @@ def update_me(body: UpdatePasswordRequest, current_user=Depends(get_current_user
     auth_db.with_conn(lambda conn: auth_db.change_password_and_revoke_others(
         conn, current_user["id"], new_hash, current_user["_session_id"]))
     return UserResponse(email=current_user["email"], role=current_user["role"],
-                         created_at=current_user["created_at"])
+                         created_at=current_user["created_at"],
+                         mfa_enabled=bool(current_user["totp_enabled"]))

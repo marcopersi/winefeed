@@ -1,13 +1,22 @@
 {
-  "app": { "title": "Ricerca prezzi vino" },
-  "tabs": { "search": "Cerca", "top": "Più dati di prezzo" },
+  "app": {
+    "title": "Ricerca prezzi vino"
+  },
+  "tabs": {
+    "search": "Cerca",
+    "top": "Più dati di prezzo"
+  },
   "search": {
     "placeholder": "Cerca un vino…",
     "ariaLabel": "Cerca un vino",
     "unavailable": "La ricerca non è disponibile al momento."
   },
-  "wineDetail": { "defaultSubtitle": "Andamento prezzi" },
-  "vintage": { "label": "Annata" },
+  "wineDetail": {
+    "defaultSubtitle": "Andamento prezzi"
+  },
+  "vintage": {
+    "label": "Annata"
+  },
   "prices": {
     "loading": "Caricamento dello storico prezzi…",
     "error": "Impossibile caricare lo storico prezzi al momento."
@@ -46,7 +55,9 @@
       }
     }
   },
-  "languageSwitcher": { "groupLabel": "Lingua" },
+  "languageSwitcher": {
+    "groupLabel": "Lingua"
+  },
   "auth": {
     "login": "Accedi",
     "logout": "Esci",
@@ -65,7 +76,10 @@
     "saveButton": "Salva",
     "noAccountYet": "Non hai ancora un account?",
     "haveAccountAlready": "Hai già un account?",
-    "role": { "admin": "Admin", "user": "Utente" },
+    "role": {
+      "admin": "Admin",
+      "user": "Utente"
+    },
     "memberSince": "Membro dal {{date}}",
     "passwordChanged": "Password modificata.",
     "errors": {
@@ -107,5 +121,31 @@
       "loadFailed": "Impossibile caricare l'elenco utenti al momento.",
       "actionFailed": "Operazione non riuscita. Riprova."
     }
+  },
+  "mfa": {
+    "title": "Autenticazione a due fattori (TOTP)",
+    "enabled": "L'autenticazione a due fattori è attiva.",
+    "disabledHint": "L'autenticazione a due fattori non è ancora attiva.",
+    "enableButton": "Attiva autenticazione a due fattori",
+    "disableButton": "Disattiva autenticazione a due fattori",
+    "regenerateButton": "Genera nuovi codici di backup",
+    "continueButton": "Continua",
+    "confirmButton": "Conferma",
+    "codeLabel": "Codice a 6 cifre",
+    "qrAlt": "Codice QR per la tua app di autenticazione",
+    "loginTitle": "Inserisci il tuo codice a due fattori",
+    "backupCodesIntro": "Salva questi codici di backup in un posto sicuro -- ognuno funziona una sola volta e non verranno mostrati di nuovo:",
+    "backupCodesAck": "Ho salvato questi codici",
+    "disabled": "L'autenticazione a due fattori è stata disattivata.",
+    "errors": {
+      "wrongPassword": "La password attuale non è corretta.",
+      "invalidCode": "Codice non valido o scaduto.",
+      "alreadyEnabled": "L'autenticazione a due fattori è già attiva.",
+      "lockedOut": "Troppi tentativi falliti -- riprova tra qualche minuto.",
+      "notEnabled": "L'autenticazione a due fattori non è attiva."
+    },
+    "cancelButton": "Annulla",
+    "codeOrBackupLabel": "Codice o codice di backup",
+    "qrFailed": "Impossibile visualizzare il codice QR -- inserisci invece manualmente il secret qui sopra."
   }
 }

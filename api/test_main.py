@@ -349,6 +349,10 @@ class TestSearch(unittest.TestCase):
             "/v1/auth/me", "/v1/auth/tos",
             # Phase 3a "Admin-Fundament":
             "/v1/admin/users", "/v1/admin/users/{user_id}",
+            # Phase 3b "MFA/TOTP":
+            "/v1/auth/mfa/verify", "/v1/auth/mfa/enroll/start",
+            "/v1/auth/mfa/enroll/verify", "/v1/auth/mfa/disable",
+            "/v1/auth/mfa/backup-codes/regenerate",
         })
 
     def test_docs_ui_is_served(self):

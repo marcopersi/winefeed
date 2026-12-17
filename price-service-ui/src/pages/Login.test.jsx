@@ -115,4 +115,143 @@ describe("Login", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("profile page")).not.toBeInTheDocument();
   });
+
+  describe("MFA second step (Phase 3b)", () => {
+    it("shows a code-entry step instead of navigating when the account requires MFA", async () => {
+      axios.get.mockRejectedValue({ response: { status: 401 } });
+      axios.post.mockResolvedValueOnce({
+        data: { mfa_required: true, pending_token: "pending-tok" },
+      });
+
+      renderLogin();
+      fireEvent.change(screen.getByLabelText(/email/i), {
+        target: { value: "admin@b.com" },
+      });
+      fireEvent.change(screen.getByLabelText(/^password$/i), {
+        target: { value: "password123" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /log in/i }));
+
+      await screen.findByText(/two-factor/i);
+      expect(screen.queryByText("profile page")).not.toBeInTheDocument();
+    });
+
+    it("submits the code against /v1/auth/mfa/verify and navigates on success", async () => {
+      axios.get.mockRejectedValue({ response: { status: 401 } });
+      axios.post.mockResolvedValueOnce({
+        data: { mfa_required: true, pending_token: "pending-tok" },
+      });
+      axios.post.mockResolvedValueOnce({
+        data: {
+          email: "admin@b.com",
+          role: "admin",
+          created_at: "2026-01-01T00:00:00Z",
+          mfa_enabled: true,
+        },
+      });
+
+      renderLogin();
+      fireEvent.change(screen.getByLabelText(/email/i), {
+        target: { value: "admin@b.com" },
+      });
+      fireEvent.change(screen.getByLabelText(/^password$/i), {
+        target: { value: "password123" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /log in/i }));
+      await screen.findByText(/two-factor/i);
+
+      fireEvent.change(screen.getByLabelText(/code or backup code/i), {
+        target: { value: "123456" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
+
+      await waitFor(() => screen.getByText("profile page"));
+      expect(axios.post).toHaveBeenCalledWith(
+        "/v1/auth/mfa/verify",
+        { pending_token: "pending-tok", code: "123456" },
+        expect.objectContaining({ withCredentials: true }),
+      );
+    });
+
+    it("shows an invalid-code error and does not navigate on a wrong code", async () => {
+      axios.get.mockRejectedValue({ response: { status: 401 } });
+      axios.post.mockResolvedValueOnce({
+        data: { mfa_required: true, pending_token: "pending-tok" },
+      });
+      axios.post.mockRejectedValueOnce({ response: { status: 401 } });
+
+      renderLogin();
+      fireEvent.change(screen.getByLabelText(/email/i), {
+        target: { value: "admin@b.com" },
+      });
+      fireEvent.change(screen.getByLabelText(/^password$/i), {
+        target: { value: "password123" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /log in/i }));
+      await screen.findByText(/two-factor/i);
+
+      fireEvent.change(screen.getByLabelText(/code or backup code/i), {
+        target: { value: "000000" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
+
+      await screen.findByText(/invalid or expired code/i);
+      expect(screen.queryByText("profile page")).not.toBeInTheDocument();
+    });
+
+    it("shows a generic error (not 'invalid code') on a network/5xx failure during the MFA step", async () => {
+      axios.get.mockRejectedValue({ response: { status: 401 } });
+      axios.post.mockResolvedValueOnce({
+        data: { mfa_required: true, pending_token: "pending-tok" },
+      });
+      // No `response` at all -- same shape as a real network error/timeout
+      // (same regression class as handleSubmit's own generic branch).
+      axios.post.mockRejectedValueOnce(new Error("network error"));
+
+      renderLogin();
+      fireEvent.change(screen.getByLabelText(/email/i), {
+        target: { value: "admin@b.com" },
+      });
+      fireEvent.change(screen.getByLabelText(/^password$/i), {
+        target: { value: "password123" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /log in/i }));
+      await screen.findByText(/two-factor/i);
+
+      fireEvent.change(screen.getByLabelText(/code or backup code/i), {
+        target: { value: "123456" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
+
+      await screen.findByText(/something went wrong/i);
+      expect(
+        screen.queryByText(/invalid or expired code/i),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("profile page")).not.toBeInTheDocument();
+    });
+
+    it("cancel on the code-entry step returns to the email/password form", async () => {
+      axios.get.mockRejectedValue({ response: { status: 401 } });
+      axios.post.mockResolvedValueOnce({
+        data: { mfa_required: true, pending_token: "pending-tok" },
+      });
+
+      renderLogin();
+      fireEvent.change(screen.getByLabelText(/email/i), {
+        target: { value: "admin@b.com" },
+      });
+      fireEvent.change(screen.getByLabelText(/^password$/i), {
+        target: { value: "password123" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /log in/i }));
+      await screen.findByText(/two-factor/i);
+
+      fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+
+      // Back to the normal login form -- not stuck on a dead pending_token
+      // with no way out except a full page reload.
+      await screen.findByLabelText(/^password$/i);
+      expect(screen.queryByText(/two-factor/i)).not.toBeInTheDocument();
+    });
+  });
 });

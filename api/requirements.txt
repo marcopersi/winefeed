@@ -4,3 +4,4 @@ httpx>=0.1
 pydantic>=2
 passlib[bcrypt]>=1.7
 pyjwt>=2.9
+pyotp>=2.9
