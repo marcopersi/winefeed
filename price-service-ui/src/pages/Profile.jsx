@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
+import { useForceLogout } from "../auth/useForceLogout.js";
 import { formatDate } from "../components/PriceChart.jsx";
 import { updatePassword } from "../lib/api.js";
 
 export default function Profile() {
   const { t, i18n } = useTranslation();
-  const { user, loading, logout, clearSession } = useAuth();
-  const navigate = useNavigate();
+  const { user, loading } = useAuth();
+  const forceLogout = useForceLogout();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [status, setStatus] = useState(null); // { kind: "success" | "error", message }
@@ -47,21 +48,7 @@ export default function Profile() {
         });
       } else if (err.response?.status === 401 || err.response?.status === 403) {
         navigatedAway = true;
-        // Best-effort: logout()'s own POST can itself fail (e.g. the
-        // same network issue that just surfaced as this 401/403) -- the
-        // navigation away from a known-unusable session must happen
-        // regardless, so this doesn't re-throw into the outer catch.
-        // clearSession() forces the local `user` state to clear even
-        // then, since this response already proves the session can't be
-        // used server-side independently of whether this logout POST
-        // itself succeeds -- otherwise AuthHeaderStatus etc. would keep
-        // rendering the stale user as logged in after the redirect.
-        try {
-          await logout();
-        } catch {
-          clearSession();
-        }
-        navigate("/login", { replace: true });
+        await forceLogout();
       } else if (err.response?.status === 422) {
         // Backend validation on the NEW password (api/schemas.py: 8-72
         // bytes, NUL byte) -- without this branch a password just over

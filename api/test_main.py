@@ -347,6 +347,8 @@ class TestSearch(unittest.TestCase):
             # Phase 2 "Auth-Fundament":
             "/v1/auth/register", "/v1/auth/login", "/v1/auth/logout",
             "/v1/auth/me", "/v1/auth/tos",
+            # Phase 3a "Admin-Fundament":
+            "/v1/admin/users", "/v1/admin/users/{user_id}",
         })
 
     def test_docs_ui_is_served(self):

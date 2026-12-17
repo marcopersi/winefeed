@@ -9,6 +9,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from admin import router as admin_router
 from auth import router as auth_router
 from routes import router
 
@@ -62,3 +63,4 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(auth_router)
+app.include_router(admin_router)

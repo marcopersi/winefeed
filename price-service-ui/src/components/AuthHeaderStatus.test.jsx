@@ -47,4 +47,32 @@ describe("AuthHeaderStatus", () => {
     expect(screen.getByText("a@b.com")).toBeInTheDocument();
     expect(screen.queryByText("search page")).not.toBeInTheDocument();
   });
+
+  it("shows the admin link for an admin user", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        email: "admin@b.com",
+        role: "admin",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    });
+    renderHeader();
+    await screen.findByText("admin@b.com");
+    expect(screen.getByRole("link", { name: "Admin" })).toBeInTheDocument();
+  });
+
+  it("does not show the admin link for a plain user", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        email: "a@b.com",
+        role: "user",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    });
+    renderHeader();
+    await screen.findByText("a@b.com");
+    expect(
+      screen.queryByRole("link", { name: "Admin" }),
+    ).not.toBeInTheDocument();
+  });
 });

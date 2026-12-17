@@ -76,5 +76,34 @@
       "invalidInput": "Please check your email address and password (passwords must be 8 to 72 bytes long).",
       "invalidPassword": "Please check your new password (it must be 8 to 72 bytes long)."
     }
+  },
+  "admin": {
+    "navLabel": "Admin",
+    "title": "User management",
+    "yes": "Yes",
+    "no": "No",
+    "neverSeen": "Never",
+    "columns": {
+      "email": "Email",
+      "role": "Role",
+      "loggedIn": "Logged in",
+      "online": "Online",
+      "lastSeen": "Last seen",
+      "actions": "Actions"
+    },
+    "badges": {
+      "locked": "Locked",
+      "deleted": "Deleted"
+    },
+    "lockButton": "Lock",
+    "unlockButton": "Unlock",
+    "deleteButton": "Delete",
+    "confirmDelete": "Really delete? This cannot be undone.",
+    "confirmDeleteButton": "Yes, delete",
+    "cancelButton": "Cancel",
+    "errors": {
+      "loadFailed": "Couldn't load the user list right now.",
+      "actionFailed": "That action failed. Please try again."
+    }
   }
 }

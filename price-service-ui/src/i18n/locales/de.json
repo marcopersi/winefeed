@@ -78,5 +78,34 @@
       "invalidInput": "Bitte überprüfe E-Mail-Adresse und Passwort (Passwörter müssen 8 bis 72 Bytes lang sein).",
       "invalidPassword": "Bitte überprüfe dein neues Passwort (es muss 8 bis 72 Bytes lang sein)."
     }
+  },
+  "admin": {
+    "navLabel": "Admin",
+    "title": "Nutzerverwaltung",
+    "yes": "Ja",
+    "no": "Nein",
+    "neverSeen": "Nie",
+    "columns": {
+      "email": "E-Mail",
+      "role": "Rolle",
+      "loggedIn": "Eingeloggt",
+      "online": "Online",
+      "lastSeen": "Zuletzt gesehen",
+      "actions": "Aktionen"
+    },
+    "badges": {
+      "locked": "Gesperrt",
+      "deleted": "Gelöscht"
+    },
+    "lockButton": "Sperren",
+    "unlockButton": "Entsperren",
+    "deleteButton": "Löschen",
+    "confirmDelete": "Wirklich löschen? Das kann nicht rückgängig gemacht werden.",
+    "confirmDeleteButton": "Ja, löschen",
+    "cancelButton": "Abbrechen",
+    "errors": {
+      "loadFailed": "Die Nutzerliste konnte gerade nicht geladen werden.",
+      "actionFailed": "Das hat nicht funktioniert. Bitte erneut versuchen."
+    }
   }
 }
