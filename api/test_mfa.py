@@ -78,6 +78,9 @@ class TestMfaSchemaMigration(unittest.TestCase):
         self.assertIn("mfa_backup_codes", tables)
 
 
+# pylint: disable=too-many-public-methods
+# -- one test_ method per case is the point; see test_main.py's own note
+# for the same pattern.
 class TestMfa(unittest.TestCase):
     def setUp(self):
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
