@@ -35,10 +35,13 @@ export function usePaginatedAdminLog(fetchPage, pageSize, user) {
 
   useEffect(() => {
     if (user?.role === "admin") load(0);
-    // Deliberately only on mount/role change, not on `load` itself --
-    // Prev/Next call load() directly with an explicit offset.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+    // `load`'s own identity is stable (its deps -- fetchPage/pageSize/
+    // handleSessionDead -- don't change across renders), so including
+    // it here doesn't cause extra re-runs beyond the mount/role change
+    // this effect is actually meant to react to; Prev/Next below call
+    // load() directly with an explicit offset instead of relying on
+    // this effect.
+  }, [user, load]);
 
   return { rows, total, offset, loadError, load };
 }
