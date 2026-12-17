@@ -34,6 +34,13 @@ _pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 _DUMMY_HASH = _pwd_context.hash("not-a-real-password-just-for-timing")
 
 
+def client_ip(request: Request):
+    """Shared by auth.py/admin.py/routes.py -- request.client is None for
+    a connection without a real peer (e.g. some ASGI test transports), so
+    every caller that logs an IP needs this same fallback."""
+    return request.client.host if request.client else None
+
+
 def _verify_password(plain, password_hash):
     """``_pwd_context.verify`` wrapper -- bcrypt hard-rejects (ValueError)
     any input over 72 bytes. schemas.py's validators block that on
@@ -148,6 +155,11 @@ def get_current_user(request: Request):
         try:
             if auth_db.is_last_seen_stale(session["last_seen_at"]):
                 auth_db.touch_last_seen(conn, jti)
+                # Phase 3c: same throttled tick as the line above, also
+                # recorded as its own append-only row -- see
+                # auth_db.record_session_activity's own docstring for
+                # why sessions.last_seen_at alone isn't enough.
+                auth_db.record_session_activity(conn, jti, session["user_id"])
         except Exception:  # pylint: disable=broad-except
             pass
         # Identity comes from the session row's own user_id, never from
@@ -258,7 +270,7 @@ def login(body: LoginRequest, request: Request, response: Response):
     def create(conn):
         return auth_db.create_session(
             conn, user["id"], SESSION_TTL_SECONDS,
-            request.headers.get("user-agent"), request.client.host if request.client else None)
+            request.headers.get("user-agent"), client_ip(request))
 
     # auth_db.create_session's own expires_at (an ISO string, for the DB
     # row) is intentionally unused here -- the JWT's `exp` claim needs a
@@ -304,7 +316,7 @@ def verify_mfa_login(body: MfaVerifyLoginRequest, request: Request, response: Re
             raise HTTPException(401, "invalid or expired code")
         session_id, _expires_at = auth_db.create_session(
             conn, user["id"], SESSION_TTL_SECONDS,
-            request.headers.get("user-agent"), request.client.host if request.client else None)
+            request.headers.get("user-agent"), client_ip(request))
         return user, session_id
 
     user, session_id = auth_db.with_conn(run)

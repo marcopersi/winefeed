@@ -59,11 +59,21 @@ def generate_backup_codes():
 def _verify_live_totp(conn, user_id, secret, code, now_epoch):
     if not secret:
         return False
-    normalized = _normalize_code(code)
+    # Encode to bytes before compare_digest: a submitted code can
+    # contain arbitrary Unicode (e.g. full-width digits), and
+    # hmac.compare_digest raises TypeError -- not just "not equal" --
+    # for two str arguments where either has a non-ASCII character.
+    # That would surface as an uncaught 500 AND, because the exception
+    # fires before auth_db.attempt_totp_verification's own failed-
+    # attempt bookkeeping runs, let non-ASCII input bypass the lockout
+    # counter entirely. Comparing bytes never raises regardless of
+    # content.
+    normalized = _normalize_code(code).encode("utf-8")
     totp = pyotp.TOTP(secret)
     step_now = int(now_epoch // _TOTP_STEP_SECONDS)
     for offset in _VERIFY_WINDOW_OFFSETS:
-        if hmac.compare_digest(totp.at(now_epoch, counter_offset=offset), normalized):
+        expected = totp.at(now_epoch, counter_offset=offset).encode("utf-8")
+        if hmac.compare_digest(expected, normalized):
             # Record (and anti-replay-check) the STEP THAT ACTUALLY
             # MATCHED, not step_now -- a code matched at offset -1 is
             # the previous step's code; recording step_now instead

@@ -773,6 +773,41 @@ code {
   color: var(--text-secondary);
 }
 
+/* ------------------------------------------------------------------ */
+/* Search-Log/Aktivitätshistorie/Admin-Aktions-Log (Phase 3c)           */
+/* ------------------------------------------------------------------ */
+
+.admin-history-row td {
+  background: var(--surface-2);
+  padding: 10px 14px;
+}
+
+.admin-history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.admin-history-table th {
+  text-align: left;
+  padding: 4px 8px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.admin-history-table td {
+  padding: 4px 8px;
+  color: var(--text-primary);
+  vertical-align: top;
+}
+
+.admin-pagination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
 .tos-page {
   max-width: 640px;
 }

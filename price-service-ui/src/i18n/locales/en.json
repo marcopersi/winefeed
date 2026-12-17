@@ -105,7 +105,12 @@
       "loggedIn": "Logged in",
       "online": "Online",
       "lastSeen": "Last seen",
-      "actions": "Actions"
+      "actions": "Actions",
+      "sessionCreated": "Created",
+      "sessionRevoked": "Revoked",
+      "sessionIp": "IP",
+      "sessionActivity": "Activity",
+      "sessionUserAgent": "Device"
     },
     "badges": {
       "locked": "Locked",
@@ -120,7 +125,44 @@
     "errors": {
       "loadFailed": "Couldn't load the user list right now.",
       "actionFailed": "That action failed. Please try again."
-    }
+    },
+    "historyButton": "History",
+    "hideHistoryButton": "Hide history",
+    "loading": "Loading…",
+    "noSessions": "No sessions yet.",
+    "noActivity": "No recorded activity",
+    "pagination": {
+      "prev": "Previous",
+      "next": "Next",
+      "summary": "{{from}}–{{to}} of {{total}}"
+    },
+    "searchLog": {
+      "title": "Search log",
+      "navLabel": "Search log",
+      "columns": {
+        "searchedAt": "Searched at",
+        "query": "Query",
+        "resultCount": "Results",
+        "ip": "IP (masked)"
+      }
+    },
+    "auditLog": {
+      "title": "Admin action log",
+      "navLabel": "Audit log",
+      "columns": {
+        "occurredAt": "Date",
+        "actor": "Admin",
+        "action": "Action",
+        "target": "Target user",
+        "ip": "IP"
+      },
+      "actions": {
+        "lock": "Locked",
+        "unlock": "Unlocked",
+        "delete": "Deleted"
+      }
+    },
+    "activitySummary": "{{count}} ticks, {{first}} – {{last}}"
   },
   "mfa": {
     "title": "Two-factor authentication (TOTP)",

@@ -105,7 +105,12 @@
       "loggedIn": "Connecté",
       "online": "En ligne",
       "lastSeen": "Dernière activité",
-      "actions": "Actions"
+      "actions": "Actions",
+      "sessionCreated": "Créée",
+      "sessionRevoked": "Révoquée",
+      "sessionIp": "IP",
+      "sessionActivity": "Activité",
+      "sessionUserAgent": "Appareil"
     },
     "badges": {
       "locked": "Verrouillé",
@@ -120,7 +125,44 @@
     "errors": {
       "loadFailed": "Impossible de charger la liste des utilisateurs pour le moment.",
       "actionFailed": "Échec de l'opération. Veuillez réessayer."
-    }
+    },
+    "historyButton": "Historique",
+    "hideHistoryButton": "Masquer l'historique",
+    "loading": "Chargement…",
+    "noSessions": "Aucune session pour l'instant.",
+    "noActivity": "Aucune activité enregistrée",
+    "pagination": {
+      "prev": "Précédent",
+      "next": "Suivant",
+      "summary": "{{from}}–{{to}} sur {{total}}"
+    },
+    "searchLog": {
+      "title": "Journal des recherches",
+      "navLabel": "Journal des recherches",
+      "columns": {
+        "searchedAt": "Date",
+        "query": "Recherche",
+        "resultCount": "Résultats",
+        "ip": "IP (masquée)"
+      }
+    },
+    "auditLog": {
+      "title": "Journal des actions admin",
+      "navLabel": "Journal d'audit",
+      "columns": {
+        "occurredAt": "Date",
+        "actor": "Admin",
+        "action": "Action",
+        "target": "Utilisateur cible",
+        "ip": "IP"
+      },
+      "actions": {
+        "lock": "Verrouillé",
+        "unlock": "Déverrouillé",
+        "delete": "Supprimé"
+      }
+    },
+    "activitySummary": "{{count}} entrées, {{first}} – {{last}}"
   },
   "mfa": {
     "title": "Authentification à deux facteurs (TOTP)",

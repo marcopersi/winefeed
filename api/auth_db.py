@@ -43,6 +43,19 @@ ONLINE_WINDOW_SECONDS = 5 * 60
 TOTP_LOCKOUT_THRESHOLD = 5
 TOTP_LOCKOUT_SECONDS = 5 * 60
 
+# Phase 3c "Search-Log/Aktivitätshistorie/Admin-Aktions-Log" (docs/
+# data-api-security-plan.md Stufe 5, Phase-3c-Scope -- see that
+# section's own Gate-G0 note for why this is narrower than 5.3's full
+# vision): shared retention for all three new tables below, pruned once
+# at API startup (main.py), not on a cron -- today's traffic doesn't
+# justify a scheduled job.
+LOG_RETENTION_DAYS = 90
+# A search query logged beyond this length is truncated before INSERT,
+# independent of routes.py's own Query(max_length=...) on the request
+# parameter itself -- defense at the point of writing to the DB, not
+# only at the point of accepting the request.
+MAX_LOGGED_SEARCH_QUERY_LENGTH = 200
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,6 +94,34 @@ CREATE TABLE IF NOT EXISTS mfa_backup_codes (
     used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_mfa_backup_codes_user_id ON mfa_backup_codes(user_id);
+CREATE TABLE IF NOT EXISTS search_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id),
+    query TEXT NOT NULL,
+    result_count INTEGER NOT NULL,
+    searched_at TEXT NOT NULL,
+    ip_masked TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_search_log_searched_at ON search_log(searched_at);
+CREATE TABLE IF NOT EXISTS session_activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_activity_user_id ON session_activity(user_id);
+CREATE INDEX IF NOT EXISTS idx_session_activity_seen_at ON session_activity(seen_at);
+CREATE TABLE IF NOT EXISTS admin_action_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_user_id INTEGER NOT NULL REFERENCES users(id),
+    actor_email TEXT,
+    action TEXT NOT NULL,
+    target_user_id INTEGER REFERENCES users(id),
+    target_email TEXT,
+    occurred_at TEXT NOT NULL,
+    ip TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_admin_action_log_occurred_at ON admin_action_log(occurred_at);
 """
 
 
@@ -146,30 +187,47 @@ def migrate_schema(conn):
         raise
 
 
-def _conn():
+def _conn(busy_timeout_ms=5000):
     # Autocommit (isolation_level=None): a single statement commits
     # immediately; a multi-statement operation that needs atomicity (e.g.
     # create_user's duplicate-email/first-admin check) wraps itself in an
     # explicit BEGIN IMMEDIATE/COMMIT instead of relying on this module's
     # own implicit transaction handling. busy_timeout lets a writer that
-    # loses the BEGIN IMMEDIATE race wait instead of failing immediately.
+    # loses the BEGIN IMMEDIATE race wait instead of failing immediately
+    # -- the default favors correctness (wait out a brief admin-action
+    # transaction) for every normal caller. with_conn's own
+    # busy_timeout_ms parameter lets a best-effort caller (record_search,
+    # the only one not behind an authenticated/rare admin action) pick a
+    # much shorter wait instead, see its own docstring.
     conn = sqlite3.connect(AUTH_DB_PATH, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
     conn.executescript(_SCHEMA)
     migrate_schema(conn)
     return conn
 
 
-def with_conn(fn):
+def with_conn(fn, busy_timeout_ms=5000):
     """Open one connection, run ``fn(conn)``, always close. DB-level
     failures become a clean 503, mirroring db.py's with_conn for the
     read-only price DB -- a caller that needs a specific sqlite3.Error
     (e.g. create_user's IntegrityError) must catch it itself inside
-    ``fn``, before it reaches this blanket handler."""
+    ``fn``, before it reaches this blanket handler.
+
+    ``busy_timeout_ms`` (Phase 3c): this is the only writer touching
+    AUTH_DB_PATH from a PUBLIC, unauthenticated request path --
+    routes.py's search() calls record_search here on every /v1/search
+    hit. The default 5000ms wait (right, for an authenticated request
+    that can afford to wait out a brief admin-action transaction) would
+    otherwise make a single contended admin lock/delete/login stall the
+    public search endpoint for up to 5 seconds even though the write
+    itself is already wrapped in a try/except that tolerates it simply
+    failing -- "never break search" has to mean "never slow it down
+    either". A short timeout here fails fast (an immediate
+    sqlite3.Error the caller already swallows) instead of blocking."""
     try:
-        conn = _conn()
+        conn = _conn(busy_timeout_ms)
     except sqlite3.Error:
         logging.exception("failed to open %s", AUTH_DB_PATH)
         raise HTTPException(503, "auth database unavailable") from None
@@ -286,6 +344,39 @@ def touch_last_seen(conn, session_id):
         (now, session_id, cutoff))
 
 
+def record_session_activity(conn, session_id, user_id):
+    """Append-only "seen at" row for Phase 3c's real multi-point activity
+    history -- unlike sessions.last_seen_at (one column, overwritten by
+    touch_last_seen every throttle window), this keeps every such tick
+    as its own row, so "who was online when" survives the whole life of
+    a session, not just its single most recent touch. Called from the
+    SAME throttled call site as touch_last_seen (api/auth.py's
+    get_current_user, gated by the same is_last_seen_stale() check) so
+    this table's growth is bounded exactly like that existing
+    mechanism -- not a new, unbounded per-request write.
+
+    That Python-level staleness check alone is NOT enough to prevent
+    duplicates: several concurrent requests on the same stale session
+    (e.g. a burst right as a session wakes up) all read the same stale
+    session row before any of them writes, so all of them pass the
+    check and would all insert their own row -- an unconditional INSERT
+    has no second guard the way touch_last_seen's own UPDATE does (its
+    WHERE clause makes a second, near-simultaneous UPDATE a no-op). The
+    `WHERE NOT EXISTS` below is the INSERT-statement equivalent of that
+    same guard: it's a single statement, so SQLite's own write lock
+    serializes concurrent callers against each other, and only the
+    first to actually commit sees no existing fresh row -- every
+    following one (even one whose own Python-level check already
+    passed) finds the one just inserted and becomes a no-op."""
+    cutoff = _iso(time.time() - TOUCH_LAST_SEEN_THROTTLE_SECONDS)
+    conn.execute(
+        "INSERT INTO session_activity (session_id, user_id, seen_at)"
+        " SELECT ?, ?, ? WHERE NOT EXISTS ("
+        "  SELECT 1 FROM session_activity"
+        "  WHERE session_id = ? AND seen_at >= ?)",
+        (session_id, user_id, _now(), session_id, cutoff))
+
+
 def is_last_seen_stale(last_seen_at):
     """True if ``last_seen_at`` is NULL or older than
     TOUCH_LAST_SEEN_THROTTLE_SECONDS -- i.e. touch_last_seen's own WHERE
@@ -370,11 +461,14 @@ def _get_lockable_user_or_raise(conn, user_id, action):
     return user
 
 
-def set_locked(conn, user_id, locked):
+def set_locked(conn, user_id, locked, actor_user_id, ip):
     """Lock/unlock a user account -- see _get_lockable_user_or_raise for
     the shared guard checks. BEGIN IMMEDIATE: the guard checks + UPDATE +
-    (when locking) session-revoke must be atomic, not separate autocommit
-    statements."""
+    (when locking) session-revoke + the admin_action_log entry below
+    must all be atomic, not separate autocommit statements -- an admin
+    action that "happened" without its own log entry would be a real
+    audit gap, unlike e.g. search_log's best-effort logging (Phase 3c,
+    docs/data-api-security-plan.md Stufe 5)."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         user = _get_lockable_user_or_raise(conn, user_id, "locked/unlocked")
@@ -385,6 +479,9 @@ def set_locked(conn, user_id, locked):
             "UPDATE users SET is_locked = ? WHERE id = ?", (1 if locked else 0, user_id))
         if locked:
             revoke_all_sessions(conn, user_id)
+        record_admin_action(
+            conn, actor_user_id, "lock" if locked else "unlock", user_id,
+            user["email"], ip=ip)
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -392,7 +489,7 @@ def set_locked(conn, user_id, locked):
     return list_users(conn, user_id=user_id)
 
 
-def soft_delete_user(conn, user_id, password_hash):
+def soft_delete_user(conn, user_id, password_hash, actor_user_id, ip):
     """Irreversibly anonymize an account: replaces its email with a
     non-registrable placeholder (``deleted-user-{id}@invalid`` -- no dot
     after ``@invalid``, so it can never collide with a future real
@@ -413,7 +510,10 @@ def soft_delete_user(conn, user_id, password_hash):
     get_current_user, now skipped on the common up-to-date path via
     is_last_seen_stale(), but still a writer on the stale path) or an
     unrelated login()/register(). See _get_lockable_user_or_raise for the
-    role=='admin'/already-deleted guard checks, shared with set_locked."""
+    role=='admin'/already-deleted guard checks, shared with set_locked.
+    ``actor_user_id``/``ip`` (Phase 3c) are written to admin_action_log
+    in the SAME transaction as the delete itself -- see set_locked's
+    own docstring for why this one isn't best-effort."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         user = _get_lockable_user_or_raise(conn, user_id, "deleted")
@@ -427,6 +527,11 @@ def soft_delete_user(conn, user_id, password_hash):
             " password_hash = ?, is_locked = 1, is_deleted = 1 WHERE id = ?",
             (placeholder_email, email_hash, password_hash, user_id))
         revoke_all_sessions(conn, user_id)
+        # user["email"] is the REAL address, read above before the
+        # UPDATE just overwrote it with placeholder_email -- the audit
+        # row must show what was actually deleted, not the anonymized
+        # value this same transaction just wrote.
+        record_admin_action(conn, actor_user_id, "delete", user_id, user["email"], ip=ip)
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -656,6 +761,168 @@ def consume_backup_code(conn, user_id, code_hash):
         "UPDATE mfa_backup_codes SET used_at = ? WHERE user_id = ? AND code_hash = ?"
         " AND used_at IS NULL", (_now(), user_id, code_hash))
     return cur.rowcount == 1
+
+
+# -- Phase 3c "Search-Log/Aktivitätshistorie/Admin-Aktions-Log" -------------
+
+
+def mask_ip(ip):
+    """Mask the last octet (IPv4) or last ~80 bits/5 groups (IPv6) of a
+    client IP for search_log -- the search endpoint is anonymous and
+    high-volume, a full IP there would be disproportionate (docs/data-
+    api-security-plan.md Stufe 5's retention/IP decision; contrast
+    record_admin_action below, which keeps the full IP on purpose).
+    Returns None unchanged if no IP is available at all (e.g. a test
+    client with no real connecting address)."""
+    if not ip:
+        return None
+    if ":" in ip:
+        # IPv6: keep only the first 3 of 8 groups (48 bits), masking the
+        # rest. A shortened "::" address (e.g. "2001:db8::1") produces
+        # an empty group at the point of the elision when split on ":"
+        # -- stop there instead of blindly taking the first 3 elements,
+        # which would otherwise carry that empty group through and
+        # produce a malformed "x:y:::" (three colons).
+        kept = []
+        for group in ip.split(":"):
+            if group == "" or len(kept) == 3:
+                break
+            kept.append(group)
+        return ":".join(kept) + "::"
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return ".".join(parts[:3]) + ".0"
+    return ip
+
+
+def record_search(conn, user_id, query, result_count, ip):
+    """Best-effort search-log row for routes.py's /v1/search -- caller
+    wraps this in try/except, same convention as get_current_user's
+    touch_last_seen call: logging must never break the search itself.
+    ``query`` is truncated here independent of routes.py's own
+    Query(max_length=...) on the request parameter -- a second,
+    DB-layer bound rather than trusting the API layer alone."""
+    conn.execute(
+        "INSERT INTO search_log (user_id, query, result_count, searched_at, ip_masked)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (user_id, query[:MAX_LOGGED_SEARCH_QUERY_LENGTH], result_count,
+         _now(), mask_ip(ip)))
+
+
+def list_search_log(conn, limit, offset):
+    """Newest first. Returns (rows, total) -- total is the full count
+    ignoring limit/offset, for the admin UI's pagination controls."""
+    rows = conn.execute(
+        "SELECT id, user_id, query, result_count, searched_at, ip_masked"
+        " FROM search_log ORDER BY id DESC LIMIT ? OFFSET ?",
+        (limit, offset)).fetchall()
+    total = conn.execute("SELECT COUNT(*) AS n FROM search_log").fetchone()["n"]
+    return rows, total
+
+
+def record_admin_action(conn, actor_user_id, action, target_user_id, target_email, *, ip):
+    """Always called from WITHIN set_locked's/soft_delete_user's own
+    BEGIN IMMEDIATE -- unlike record_search above, an admin action that
+    "happened" without a corresponding log entry would be a real audit
+    gap (the whole point of this table), not a tolerable best-effort
+    miss. ``ip`` is stored in full here, deliberately unlike
+    search_log's masked IP -- see mask_ip's own docstring for why the
+    two differ.
+
+    ``target_email`` must be the email the CALLER already read BEFORE
+    any mutation in this same transaction, not looked up here: for a
+    "delete" action, soft_delete_user overwrites users.email with the
+    anonymized placeholder before this function ever runs, so reading
+    it fresh here would snapshot the placeholder, not the real address
+    the action was actually taken against. actor_email is looked up
+    fresh here instead, since the admin's own row is never the one
+    being mutated by this call (the 409 admin-protection guard in
+    _get_lockable_user_or_raise makes an admin targeting themselves
+    impossible). Both emails are stored as a point-in-time snapshot,
+    not joined against the live users table when read back -- a LEFT
+    JOIN at read time would retroactively rewrite target_email for
+    EVERY past action against a user the moment that user is later
+    soft-deleted, defeating the log's own purpose of showing who did
+    what to whom at the time it happened."""
+    actor = get_user_by_id(conn, actor_user_id)
+    conn.execute(
+        "INSERT INTO admin_action_log (actor_user_id, actor_email, action,"
+        " target_user_id, target_email, occurred_at, ip)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (actor_user_id, actor["email"] if actor else None, action, target_user_id,
+         target_email, _now(), ip))
+
+
+def list_admin_action_log(conn, limit, offset):
+    """Newest first. Returns (rows, total), same pagination shape as
+    list_search_log above. actor_email/target_email are read directly
+    from this table, NOT joined against the live users table -- see
+    record_admin_action's own docstring for why a live join would
+    retroactively rewrite a past action's target_email the moment that
+    user is later soft-deleted."""
+    rows = conn.execute(
+        "SELECT id, actor_user_id, actor_email, action, target_user_id,"
+        " target_email, occurred_at, ip"
+        " FROM admin_action_log ORDER BY id DESC LIMIT ? OFFSET ?",
+        (limit, offset)).fetchall()
+    total = conn.execute("SELECT COUNT(*) AS n FROM admin_action_log").fetchone()["n"]
+    return rows, total
+
+
+MAX_ACTIVITY_PER_SESSION = 20
+
+
+def list_user_sessions(conn, user_id):
+    """Every session row for ``user_id`` (newest first) plus, per
+    session, the most recent MAX_ACTIVITY_PER_SESSION session_activity
+    timestamps recorded for it (chronological order) -- together these
+    are what actually answers "who was online when" (session rows alone
+    only have created_at/last_seen_at/revoked_at, see this phase's own
+    Gate-G0 note on why that's not enough at a 7-day session TTL).
+    Filters session_activity by ``user_id`` directly (that column is
+    already stored there for exactly this) rather than an IN(...) over
+    this call's own session ids -- avoids building a variable-length
+    placeholder list for what would otherwise look like dynamic SQL
+    construction.
+
+    The cap matters because a continuously active session can otherwise
+    accumulate one row per throttled minute for up to LOG_RETENTION_DAYS
+    (90) days -- tens of thousands of timestamps, which the admin UI has
+    no use rendering in full. The SQL window function below keeps that
+    bound at the database layer rather than fetching everything and
+    truncating in Python.
+
+    Returns (sessions, activity_by_session) where activity_by_session
+    is a dict of session_id -> list[seen_at timestamps]; a session with
+    no recorded activity maps to an empty list, never a missing key."""
+    sessions = conn.execute(
+        "SELECT id, created_at, expires_at, revoked_at, user_agent, ip"
+        " FROM sessions WHERE user_id = ? ORDER BY created_at DESC",
+        (user_id,)).fetchall()
+    activity_by_session = {s["id"]: [] for s in sessions}
+    activity_rows = conn.execute(
+        "SELECT session_id, seen_at FROM ("
+        "  SELECT session_id, seen_at,"
+        "         ROW_NUMBER() OVER ("
+        "           PARTITION BY session_id ORDER BY seen_at DESC) AS rn"
+        "  FROM session_activity WHERE user_id = ?"
+        ") WHERE rn <= ? ORDER BY seen_at",
+        (user_id, MAX_ACTIVITY_PER_SESSION)).fetchall()
+    for r in activity_rows:
+        activity_by_session.setdefault(r["session_id"], []).append(r["seen_at"])
+    return sessions, activity_by_session
+
+
+def prune_old_logs(conn):
+    """Delete search_log/session_activity/admin_action_log rows older
+    than LOG_RETENTION_DAYS. Called once at API startup (main.py's
+    lifespan handler), not on a cron -- today's traffic doesn't justify
+    a scheduled job, and session_activity's growth is already bounded
+    by touch_last_seen's own throttle (see record_session_activity)."""
+    cutoff = _iso(time.time() - LOG_RETENTION_DAYS * 24 * 3600)
+    conn.execute("DELETE FROM search_log WHERE searched_at < ?", (cutoff,))
+    conn.execute("DELETE FROM session_activity WHERE seen_at < ?", (cutoff,))
+    conn.execute("DELETE FROM admin_action_log WHERE occurred_at < ?", (cutoff,))
 
 
 def _now():
