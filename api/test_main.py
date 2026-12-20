@@ -21,7 +21,7 @@ class TestSearch(unittest.TestCase):
         conn = sqlite3.connect(self.tmp_path)
         conn.executescript("""
             CREATE TABLE wines (
-                id INTEGER PRIMARY KEY, canonical_name TEXT,
+                id INTEGER PRIMARY KEY, stable_key TEXT, canonical_name TEXT,
                 producer TEXT, region TEXT);
             CREATE TABLE providers (id INTEGER PRIMARY KEY, name TEXT);
             CREATE TABLE auctions (
@@ -42,15 +42,15 @@ class TestSearch(unittest.TestCase):
                 q975_eur REAL, flags TEXT,
                 created_at TEXT);
             INSERT INTO wines VALUES
-                (1, 'Château Montrose', 'Château Montrose', 'Saint-Estèphe'),
-                (2, 'Montrose 2015', NULL, NULL),
-                (3, 'Domaine Ravaut Corton-Bressandes', 'Domaine Ravaut',
+                (1, 'sk-1', 'Château Montrose', 'Château Montrose', 'Saint-Estèphe'),
+                (2, 'sk-2', 'Montrose 2015', NULL, NULL),
+                (3, 'sk-3', 'Domaine Ravaut Corton-Bressandes', 'Domaine Ravaut',
                  'Corton'),
-                (4, 'Pinot_Noir Reserve', NULL, NULL),
-                (5, 'Pinots Noir Reserve', NULL, NULL),
-                (6, 'A%B Edition', NULL, NULL),
-                (7, 'AxyzB Edition', NULL, NULL),
-                (8, 'Graubünden Pinot Noir', 'Weingut Donatsch',
+                (4, 'sk-4', 'Pinot_Noir Reserve', NULL, NULL),
+                (5, 'sk-5', 'Pinots Noir Reserve', NULL, NULL),
+                (6, 'sk-6', 'A%B Edition', NULL, NULL),
+                (7, 'sk-7', 'AxyzB Edition', NULL, NULL),
+                (8, 'sk-8', 'Graubünden Pinot Noir', 'Weingut Donatsch',
                  'Graubünden');
             INSERT INTO providers VALUES (1, 'koppe');
             INSERT INTO auctions VALUES (1, 1, 'Köln');
@@ -383,7 +383,8 @@ class TestSearch(unittest.TestCase):
         resp = self.client.get("/v1/search", params={"q": "montrose"})
         self.assertEqual(
             set(resp.json()["results"][0].keys()),
-            {"wine_id", "canonical_name", "producer", "region", "lot_count"})
+            {"wine_id", "stable_key", "canonical_name", "producer", "region",
+             "lot_count"})
 
 
 if __name__ == "__main__":

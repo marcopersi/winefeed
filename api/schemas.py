@@ -15,8 +15,18 @@ from pydantic import BaseModel, field_validator
 
 class WineSummary(BaseModel):
     """One row of /search or /wines/top -- both endpoints return the same
-    shape (id/name/producer/region/lot_count), just ranked differently."""
+    shape (id/name/producer/region/lot_count), just ranked differently.
+
+    ``stable_key`` (Phase 4a): additive field -- wine_id rotates across
+    every data/build_db.py rebuild (build_wines.py reassigns it via
+    DELETE FROM wines + fresh AUTOINCREMENT on every run), so any client
+    that lets a user pick a wine from search results and submit that
+    choice later (the catalog-scanner/portfolio review UI's "none of
+    these, let me search instead" path) needs this stable value, never
+    wine_id, to survive the gap between "user picked it" and "server
+    re-verifies it"."""
     wine_id: int
+    stable_key: str
     canonical_name: str
     producer: str | None
     region: str | None

@@ -64,12 +64,12 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
     rows = db.query(
         """
         WITH matched AS (
-            SELECT id, canonical_name, producer, region
+            SELECT id, stable_key, canonical_name, producer, region
             FROM wines
             WHERE ulower(canonical_name) LIKE ulower(?) ESCAPE '\\'
                OR ulower(producer) LIKE ulower(?) ESCAPE '\\'
         )
-        SELECT m.id, m.canonical_name, m.producer, m.region,
+        SELECT m.id, m.stable_key, m.canonical_name, m.producer, m.region,
                COUNT(l.id) AS lot_count
         FROM matched m
         LEFT JOIN lots l ON l.wine_ref_id = m.id
@@ -83,7 +83,8 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
         """,
         (like, like, prefix, like, n))
     results = [
-        WineSummary(wine_id=r["id"], canonical_name=r["canonical_name"],
+        WineSummary(wine_id=r["id"], stable_key=r["stable_key"],
+                    canonical_name=r["canonical_name"],
                     producer=r["producer"], region=r["region"],
                     lot_count=r["lot_count"]) for r in rows]
     try:
@@ -114,7 +115,8 @@ def top_wines(n: int = Query(10, ge=1, le=50)):
     """
     rows = db.query(
         f"""
-        SELECT w.id, w.canonical_name, w.producer, w.region, lc.lot_count
+        SELECT w.id, w.stable_key, w.canonical_name, w.producer, w.region,
+               lc.lot_count
         FROM wines w
         JOIN (
             SELECT l.wine_ref_id, COUNT(*) AS lot_count
@@ -126,7 +128,8 @@ def top_wines(n: int = Query(10, ge=1, le=50)):
         """,
         (n,))
     return TopWinesResponse(results=[
-        WineSummary(wine_id=r["id"], canonical_name=r["canonical_name"],
+        WineSummary(wine_id=r["id"], stable_key=r["stable_key"],
+                    canonical_name=r["canonical_name"],
                     producer=r["producer"], region=r["region"],
                     lot_count=r["lot_count"]) for r in rows])
 
