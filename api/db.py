@@ -14,6 +14,7 @@ convention that doesn't match what's actually public invites a future
 db.py refactor to break routes.py by accident). ``_conn`` stays private:
 only ``with_conn`` calls it.
 """
+import datetime
 import logging
 import os
 import sqlite3
@@ -139,3 +140,101 @@ def default_vintage(conn, wine_id):
         """,
         (wine_id,)).fetchone()
     return None if top is None else top["vintage"]
+
+
+# Phase 4a "Katalog-Scanner": how far back a historical-price comparison
+# looks -- an all-time median would mix fundamentally different market
+# conditions (a 2010 hammer price next to a 2026 one) into one "is this
+# estimate a bargain" baseline, which /prices' own all-time series is
+# fine with (it's a chart, not a single verdict) but this feature isn't.
+HISTORICAL_PRICE_WINDOW_YEARS = 5
+
+
+def get_fx_rate(conn, currency, date):
+    """Nearest fx_rates.per_eur for ``currency`` on or before ``date`` --
+    same "never a future rate" convention as data/build_db.py's own
+    _apply_fx_rates. EUR converts 1:1 and is never in fx_rates at all.
+    Returns None if no rate exists at or before ``date`` for a non-EUR
+    currency (e.g. too early for that currency's cached series, or an
+    unsupported currency) -- the caller must treat that as "can't score
+    this lot" (FX_UNAVAILABLE), never silently skip the conversion."""
+    if currency == "EUR":
+        return 1.0
+    row = conn.execute(
+        "SELECT per_eur FROM fx_rates WHERE currency = ? AND date <= ?"
+        " ORDER BY date DESC LIMIT 1", (currency, date)).fetchone()
+    return row["per_eur"] if row is not None else None
+
+
+def _percentile(sorted_values, pct):
+    """Linear-interpolation percentile (the common "R type 7" method) --
+    good enough for a UI-facing comparison band, not a statistical
+    claim. ``sorted_values`` must already be sorted ascending and
+    non-empty."""
+    if len(sorted_values) == 1:
+        return sorted_values[0]
+    k = (len(sorted_values) - 1) * pct
+    low = int(k)
+    high = min(low + 1, len(sorted_values) - 1)
+    if low == high:
+        return sorted_values[low]
+    return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * (k - low)
+
+
+def historical_price_stats(conn, wine_id, vintage, before_date=None):
+    """Median/P25/P75/n_obs/latest_observation_date of
+    price_per_bottle_eur for (wine_id, vintage) over the trailing
+    HISTORICAL_PRICE_WINDOW_YEARS, restricted to PRICEABLE lots (so this
+    always means the same "comparable observation" as /prices and
+    /wines/top). ``before_date`` (optional, ISO date) additionally
+    excludes anything on or after that date -- used ONLY by the catalog
+    scanner's calibration check (see docs/price-prediction-plan.md-style
+    backtest convention): exporting a real past auction as a test
+    catalog and comparing against ITS OWN results would otherwise let
+    that auction leak into its own comparison baseline, making the
+    "is this a bargain" check circular. In production this stays None --
+    "today" is implicitly the upper bound via the trailing window
+    itself. The trailing window is anchored to ``before_date`` when
+    given, not to today -- confirmed real bug: anchoring to today
+    while a 2023 auction's own results were excluded via
+    ``before_date`` shrank a nominal 5-year window down to under 2
+    years of real coverage (today minus 5 years already lands near
+    2021, leaving only 2021-2023 visible instead of 2018-2023),
+    understating how much history is actually usable for a
+    calibration backtest. Returns n_obs=0 and every other field None
+    if there's nothing to compare against (the caller must treat that
+    as INSUFFICIENT_DATA, not divide by a None median)."""
+    window_end = (
+        datetime.date.fromisoformat(before_date) if before_date
+        else datetime.date.today())
+    window_start = (
+        window_end
+        - datetime.timedelta(days=365 * HISTORICAL_PRICE_WINDOW_YEARS)
+    ).isoformat()
+    params = [wine_id, vintage, window_start]
+    extra_clause = ""
+    if before_date is not None:
+        extra_clause = " AND l.lot_date < ?"
+        params.append(before_date)
+    rows = conn.execute(
+        f"""
+        SELECT l.price_per_bottle_eur AS price, l.lot_date
+        FROM lots l
+        WHERE l.wine_ref_id = ? AND l.vintage_final = ? AND {PRICEABLE}
+              AND l.lot_date >= ?{extra_clause}
+        ORDER BY l.lot_date
+        """,
+        tuple(params)).fetchall()
+    if not rows:
+        return {
+            "median_eur": None, "p25_eur": None, "p75_eur": None,
+            "n_obs": 0, "latest_observation_date": None,
+        }
+    prices = sorted(r["price"] for r in rows)
+    return {
+        "median_eur": _percentile(prices, 0.5),
+        "p25_eur": _percentile(prices, 0.25),
+        "p75_eur": _percentile(prices, 0.75),
+        "n_obs": len(prices),
+        "latest_observation_date": rows[-1]["lot_date"],
+    }

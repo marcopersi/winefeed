@@ -1,0 +1,13 @@
+{
+  "_comment": "Shared parity fixture for data/wine_resolution/normalize.py and api/normalize.py (a vendored copy, see that module's own docstring). Checked independently by data/tests/test_normalize.py and api/test_normalize.py so the two copies can't silently drift apart.",
+  "equal_pairs": [
+    ["Chateau Margaux", "Château Margaux"],
+    ["Petrus", "Pétrus"],
+    ["L'Eglise-Clinet", "L Eglise Clinet"],
+    ["PENFOLDS Bin 95--Grange", "PENFOLDS Bin 95 Grange"],
+    ["  CHATEAU   MARGAUX ", "chateau margaux"],
+    ["Ch Montrose", "Chateau Montrose"]
+  ],
+  "valid_names": ["Château Margaux"],
+  "invalid_names": ["1", "2", "1 ^,,^^,,^", ""]
+}

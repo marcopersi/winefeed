@@ -55,11 +55,11 @@ class TestAdminLogs(unittest.TestCase):
         conn = sqlite3.connect(self.price_tmp_path)
         conn.executescript("""
             CREATE TABLE wines (
-                id INTEGER PRIMARY KEY, canonical_name TEXT,
+                id INTEGER PRIMARY KEY, stable_key TEXT, canonical_name TEXT,
                 producer TEXT, region TEXT);
             CREATE TABLE lots (
                 id INTEGER PRIMARY KEY, wine_ref_id INTEGER);
-            INSERT INTO wines VALUES (1, 'Château Montrose', 'Château Montrose', 'Saint-Estèphe');
+            INSERT INTO wines VALUES (1, 'sk-1', 'Château Montrose', 'Château Montrose', 'Saint-Estèphe');
         """)
         conn.commit()
         conn.close()

@@ -5,3 +5,5 @@ pydantic>=2
 passlib[bcrypt]>=1.7
 pyjwt>=2.9
 pyotp>=2.9
+pdfplumber>=0.11
+python-multipart>=0.0.9
