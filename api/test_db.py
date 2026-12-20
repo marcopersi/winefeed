@@ -23,7 +23,7 @@ def _make_conn():
     return conn
 
 
-def _insert_priceable_lot(conn, lot_id, wine_id, vintage, lot_date, price):
+def _insert_priceable_lot(conn, lot_id, wine_id, *, vintage, lot_date, price):
     conn.execute(
         "INSERT INTO lots VALUES (?, ?, ?, ?, 'SINGLE', 'STRUCTURED', ?,"
         " NULL, 7.5, 1)",
@@ -68,20 +68,21 @@ class TestGetFxRate(unittest.TestCase):
 
 class TestPercentile(unittest.TestCase):
     def test_single_value(self):
-        self.assertEqual(db._percentile([42.0], 0.5), 42.0)
+        self.assertEqual(db._percentile([42.0], 0.5), 42.0)  # pylint: disable=protected-access
 
     def test_median_of_odd_count_is_middle_value(self):
-        self.assertEqual(db._percentile([1.0, 2.0, 3.0], 0.5), 2.0)
+        self.assertEqual(db._percentile([1.0, 2.0, 3.0], 0.5), 2.0)  # pylint: disable=protected-access
 
     def test_median_of_even_count_interpolates(self):
-        self.assertEqual(db._percentile([1.0, 2.0, 3.0, 4.0], 0.5), 2.5)
+        self.assertEqual(db._percentile([1.0, 2.0, 3.0, 4.0], 0.5), 2.5)  # pylint: disable=protected-access
 
     def test_p25_and_p75_bracket_the_median(self):
         values = [1.0, 2.0, 3.0, 4.0, 5.0]
-        p25 = db._percentile(values, 0.25)
-        p75 = db._percentile(values, 0.75)
-        self.assertLess(p25, db._percentile(values, 0.5))
-        self.assertGreater(p75, db._percentile(values, 0.5))
+        p25 = db._percentile(values, 0.25)  # pylint: disable=protected-access
+        p75 = db._percentile(values, 0.75)  # pylint: disable=protected-access
+        median = db._percentile(values, 0.5)  # pylint: disable=protected-access
+        self.assertLess(p25, median)
+        self.assertGreater(p75, median)
 
 
 class TestHistoricalPriceStats(unittest.TestCase):
@@ -100,9 +101,12 @@ class TestHistoricalPriceStats(unittest.TestCase):
         self.assertIsNone(stats["latest_observation_date"])
 
     def test_computes_median_and_latest_date_over_priceable_lots(self):
-        _insert_priceable_lot(self.conn, 1, 1, 2018, "2022-01-01", 100.0)
-        _insert_priceable_lot(self.conn, 2, 1, 2018, "2022-06-01", 200.0)
-        _insert_priceable_lot(self.conn, 3, 1, 2018, "2023-01-01", 300.0)
+        _insert_priceable_lot(
+            self.conn, 1, 1, vintage=2018, lot_date="2022-01-01", price=100.0)
+        _insert_priceable_lot(
+            self.conn, 2, 1, vintage=2018, lot_date="2022-06-01", price=200.0)
+        _insert_priceable_lot(
+            self.conn, 3, 1, vintage=2018, lot_date="2023-01-01", price=300.0)
         stats = db.historical_price_stats(
             self.conn, wine_id=1, vintage=2018, before_date="2024-01-01")
         self.assertEqual(stats["n_obs"], 3)
@@ -112,8 +116,10 @@ class TestHistoricalPriceStats(unittest.TestCase):
     def test_before_date_excludes_that_auctions_own_results(self):
         # The calibration scenario this field exists for: a 2023 auction's
         # own lots must not leak into its own comparison baseline.
-        _insert_priceable_lot(self.conn, 1, 1, 2018, "2022-01-01", 100.0)
-        _insert_priceable_lot(self.conn, 2, 1, 2018, "2023-06-01", 999.0)
+        _insert_priceable_lot(
+            self.conn, 1, 1, vintage=2018, lot_date="2022-01-01", price=100.0)
+        _insert_priceable_lot(
+            self.conn, 2, 1, vintage=2018, lot_date="2023-06-01", price=999.0)
         stats = db.historical_price_stats(
             self.conn, wine_id=1, vintage=2018, before_date="2023-06-01")
         self.assertEqual(stats["n_obs"], 1)
@@ -126,14 +132,16 @@ class TestHistoricalPriceStats(unittest.TestCase):
         # between (today - WINDOW_YEARS) and before_date. A lot just
         # inside the window measured from before_date (not from today)
         # must still be counted.
-        _insert_priceable_lot(self.conn, 1, 1, 2018, "2019-02-01", 150.0)
+        _insert_priceable_lot(
+            self.conn, 1, 1, vintage=2018, lot_date="2019-02-01", price=150.0)
         stats = db.historical_price_stats(
             self.conn, wine_id=1, vintage=2018, before_date="2023-06-01")
         self.assertEqual(stats["n_obs"], 1)
         self.assertEqual(stats["median_eur"], 150.0)
 
     def test_lot_before_the_trailing_window_is_excluded(self):
-        _insert_priceable_lot(self.conn, 1, 1, 2018, "2010-01-01", 150.0)
+        _insert_priceable_lot(
+            self.conn, 1, 1, vintage=2018, lot_date="2010-01-01", price=150.0)
         stats = db.historical_price_stats(
             self.conn, wine_id=1, vintage=2018, before_date="2023-06-01")
         self.assertEqual(stats["n_obs"], 0)
@@ -147,13 +155,15 @@ class TestHistoricalPriceStats(unittest.TestCase):
         self.assertEqual(stats["n_obs"], 0)
 
     def test_different_wine_id_is_excluded(self):
-        _insert_priceable_lot(self.conn, 1, 2, 2018, "2022-01-01", 150.0)
+        _insert_priceable_lot(
+            self.conn, 1, 2, vintage=2018, lot_date="2022-01-01", price=150.0)
         stats = db.historical_price_stats(
             self.conn, wine_id=1, vintage=2018, before_date="2023-06-01")
         self.assertEqual(stats["n_obs"], 0)
 
     def test_different_vintage_is_excluded(self):
-        _insert_priceable_lot(self.conn, 1, 1, 2019, "2022-01-01", 150.0)
+        _insert_priceable_lot(
+            self.conn, 1, 1, vintage=2019, lot_date="2022-01-01", price=150.0)
         stats = db.historical_price_stats(
             self.conn, wine_id=1, vintage=2018, before_date="2023-06-01")
         self.assertEqual(stats["n_obs"], 0)

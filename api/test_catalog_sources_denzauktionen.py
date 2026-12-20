@@ -33,6 +33,9 @@ La Fleur de Rocheyron, AC/MC, St. Emilion, 2019 (2)
 """
 
 
+# pylint: disable=too-many-public-methods
+# -- one test_ method per case is the point; see test_main.py's own note
+# for the same pattern.
 class TestParseCatalogText(unittest.TestCase):
     def setUp(self):
         self.lots, self.skipped_count = _parse_catalog_text(_SAMPLE_TEXT)

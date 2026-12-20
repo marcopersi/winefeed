@@ -205,7 +205,7 @@ class TestParseProducerAndWine(unittest.TestCase):
         # Regression (confirmed real, steinfels api-840 lot 236,
         # 2026-12-19): a pre-1900 vintage ("1870") was silently
         # unrecognized -- the year patterns only allowed 19xx/20xx.
-        producer, wine, vintage, region, mixed_lot = _parse_producer_and_wine(
+        _, wine, vintage, region, mixed_lot = _parse_producer_and_wine(
             "<b>Château Lafite Rothschild</b><br>1er Cru Pauillac, 1870<br>"
             "hs, stl, dl, dc<br><b>1 bottle</b><br>",
             house="steinfels")

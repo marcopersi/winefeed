@@ -94,6 +94,30 @@ _CLASSIFICATION_WORD = re.compile(
     r"grand\s+cru|cru\s+class|cru\s+bourgeois|cru\s+exceptionnel|^\d+e?r?\b",
     re.IGNORECASE)
 _TRAILING_TOTAL = re.compile(r"\s+Total$")
+
+
+def _classification_word_too_close_to_start(line):
+    """True if _CLASSIFICATION_WORD matches within the first 10 chars of
+    ``line`` -- rules out a producer-continuation line that's actually
+    a region/classification clause instead."""
+    m = _CLASSIFICATION_WORD.search(line)
+    return bool(m and m.start() <= 10)
+
+
+def _looks_like_producer_continuation(line, pending_raw, has_code,
+                                       header_used):
+    """True when a code-less ``line`` arriving while ``pending_raw``
+    already has its own bottling code (no lot line having consumed it
+    yet) is a producer-name continuation wrapped onto its own line
+    without a trailing comma -- see the call site's own comment for
+    confirmed real examples."""
+    simple_continuation = (
+        not has_code and not header_used and not line.endswith(","))
+    already_has_code = bool(_BOTTLING_CODE_RE.search(pending_raw or ""))
+    not_a_new_header = (
+        not _ESTATE_PREFIX.match(line) and not _MIXLOT_PREFIX.match(line)
+        and not _classification_word_too_close_to_start(line))
+    return simple_continuation and already_has_code and not_a_new_header
 _MIXLOT_PREFIX = re.compile(r"^Mix[-\s]?[Ll]ot\b", re.IGNORECASE)
 # A "Je <n> ..." ("each <n> ...") line between a header and its lot
 # number describes that lot's composition as several distinct items
@@ -477,7 +501,7 @@ def _parse_catalog_text(text):
                 and _is_header_continuation(line, hint_tail)):
             hint_tail = hint_tail.rstrip(", –") + ", " + cleaned
             continue
-        elif _is_header_continuation(line, pending_raw, has_code):
+        if _is_header_continuation(line, pending_raw, has_code):
             pending_raw = pending_raw.rstrip(", –") + ", " + cleaned
         elif not has_code and (
                 _NOTE_RE.search(line) or _MULTI_ITEM_HINT_RE.search(line)):
@@ -500,13 +524,8 @@ def _parse_catalog_text(text):
                 force_mixed = True
                 hint_tail = cleaned
             continue
-        elif (not has_code and not header_used
-              and not line.endswith(",")
-              and _BOTTLING_CODE_RE.search(pending_raw or "")
-              and not _ESTATE_PREFIX.match(line)
-              and not _MIXLOT_PREFIX.match(line)
-              and not (lambda m: m and m.start() <= 10)(
-                  _CLASSIFICATION_WORD.search(line))):
+        elif _looks_like_producer_continuation(
+                line, pending_raw, has_code, header_used):
             # A code-less line arriving while the pending header
             # ALREADY has its own bottling code, with no lot line
             # having consumed it yet, is a producer-name continuation
