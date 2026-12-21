@@ -49,7 +49,11 @@ export default function TopWinesPanel({ onSelectWine }) {
           <li
             key={w.wine_id}
             className="leaderboard-row"
-            style={{ "--row-delay": `${i * 30}ms` }}
+            style={
+              /** @type {import("react").CSSProperties} */ ({
+                "--row-delay": `${i * 30}ms`,
+              })
+            }
             tabIndex={0}
             onClick={() => onSelectWine(w)}
             onKeyDown={(e) => e.key === "Enter" && onSelectWine(w)}

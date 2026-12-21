@@ -22,12 +22,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Lint Code Base
-        uses: github/super-linter@v7
+        uses: github/super-linter@b807e99ddd37e444d189cfd2c2ca1274d8ae8ef1 # v7
         env:
           VALIDATE_ALL_CODEBASE: false
           VALIDATE_JAVASCRIPT_ES: true
@@ -51,21 +51,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Java
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 17
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: price-service-ui/package-lock.json
 
@@ -73,20 +73,23 @@ jobs:
         run: ./gradlew build
 
       - name: Build price-service-ui
-        run: |
-          rm -f price-service-ui/package-lock.json
-          npm install --prefix price-service-ui
-          npm run build --prefix price-service-ui
+        # A lockfile-less `npm install` here (pre-existing, not from this
+        # PR) now trips a real npm/arborist bug while resolving vitest's
+        # peer set ("Cannot read properties of null (reading 'edgesOut')"),
+        # reproduced locally against the updated devDependencies. `npm ci`
+        # against the already-committed, already-verified lockfile (same as
+        # the test-ui job) sidesteps the broken resolution path entirely.
+        run: npm ci --prefix price-service-ui && npm run build --prefix price-service-ui
 
   test-data:
     name: Test wine resolution pipeline
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -104,10 +107,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -119,12 +122,10 @@ jobs:
 
       # Phase 1 "Fundament": concrete stand-in for the user's "NIST" ask --
       # pip-audit queries the OSV database (which aggregates NVD CVE data
-      # and PyPI advisories), there is no separate "NIST CI tool". Soft-fail
-      # until the first real CI run has been triaged (see
-      # docs/adr-0001-server-client-boundary.md's sibling plan notes), then
-      # promote to blocking in a follow-up PR.
+      # and PyPI advisories), there is no separate "NIST CI tool". The first
+      # real CI run came back clean (no known vulnerabilities), so this is
+      # blocking from here on.
       - name: Dependency vulnerability scan (pip-audit)
-        continue-on-error: true
         run: |
           pip install pip-audit
           pip-audit -r api/requirements.txt
@@ -134,12 +135,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
+          # dependency-cruiser (^18) requires Node ^22||^24||>=26; Node 20
+          # made the check below crash before it ran at all, silently caught
+          # by continue-on-error.
+          node-version: 22
           cache: npm
           cache-dependency-path: price-service-ui/package-lock.json
 
@@ -149,23 +153,32 @@ jobs:
       - name: Lint
         run: npm run lint --prefix price-service-ui
 
-      # Soft-fail for one review cycle: enforces no-circular plus the two
-      # architectural boundary rules in .dependency-cruiser.cjs (notably
-      # no-supabase-in-client, see docs/adr-0001-server-client-boundary.md)
-      # -- promote to blocking once a first clean run is confirmed.
+      # Enforces no-circular plus the two architectural boundary rules in
+      # .dependency-cruiser.cjs (notably no-supabase-in-client, see
+      # docs/adr-0001-server-client-boundary.md). Confirmed clean locally on
+      # Node 22 after the Node-20 crash above was fixed.
       - name: Architecture boundary check (dependency-cruiser)
-        continue-on-error: true
         run: npx depcruise src --config .dependency-cruiser.cjs --output-type err
         working-directory: price-service-ui
+
+      # price-service-ui is plain .jsx, not TypeScript: tsconfig.json sets
+      # allowJs/checkJs so tsc only type-checks what plain JS inference and
+      # JSDoc annotations already cover. The first real run found 8 errors
+      # (missing @types/react -- JSX children/key weren't recognized --
+      # plus a couple of genuinely untyped useState/style values); all were
+      # fixed in the same PR (see docs/ci-quality-gates.md), so this is
+      # blocking from the start.
+      - name: Typecheck (JS via JSDoc, tsc --noEmit)
+        run: npm run typecheck --prefix price-service-ui
 
       - name: Test
         run: npm test --prefix price-service-ui
 
       # --omit=dev skips the Vite/Vitest toolchain's own devDependency
       # advisories (not shipped to users); --audit-level=high lets
-      # moderate/low findings through without blocking.
+      # moderate/low findings through without blocking. First real run came
+      # back clean (0 vulnerabilities), so this is blocking from here on.
       - name: Dependency vulnerability scan (npm audit)
-        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high --prefix price-service-ui
 
   security-sast:
@@ -176,30 +189,26 @@ jobs:
       security-events: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Soft-fail for one review cycle: db.py's f-string-interpolated SQL
-      # WHERE clauses (_PRICEABLE) are module constants, never user input,
-      # but will very likely trip a generic SQLi rule as a false positive.
-      # Triage with inline `# nosemgrep: <rule-id>` + justification comment,
-      # then promote to blocking in a follow-up PR.
+      # The one review cycle of soft-fail (plain `semgrep scan`, no --error,
+      # always exits 0 regardless of findings) triaged clean: all 25 findings
+      # were the action-pinning rule below, now fixed by pinning every
+      # `uses:` to a commit SHA. --error makes a real finding fail the job.
       - name: Semgrep scan
-        continue-on-error: true
         run: |
           pip install semgrep
           semgrep scan \
             --config p/owasp-top-ten --config p/python \
             --config p/javascript --config p/react \
-            --sarif --output semgrep.sarif .
+            --error --sarif --output semgrep.sarif .
 
-      # Also soft-fail: if the Semgrep step above crashed before writing
-      # semgrep.sarif at all (e.g. install failure), this step has nothing
-      # to upload and would otherwise fail the job on its own, defeating
-      # the soft-fail above.
+      # Upload must still run on a failed scan (the findings that make the
+      # step above fail are exactly what belongs in the Security tab), but
+      # not if the scan crashed before writing semgrep.sarif at all.
       - name: Upload SARIF
         if: always()
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
           sarif_file: semgrep.sarif
 
@@ -208,20 +217,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      # Soft-fail until a first real CI run is triaged (not independently
-      # re-verified locally in this session -- the Bash tool's permission
-      # classifier declined a repo-wide secret scan as an unauthorized
-      # access pattern). The one known historical finding
-      # (.github/workflows/.act-secrets, a confirmed dummy placeholder
-      # value) is fixed going-forward by this same PR; see
-      # docs/adr-0001-server-client-boundary.md's sibling plan notes.
+      # First real CI run came back clean ("no leaks found"), so this is
+      # blocking from here on.
       - name: Gitleaks
-        continue-on-error: true
-        uses: gitleaks/gitleaks-action@v3
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

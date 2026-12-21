@@ -9,7 +9,11 @@ import { fetchTos } from "../lib/api.js";
 // localize here beyond the page chrome around it.
 export default function TermsOfService() {
   const { t } = useTranslation();
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{ status: string, content?: string }} */ ({
+      status: "loading",
+    }),
+  );
 
   useEffect(() => {
     let cancelled = false;

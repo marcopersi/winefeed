@@ -9,6 +9,9 @@ build/
 *.iws
 .vscode/
 
+# Root package.json (husky hooks only, see .husky/)
+/node_modules
+
 # Local venvs (project-root level; priceData/api have their own entries below)
 .venv/
 .venv-forecast/
