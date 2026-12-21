@@ -1,6 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import PriceChart, { formatDate, vintageSeriesColor } from "./PriceChart.jsx";
+import PriceChart, {
+  formatDate,
+  mergeSeriesByDate,
+  vintageSeriesColor,
+} from "./PriceChart.jsx";
 
 describe("formatDate", () => {
   it("formats an ISO date in the given locale (defaults to en)", () => {
@@ -27,7 +31,43 @@ describe("vintageSeriesColor", () => {
     expect(vintageSeriesColor(0)).toBe("var(--series-1)");
     expect(vintageSeriesColor(1)).toBe("var(--series-2)");
     expect(vintageSeriesColor(2)).toBe("var(--series-3)");
-    expect(vintageSeriesColor(3)).toBe("var(--series-1)");
+    expect(vintageSeriesColor(3)).toBe("var(--series-4)");
+    expect(vintageSeriesColor(4)).toBe("var(--series-1)");
+  });
+});
+
+describe("mergeSeriesByDate", () => {
+  it("keeps every lot, not just the last one per date (no silent data loss)", () => {
+    // A first version keyed rows by date alone, so a second lot of the
+    // same vintage on the same sale date silently overwrote the first
+    // -- real, routine auction data (more than one lot per sale date is
+    // common), not an edge case.
+    const rows = mergeSeriesByDate([
+      {
+        vintage: 2018,
+        prices: [
+          { lot_date: "2018-05-01", price: 80, currency: "EUR" },
+          { lot_date: "2018-05-01", price: 95, currency: "EUR" },
+        ],
+      },
+      {
+        vintage: 2020,
+        prices: [{ lot_date: "2020-01-01", price: 100, currency: "EUR" }],
+      },
+    ]);
+    expect(rows).toHaveLength(3);
+    const prices2018 = rows
+      .filter((r) => r.price_2018 !== undefined)
+      .map((r) => r.price_2018);
+    expect(prices2018.sort()).toEqual([80, 95]);
+  });
+
+  it("sorts rows chronologically across vintages", () => {
+    const rows = mergeSeriesByDate([
+      { vintage: 2020, prices: [{ lot_date: "2020-06-01", price: 100 }] },
+      { vintage: 2018, prices: [{ lot_date: "2018-01-01", price: 80 }] },
+    ]);
+    expect(rows.map((r) => r.lot_date)).toEqual(["2018-01-01", "2020-06-01"]);
   });
 });
 

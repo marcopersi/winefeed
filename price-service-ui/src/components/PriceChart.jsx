@@ -94,6 +94,7 @@ const SERIES_COLOR_VARS = [
   "var(--series-1)",
   "var(--series-2)",
   "var(--series-3)",
+  "var(--series-4)",
 ];
 export function vintageSeriesColor(index) {
   return SERIES_COLOR_VARS[index % SERIES_COLOR_VARS.length];
@@ -102,23 +103,25 @@ export function vintageSeriesColor(index) {
 // One shared x-axis ("lot_date") across every selected vintage's own,
 // never-mixed line (api/routes.py's /prices docstring: a vintage is a
 // genuinely different product, mixing two into one series was a past
-// bug) -- each row only carries the vintages that actually sold on
-// that exact date, the rest stay `undefined` so Recharts' `connectNulls`
-// skips them instead of drawing a line through zero.
-function mergeSeriesByDate(series) {
-  const rowsByDate = new Map();
+// bug) -- one row per actual lot (never collapsed onto one row per
+// date: auction data regularly has more than one lot of the same
+// vintage on the same sale date, and a first version of this function
+// that keyed rows by date alone silently dropped every but the last of
+// those). Each row carries only its own vintage's key, `undefined` for
+// every other selected vintage, so Recharts' `connectNulls` skips the
+// gap instead of drawing a line through zero.
+export function mergeSeriesByDate(series) {
+  const rows = [];
   for (const { vintage, prices } of series) {
     for (const p of prices) {
-      let row = rowsByDate.get(p.lot_date);
-      if (!row) {
-        row = { lot_date: p.lot_date };
-        rowsByDate.set(p.lot_date, row);
-      }
-      row[`price_${vintage}`] = p.price;
-      row[`point_${vintage}`] = p;
+      rows.push({
+        lot_date: p.lot_date,
+        [`price_${vintage}`]: p.price,
+        [`point_${vintage}`]: p,
+      });
     }
   }
-  return [...rowsByDate.values()].sort((a, b) =>
+  return rows.sort((a, b) =>
     a.lot_date < b.lot_date ? -1 : a.lot_date > b.lot_date ? 1 : 0,
   );
 }

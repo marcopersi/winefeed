@@ -292,6 +292,56 @@ describe("SearchPanel vintage picker", () => {
     );
   });
 
+  it("adds to the backend-resolved default instead of replacing it on the first click (additive, review finding)", async () => {
+    axios.get.mockImplementation((url, config) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({
+          data: {
+            vintages: [
+              { vintage: 2015, lot_count: 5 },
+              { vintage: 2010, lot_count: 2 },
+            ],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/prices") {
+        // The backend resolves 2015 as the default when no vintage is
+        // requested at all -- exactly the state before any explicit
+        // chip click.
+        const vintage = config.params.vintage ?? 2015;
+        return Promise.resolve({
+          data: {
+            vintage,
+            prices: [
+              { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    const chip2015 = await screen.findByRole("button", { name: "2015 (5)" });
+    const chip2010 = screen.getByRole("button", { name: "2010 (2)" });
+    // 2015 is already active via the backend default, with no explicit
+    // click yet.
+    await waitFor(() =>
+      expect(chip2015).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(chip2010).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(chip2010);
+
+    // Both must end up active -- a version that toggled from the empty
+    // `selectedVintages` instead of the displayed `activeVintages` would
+    // drop 2015 here instead of adding 2010 to it.
+    await waitFor(() => {
+      expect(chip2015).toHaveAttribute("aria-pressed", "true");
+      expect(chip2010).toHaveAttribute("aria-pressed", "true");
+    });
+  });
+
   it("overlays more than one vintage's own line when multiple chips are clicked", async () => {
     axios.get.mockImplementation((url, config) => {
       if (url === "/v1/wines/1/vintages") {
@@ -356,7 +406,7 @@ describe("SearchPanel vintage picker", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows a load-failure note, not 'not enough data', when the forecast fetch fails", async () => {
+  it("shows a network-specific load-failure note, not 'not enough data', when the forecast request gets no response", async () => {
     // Review finding: a failed/timed-out forecast request used to set
     // `forecast` to null, which ForecastChart renders identically to a
     // real INSUFFICIENT_DATA answer -- telling the user their wine
@@ -381,8 +431,34 @@ describe("SearchPanel vintage picker", () => {
 
     render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
     expect(
-      await screen.findByText(/couldn't load the price estimate/i),
+      await screen.findByText(/check your connection/i),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/not enough data/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a server-specific load-failure note when the forecast request gets an error status back", async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({ data: { vintages: [] } });
+      }
+      if (url === "/v1/wines/1/prices") {
+        return Promise.resolve({
+          data: {
+            vintage: 2015,
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/forecast") {
+        const error = new Error("server error");
+        error.response = { status: 503 };
+        return Promise.reject(error);
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    expect(await screen.findByText(/reported an error/i)).toBeInTheDocument();
     expect(screen.queryByText(/not enough data/i)).not.toBeInTheDocument();
   });
 

@@ -9,6 +9,11 @@ import {
 import ForecastChart from "./ForecastChart.jsx";
 import PriceChart, { vintageSeriesColor } from "./PriceChart.jsx";
 
+// Matches PriceChart.jsx's SERIES_COLOR_VARS length -- a 5th chip would
+// reuse the 1st color and look like the same line, not a genuinely
+// additional one.
+const MAX_SELECTED_VINTAGES = 4;
+
 // Persisted across sessions (not per-wine) -- a user who doesn't want
 // forecasts sets that once, not once per wine they look up.
 const FORECAST_ENABLED_KEY = "winefeed.forecastEnabled";
@@ -134,6 +139,12 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   // real answer ForecastChart should show as-is, not the same request-
   // failed state as a timeout/503 that never got an answer at all.
   const [forecastError, setForecastError] = useState(false);
+  // "network": axios never got a response at all (timeout/offline/CORS --
+  // retrying might help). "server": the backend answered with an error
+  // status (retrying won't help until the backend itself is fixed). Told
+  // apart so the message says which -- the live-site complaint behind
+  // this whole PR was exactly "it just says 'couldn't load', no reason".
+  const [forecastErrorKind, setForecastErrorKind] = useState(null);
   // User-level, persisted across wines/sessions (not reset on wine
   // change below) -- someone who doesn't want forecasts says so once.
   const [forecastEnabled, setForecastEnabled] = useState(loadForecastEnabled);
@@ -141,6 +152,15 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   function toggleForecastEnabled() {
     setForecastEnabled((prev) => {
       const next = !prev;
+      if (next) {
+        // Turning it back on: the previous (disabled) render already
+        // committed `forecastLoading: false` -- without setting it here
+        // too, the very next render would briefly show ForecastChart's
+        // own "not enough data" empty state (forecasts is still {} from
+        // being disabled) before the effect below gets a chance to set
+        // `forecastLoading: true` itself.
+        setForecastLoading(true);
+      }
       try {
         localStorage.setItem(FORECAST_ENABLED_KEY, String(next));
       } catch {
@@ -309,6 +329,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
       // the forecast toggle off.
       setForecasts({});
       setForecastError(false);
+      setForecastErrorKind(null);
       setForecastLoading(false);
       return undefined;
     }
@@ -320,12 +341,18 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
         if (!cancelled) {
           setForecasts(resp.data.forecasts ?? {});
           setForecastError(false);
+          setForecastErrorKind(null);
         }
       } catch (error) {
         console.error("forecast error:", error);
         if (!cancelled) {
           setForecasts({});
           setForecastError(true);
+          // `error.response` only exists once the server actually
+          // answered (with an error status) -- its absence means axios
+          // never got a response at all (timeout/offline/CORS), a
+          // different failure with a different likely fix.
+          setForecastErrorKind(error.response ? "server" : "network");
         }
       } finally {
         if (!cancelled) {
@@ -344,6 +371,20 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   ]);
 
   function toggleVintage(vintage) {
+    // Built from `activeVintages` (what's actually showing right now,
+    // including the backend-resolved default), not `selectedVintages`
+    // (what the user explicitly picked so far) -- review finding: toggling
+    // a second chip while still on the implicit default dropped that
+    // default vintage entirely instead of adding to it, since
+    // `selectedVintages` itself was still empty at that point.
+    const next = activeVintages.includes(vintage)
+      ? activeVintages.filter((v) => v !== vintage)
+      : activeVintages.length >= MAX_SELECTED_VINTAGES
+        ? activeVintages // at the color/legend cap -- ignore the click
+        : [...activeVintages, vintage];
+    if (next === activeVintages) {
+      return;
+    }
     // Cleared here, not in an effect: otherwise the old series (or a
     // stale error) stays on screen -- looking current -- for as long as
     // the new selection's request is in flight (review finding, carried
@@ -357,11 +398,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
     setForecasts({});
     setForecastError(false);
     setForecastLoading(true);
-    setSelectedVintages((prev) =>
-      prev.includes(vintage)
-        ? prev.filter((v) => v !== vintage)
-        : [...prev, vintage],
-    );
+    setSelectedVintages(next);
   }
 
   function selectResult(result) {
@@ -510,6 +547,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
                     forecast: forecasts[h.key],
                   }))}
                   error={forecastError}
+                  errorKind={forecastErrorKind}
                 />
               )
             ))}

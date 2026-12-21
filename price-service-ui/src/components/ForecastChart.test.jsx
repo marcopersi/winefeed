@@ -38,6 +38,30 @@ describe("ForecastChart", () => {
     expect(screen.getByText(/not enough data/i)).toBeInTheDocument();
   });
 
+  it("gives a network-specific reason when the request never got a response", () => {
+    render(
+      <ForecastChart
+        prices={PRICES}
+        horizons={[{ ...TWELVE_MONTH, forecast: null }]}
+        error
+        errorKind="network"
+      />,
+    );
+    expect(screen.getByText(/check your connection/i)).toBeInTheDocument();
+  });
+
+  it("gives a server-specific reason when the backend answered with an error status", () => {
+    render(
+      <ForecastChart
+        prices={PRICES}
+        horizons={[{ ...TWELVE_MONTH, forecast: null }]}
+        error
+        errorKind="server"
+      />,
+    );
+    expect(screen.getByText(/reported an error/i)).toBeInTheDocument();
+  });
+
   it("shows a load-failure note, not 'not enough data', when the request itself failed", () => {
     // Review finding: a failed/timed-out request must not look like a
     // wine that genuinely has too little data for an estimate.

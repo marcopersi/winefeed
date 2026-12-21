@@ -15,6 +15,7 @@
      PriceChart.jsx. */
   --series-2: #c2762a;
   --series-3: #5f9e52;
+  --series-4: #9d5fc2;
   --gridline: #e1e0d9;
   --baseline: #c3c2b7;
   --border: rgba(11, 11, 11, 0.1);
@@ -35,6 +36,7 @@
     --series-1-step-250: #184f95;
     --series-2: #d48b3f;
     --series-3: #74b865;
+    --series-4: #b57bd4;
     --gridline: #2c2c2a;
     --baseline: #383835;
     --border: rgba(255, 255, 255, 0.1);
