@@ -22,7 +22,7 @@ function fmtPrice(value, locale) {
     : value.toLocaleString(locale, { maximumFractionDigits: 0 });
 }
 
-function ForecastTooltip({ active, payload }) {
+function ForecastTooltip({ active = false, payload = [] } = {}) {
   const { t, i18n } = useTranslation();
   if (!active || !payload || !payload.length) {
     return null;

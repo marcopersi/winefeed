@@ -1,0 +1,11 @@
+{
+  "name": "winefeed",
+  "private": true,
+  "description": "Git hooks only -- the actual app lives in price-service-ui/ (React/Vite) and api/ (FastAPI). See AGENTS.md.",
+  "scripts": {
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7"
+  }
+}

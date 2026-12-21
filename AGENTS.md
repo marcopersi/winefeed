@@ -90,6 +90,18 @@
   `docs/data-api-security-plan.md` für das Security-/Tiering-Konzept
   dahinter (Stufe 0-7, nur teilweise umgesetzt).
 
+## CI-Quality-Gates und Git-Hooks
+
+- `.github/workflows/ci.yml`: gitleaks, pip-audit, npm audit,
+  dependency-cruiser, Semgrep (`--error`) und tsc (`price-service-ui`, JS via
+  JSDoc) sind blocking. Details/Historie: `docs/ci-quality-gates.md`.
+- **Husky-Hooks (`.husky/pre-commit`, `.husky/pre-push`) sind erst nach
+  einem einmaligen `npm install` im Repo-Root aktiv** (nicht in
+  `price-service-ui/` -- husky braucht `.git` im cwd beim Ausführen seines
+  `prepare`-Scripts). Dieser `npm install` wurde bewusst nicht automatisch
+  ausgeführt: er schreibt `core.hooksPath` in die (zwischen Worktrees/Agent-
+  Sessions geteilte) `.git/config`.
+
 ## Preis-Prognose (Stufe 0-5, docs/price-prediction-plan.md)
 
 - Stufe 0-4 (Datengrundlage, Baselines, local_level/Kalman, Kalibrierung)
