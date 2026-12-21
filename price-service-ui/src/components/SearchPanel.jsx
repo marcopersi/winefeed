@@ -7,7 +7,21 @@ import {
   searchWines,
 } from "../lib/api.js";
 import ForecastChart from "./ForecastChart.jsx";
-import PriceChart from "./PriceChart.jsx";
+import PriceChart, { vintageSeriesColor } from "./PriceChart.jsx";
+
+// Persisted across sessions (not per-wine) -- a user who doesn't want
+// forecasts sets that once, not once per wine they look up.
+const FORECAST_ENABLED_KEY = "winefeed.forecastEnabled";
+
+function loadForecastEnabled() {
+  try {
+    return localStorage.getItem(FORECAST_ENABLED_KEY) !== "false";
+  } catch {
+    // Private-browsing/storage-disabled: default to on, same as a first
+    // visit with no stored preference at all.
+    return true;
+  }
+}
 
 function SearchIcon() {
   return (
@@ -66,19 +80,24 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   const [results, setResults] = useState([]);
   const [searchError, setSearchError] = useState(false);
   const [vintages, setVintages] = useState([]);
-  // requestedVintage: the vintage the USER picked (null = "let the
-  // backend default"). resolvedVintage: the vintage the backend actually
-  // returned for the current prices response. Kept separate (review
-  // finding) so that adopting the backend's default into state doesn't
-  // itself change the prices-fetch effect's dependency and fire a
-  // second, redundant request for the series already on screen -- a
-  // request whose own failure would then clear an already-successfully-
-  // loaded chart.
-  const [requestedVintage, setRequestedVintage] = useState(null);
+  // selectedVintages: the vintage(s) the USER picked via the chips, an
+  // additive/multi-select filter (empty = "let the backend default" --
+  // the dropdown's old single-pick behavior, unchanged). resolvedVintage:
+  // the vintage the backend actually used for the DEFAULT-pick prices
+  // response (only meaningful while selectedVintages is empty). Kept
+  // separate (review finding, carried over from the single-select
+  // dropdown this replaces) so that adopting the backend's default into
+  // state doesn't itself change the prices-fetch effect's dependency and
+  // fire a second, redundant request for the series already on screen.
+  const [selectedVintages, setSelectedVintages] = useState([]);
   const [resolvedVintage, setResolvedVintage] = useState(null);
-  const [prices, setPrices] = useState([]);
+  // Keyed by vintage -- api/routes.py's /prices never mixes two
+  // vintages into one series (a vintage is a genuinely different
+  // product), so overlaying more than one chip's worth of history means
+  // fetching and keeping each vintage's own array, never merging them.
+  const [pricesByVintage, setPricesByVintage] = useState({});
   const [pricesError, setPricesError] = useState(false);
-  // Review finding: clearing `prices` for an in-flight request (wine
+  // Review finding: clearing prices for an in-flight request (wine
   // switch or vintage switch) left PriceChart's own "No price history
   // found for this wine yet" empty-state showing while a request was
   // merely pending, not actually empty -- misleading for as long as the
@@ -86,9 +105,25 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   // Tracked here instead so that state can be told apart from "actually
   // empty".
   const [pricesLoading, setPricesLoading] = useState(!!selectedWine);
-  // The vintage picker's value/gate: the user's own pick once made,
-  // otherwise whatever the backend resolved for the open series.
-  const displayedVintage = requestedVintage ?? resolvedVintage;
+  // The chips' active set: the user's own pick(s) once made, otherwise
+  // whatever the backend resolved for the open default series. Sorted
+  // ascending so its order always matches PriceChart's own line/legend
+  // order (and so a chip's color index -- vintageSeriesColor() --
+  // matches the line it toggles).
+  const activeVintages = useMemo(() => {
+    if (selectedVintages.length > 0) {
+      return [...selectedVintages].sort((a, b) => a - b);
+    }
+    return resolvedVintage != null ? [resolvedVintage] : [];
+  }, [selectedVintages, resolvedVintage]);
+  // A forecast is per (wine, ONE vintage) by design (api/routes.py) --
+  // with more than one vintage overlaid on the price chart there is no
+  // single series left to forecast from, so it's skipped outright
+  // rather than silently picking one of the selected vintages for the
+  // user.
+  const forecastSkippedForMultipleVintages = selectedVintages.length > 1;
+  const forecastVintage =
+    selectedVintages.length === 1 ? selectedVintages[0] : null;
   // Keyed by horizon ("next"/"12m", FORECAST_HORIZONS' own keys) --
   // one request (`fetchForecast`) returns both, so one loading/error
   // pair below covers both charts.
@@ -99,6 +134,22 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   // real answer ForecastChart should show as-is, not the same request-
   // failed state as a timeout/503 that never got an answer at all.
   const [forecastError, setForecastError] = useState(false);
+  // User-level, persisted across wines/sessions (not reset on wine
+  // change below) -- someone who doesn't want forecasts says so once.
+  const [forecastEnabled, setForecastEnabled] = useState(loadForecastEnabled);
+
+  function toggleForecastEnabled() {
+    setForecastEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(FORECAST_ENABLED_KEY, String(next));
+      } catch {
+        // Private-browsing/storage-disabled: the toggle still works for
+        // the rest of this session, it just won't persist.
+      }
+      return next;
+    });
+  }
 
   // Cross-tab navigation: the leaderboard can hand us a wine to open here.
   useEffect(() => {
@@ -145,7 +196,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   // the previous wine's chart on screen under the new wine's heading
   // (senior-review finding). This runs during render, not in an effect:
   // an effect-based reset still lets the prices-fetch effect below read
-  // the stale `requestedVintage` from the previous wine in the same
+  // the stale `selectedVintages` from the previous wine in the same
   // render pass (effects run in declaration order against one render's
   // closed-over state), firing one wrong-vintage request for the new
   // wine before a later render corrects it (confirmed in review).
@@ -157,11 +208,11 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   );
   if ((selectedWine?.wine_id ?? null) !== resetForWineId) {
     setResetForWineId(selectedWine?.wine_id ?? null);
-    setPrices([]);
+    setPricesByVintage({});
     setPricesError(false);
     setPricesLoading(!!selectedWine);
     setVintages([]);
-    setRequestedVintage(null);
+    setSelectedVintages([]);
     setResolvedVintage(null);
     setForecasts({});
     setForecastLoading(!!selectedWine);
@@ -195,22 +246,44 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
     setPricesLoading(true);
     (async () => {
       try {
-        const resp = await fetchPrices(selectedWine.wine_id, requestedVintage);
-        if (cancelled) {
-          return;
+        if (selectedVintages.length === 0) {
+          const resp = await fetchPrices(selectedWine.wine_id, null);
+          if (cancelled) {
+            return;
+          }
+          // The backend defaults to the most-traded vintage when none is
+          // requested; record it as `resolvedVintage` (not into
+          // `selectedVintages`) so the chips show it as active without
+          // this same effect re-firing a redundant second request for
+          // the series that was just successfully loaded (review
+          // finding, carried over from the single-select dropdown).
+          const vintage = resp.data.vintage ?? null;
+          setPricesByVintage(
+            vintage == null ? {} : { [vintage]: resp.data.prices ?? [] },
+          );
+          setResolvedVintage(vintage);
+        } else {
+          // Additive/multi-select: one request per chip, each kept as
+          // its own series -- never merged into one line (see
+          // PriceChart.jsx's mergeSeriesByDate).
+          const entries = await Promise.all(
+            selectedVintages.map((vintage) =>
+              fetchPrices(selectedWine.wine_id, vintage).then((resp) => [
+                vintage,
+                resp.data.prices ?? [],
+              ]),
+            ),
+          );
+          if (cancelled) {
+            return;
+          }
+          setPricesByVintage(Object.fromEntries(entries));
         }
-        setPrices(resp.data.prices ?? []);
         setPricesError(false);
-        // The backend defaults to the most-traded vintage when none is
-        // requested; record it as `resolvedVintage` only (not
-        // `requestedVintage`) so the picker shows it without this same
-        // effect re-firing a redundant second request for the series
-        // that was just successfully loaded (review finding).
-        setResolvedVintage(resp.data.vintage ?? null);
       } catch (error) {
         console.error("prices error:", error);
         if (!cancelled) {
-          setPrices([]);
+          setPricesByVintage({});
           setPricesError(true);
         }
       } finally {
@@ -222,20 +295,28 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
     return () => {
       cancelled = true;
     };
-  }, [selectedWine, requestedVintage]);
+  }, [selectedWine, selectedVintages]);
 
   useEffect(() => {
-    if (!selectedWine) {
+    if (
+      !selectedWine ||
+      forecastSkippedForMultipleVintages ||
+      !forecastEnabled
+    ) {
+      // Not "loading forever" -- there is deliberately nothing to fetch:
+      // either no wine is open yet, more than one vintage is selected
+      // (no single series left to forecast from), or the user switched
+      // the forecast toggle off.
+      setForecasts({});
+      setForecastError(false);
+      setForecastLoading(false);
       return undefined;
     }
     let cancelled = false;
     setForecastLoading(true);
     (async () => {
       try {
-        const resp = await fetchForecast(
-          selectedWine.wine_id,
-          requestedVintage,
-        );
+        const resp = await fetchForecast(selectedWine.wine_id, forecastVintage);
         if (!cancelled) {
           setForecasts(resp.data.forecasts ?? {});
           setForecastError(false);
@@ -255,29 +336,44 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
     return () => {
       cancelled = true;
     };
-  }, [selectedWine, requestedVintage]);
+  }, [
+    selectedWine,
+    forecastVintage,
+    forecastSkippedForMultipleVintages,
+    forecastEnabled,
+  ]);
 
-  function changeVintage(vintage) {
+  function toggleVintage(vintage) {
     // Cleared here, not in an effect: otherwise the old series (or a
     // stale error) stays on screen -- looking current -- for as long as
-    // the new vintage's request is in flight (review finding; the same
-    // stale-chart risk the wine-switch reset above already guards).
-    // `pricesLoading` set here too (not left to the effect) so the UI
-    // shows "loading", never a one-frame "no price history" flash, the
-    // instant the user picks a vintage.
-    setPrices([]);
+    // the new selection's request is in flight (review finding, carried
+    // over from the single-select dropdown this replaces). `pricesLoading`
+    // set here too (not left to the effect) so the UI shows "loading",
+    // never a one-frame "no price history" flash, the instant a chip is
+    // toggled.
+    setPricesByVintage({});
     setPricesError(false);
     setPricesLoading(true);
     setForecasts({});
     setForecastError(false);
     setForecastLoading(true);
-    setRequestedVintage(vintage);
+    setSelectedVintages((prev) =>
+      prev.includes(vintage)
+        ? prev.filter((v) => v !== vintage)
+        : [...prev, vintage],
+    );
   }
 
   function selectResult(result) {
     onSelectWine(result);
     setResults([]);
   }
+
+  const priceSeries = activeVintages.map((vintage) => ({
+    vintage,
+    prices: pricesByVintage[vintage] ?? [],
+  }));
+  const totalPrices = priceSeries.reduce((n, s) => n + s.prices.length, 0);
 
   return (
     <div>
@@ -338,28 +434,41 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
               .join(" · ") || t("wineDetail.defaultSubtitle")}
           </p>
 
-          {/* Gated on displayedVintage too: vintages and the default-
-              vintage adoption from the prices fetch resolve
-              independently, so rendering the select as soon as vintages
-              arrives could show a controlled value with no matching
-              option yet (review finding). */}
-          {vintages.length > 1 && displayedVintage != null && (
+          {/* Chips, not a single-select dropdown -- additive/multi-select
+              (user decision, 2026-12-21 UI pass): clicking more than one
+              overlays each vintage as its own line on the chart below
+              (PriceChart.jsx), never merged into one series. */}
+          {vintages.length > 1 && (
             <div className="vintage-picker">
-              <label htmlFor="vintage-select" className="vintage-picker-label">
+              <span className="vintage-picker-label" id="vintage-picker-label">
                 {t("vintage.label")}
-              </label>
-              <select
-                id="vintage-select"
-                className="vintage-picker-select"
-                value={displayedVintage}
-                onChange={(e) => changeVintage(Number(e.target.value))}
+              </span>
+              <div
+                className="vintage-chip-row"
+                role="group"
+                aria-labelledby="vintage-picker-label"
               >
-                {vintages.map((v) => (
-                  <option key={v.vintage} value={v.vintage}>
-                    {v.vintage} ({v.lot_count})
-                  </option>
-                ))}
-              </select>
+                {vintages.map((v) => {
+                  const colorIndex = activeVintages.indexOf(v.vintage);
+                  const active = colorIndex !== -1;
+                  return (
+                    <button
+                      key={v.vintage}
+                      type="button"
+                      className="vintage-chip"
+                      aria-pressed={active}
+                      style={
+                        active
+                          ? { "--chip-color": vintageSeriesColor(colorIndex) }
+                          : undefined
+                      }
+                      onClick={() => toggleVintage(v.vintage)}
+                    >
+                      {v.vintage} ({v.lot_count})
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -368,22 +477,42 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           ) : pricesError ? (
             <p className="empty-note">{t("prices.error")}</p>
           ) : (
-            <PriceChart prices={prices} />
+            <PriceChart series={priceSeries} />
           )}
 
-          {!pricesLoading &&
+          <div className="forecast-toggle">
+            <input
+              type="checkbox"
+              id="forecast-toggle-switch"
+              className="forecast-toggle-switch"
+              checked={forecastEnabled}
+              onChange={toggleForecastEnabled}
+            />
+            <label htmlFor="forecast-toggle-switch">
+              {t("forecast.toggleLabel")}
+            </label>
+          </div>
+
+          {forecastEnabled &&
+            !pricesLoading &&
             !pricesError &&
-            prices.length > 0 &&
-            !forecastLoading && (
-              <ForecastChart
-                prices={prices}
-                horizons={FORECAST_HORIZONS.map((h) => ({
-                  ...h,
-                  forecast: forecasts[h.key],
-                }))}
-                error={forecastError}
-              />
-            )}
+            (forecastSkippedForMultipleVintages ? (
+              <p className="empty-note">{t("forecast.multipleVintagesNote")}</p>
+            ) : (
+              totalPrices > 0 &&
+              !forecastLoading && (
+                <ForecastChart
+                  prices={
+                    pricesByVintage[forecastVintage ?? resolvedVintage] ?? []
+                  }
+                  horizons={FORECAST_HORIZONS.map((h) => ({
+                    ...h,
+                    forecast: forecasts[h.key],
+                  }))}
+                  error={forecastError}
+                />
+              )
+            ))}
         </div>
       )}
     </div>

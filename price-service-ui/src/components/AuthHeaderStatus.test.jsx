@@ -25,6 +25,18 @@ afterEach(() => {
 });
 
 describe("AuthHeaderStatus", () => {
+  it("shows login and register as prominent buttons when logged out", async () => {
+    axios.get.mockRejectedValue({ response: { status: 401 } });
+    renderHeader();
+
+    const loginLink = await screen.findByRole("link", { name: "Log in" });
+    const registerLink = await screen.findByRole("link", { name: "Register" });
+    expect(loginLink).toHaveAttribute("href", "/login");
+    expect(loginLink.className).toContain("app-auth-link--outline");
+    expect(registerLink).toHaveAttribute("href", "/register");
+    expect(registerLink.className).toContain("app-auth-link--primary");
+  });
+
   it("stays logged in and doesn't navigate when the logout request fails", async () => {
     axios.get.mockResolvedValue({
       data: {

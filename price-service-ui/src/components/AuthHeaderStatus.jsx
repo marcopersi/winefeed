@@ -15,8 +15,11 @@ export default function AuthHeaderStatus() {
   if (!user) {
     return (
       <div className="app-auth-status">
-        <Link to="/login" className="app-auth-link">
+        <Link to="/login" className="app-auth-link app-auth-link--outline">
           {t("auth.login")}
+        </Link>
+        <Link to="/register" className="app-auth-link app-auth-link--primary">
+          {t("auth.register")}
         </Link>
       </div>
     );

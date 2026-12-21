@@ -38,6 +38,9 @@
   "forecast": {
     "error": "Couldn't load the price estimate right now.",
     "empty": "Not enough data yet for a price estimate.",
+    "unavailable": "Price forecasts aren't available for this wine database yet.",
+    "multipleVintagesNote": "Select exactly one vintage to see a price forecast.",
+    "toggleLabel": "Show price forecast",
     "disclaimer": "Estimate: median + 50/80/95% ranges — not investment advice.",
     "tooltipPriceSuffix": "EUR (estimate)",
     "horizon": {

@@ -67,6 +67,25 @@ describe("ForecastChart", () => {
     );
   });
 
+  it("shows a distinct note (not 'not enough data') when every horizon is flagged UNAVAILABLE", () => {
+    // api/routes.py's forecast() returns UNAVAILABLE for every horizon
+    // when the `price_forecasts` table itself doesn't exist on this
+    // deployment's DB -- a deployment-state fact, not a per-wine "not
+    // enough data" answer, so it must say something different.
+    render(
+      <ForecastChart
+        prices={PRICES}
+        horizons={[
+          { ...TWELVE_MONTH, forecast: { flags: "UNAVAILABLE", median: null } },
+          { ...NEXT_SALE, forecast: { flags: "UNAVAILABLE", median: null } },
+        ]}
+      />,
+    );
+    expect(screen.queryByText(/not enough data/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn't load/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/forecasts aren't available/i)).toBeInTheDocument();
+  });
+
   it("shows an empty note when every horizon is flagged INSUFFICIENT_DATA", () => {
     render(
       <ForecastChart
