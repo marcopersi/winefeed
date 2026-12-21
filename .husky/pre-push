@@ -1,4 +1,11 @@
 #!/usr/bin/env sh
+# This repo is `git lfs install`-configured locally (no LFS-tracked files
+# today, but core.hooksPath replaces -- doesn't chain to -- .git/hooks/*,
+# so without this, activating Husky would silently stop LFS's own pre-push
+# hook from ever running). Same guard as the original .git/hooks/pre-push.
+command -v git-lfs >/dev/null 2>&1 || { printf >&2 "\n%s\n\n" "This repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook."; exit 2; }
+git lfs pre-push "$@"
+
 # Fuller, change-scoped check before a push leaves the machine: lint,
 # typecheck, architecture boundaries and unit tests for whichever of
 # price-service-ui / api actually changed since the upstream branch (falls
