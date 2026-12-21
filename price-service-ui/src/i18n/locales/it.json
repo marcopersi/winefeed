@@ -286,6 +286,7 @@
         },
         "mixedLot": "Lotto misto",
         "partialImportWarning": "{{count}} lotti saltati durante l'importazione (prezzo illeggibile) -- il catalogo potrebbe essere incompleto.",
+        "fetchQuantityUnknownWarning": "{{count}} lotto/i hanno una quantità sconosciuta -- la stima resta leggibile e nessuna riga è stata saltata durante l'importazione; non possono essere valutati finché la quantità non viene corretta.",
         "statusLabels": {
           "needs_review": "Da verificare",
           "matched": "Confermato",

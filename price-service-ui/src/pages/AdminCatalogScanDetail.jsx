@@ -600,9 +600,21 @@ export default function AdminCatalogScanDetail() {
             </p>
             {detail.scan.skipped_count > 0 && (
               <p className="auth-error">
-                {t("admin.catalogScan.detail.partialImportWarning", {
-                  count: detail.scan.skipped_count,
-                })}
+                {t(
+                  // fetch_open_lots (api/catalog_sources/weinauktion.py)
+                  // never drops a row -- skipped_count there counts
+                  // lots it KEPT with an unrecognized quantity (readable
+                  // price, just not scorable yet; see the per-lot
+                  // QUANTITY_UNKNOWN flag below). The file/csv parsers'
+                  // skipped_count instead counts rows they genuinely
+                  // couldn't parse at all (dropped, price unreadable).
+                  // Copilot review finding: the old wording described
+                  // every source as the latter.
+                  detail.scan.source === "fetch"
+                    ? "admin.catalogScan.detail.fetchQuantityUnknownWarning"
+                    : "admin.catalogScan.detail.partialImportWarning",
+                  { count: detail.scan.skipped_count },
+                )}
               </p>
             )}
             {confirmDeleteScan ? (

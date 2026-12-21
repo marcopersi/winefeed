@@ -286,6 +286,7 @@
         },
         "mixedLot": "Mixed lot",
         "partialImportWarning": "{{count}} lot(s) were skipped during import (price unreadable) -- the catalog may be incomplete.",
+        "fetchQuantityUnknownWarning": "{{count}} lot(s) have an unknown quantity -- the estimate is still readable and nothing was skipped during import; they can't be scored until the quantity is corrected.",
         "statusLabels": {
           "needs_review": "Needs review",
           "matched": "Matched",

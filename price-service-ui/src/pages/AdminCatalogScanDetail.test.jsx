@@ -354,14 +354,39 @@ describe("AdminCatalogScanDetail", () => {
     expect(screen.getByText("750 ml")).toBeInTheDocument();
   });
 
-  it("shows a partial-import warning when the scan skipped rows", async () => {
+  it("shows a partial-import warning (dropped rows) for a file-sourced scan", async () => {
     mockGet({
       me: ADMIN_ME,
-      detail: detailPayload({ scan: { ...SCAN, skipped_count: 4 } }),
+      detail: detailPayload({
+        scan: {
+          ...SCAN,
+          source: "file",
+          house_name: "denzauktionen",
+          skipped_count: 4,
+        },
+      }),
     });
     renderPage();
     await screen.findByText("Chateau X");
-    expect(screen.getByText(/4/)).toBeInTheDocument();
+    expect(screen.getByText(/4.*skipped during import/i)).toBeInTheDocument();
+  });
+
+  it("shows an unknown-quantity warning (no rows dropped) for a fetch-sourced scan", async () => {
+    // Copilot review finding: fetch_open_lots (api/catalog_sources/
+    // weinauktion.py) never drops a row -- skipped_count there counts
+    // lots it KEPT with an unrecognized quantity, not omitted rows
+    // with an unreadable price. The old single wording claimed the
+    // latter for every source.
+    mockGet({
+      me: ADMIN_ME,
+      detail: detailPayload({
+        scan: { ...SCAN, source: "fetch", skipped_count: 4 },
+      }),
+    });
+    renderPage();
+    await screen.findByText("Chateau X");
+    expect(screen.getByText(/4.*unknown quantity/i)).toBeInTheDocument();
+    expect(screen.queryByText(/price unreadable/i)).not.toBeInTheDocument();
   });
 
   it("does not show a partial-import warning when nothing was skipped", async () => {

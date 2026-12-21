@@ -286,6 +286,7 @@
         },
         "mixedLot": "Mischlos",
         "partialImportWarning": "{{count}} Lose beim Import übersprungen (Preis nicht lesbar) -- Katalog ggf. unvollständig.",
+        "fetchQuantityUnknownWarning": "{{count}} Los(e) haben eine unbekannte Stückzahl -- der Schätzpreis ist trotzdem lesbar, nichts wurde beim Import übersprungen; eine Bewertung ist erst nach Korrektur der Stückzahl möglich.",
         "statusLabels": {
           "needs_review": "Zu prüfen",
           "matched": "Bestätigt",
