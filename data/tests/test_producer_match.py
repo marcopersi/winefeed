@@ -1,4 +1,5 @@
 """Tests for the producer + wine reference-list matching (§4.2/4.3)."""
+# pylint: disable=protected-access
 import os
 import sys
 import unittest
@@ -51,19 +52,19 @@ class TestMatchProducerAndWine(unittest.TestCase):
         cls.producer_overrides = build_wines.load_producer_overrides()
 
     def test_vdt_code_rejected_falls_back_to_name_extraction(self):
-        wine, producer = self.build_wines._match_producer_and_wine(
+        _, producer = self.build_wines._match_producer_and_wine(
             self.matcher, "Weingut Bernhard Huber Spätburgunder", "VdT",
             self.producer_overrides)
         self.assertEqual(producer, "Weingut Bernhard Huber")
 
     def test_junk_parse_artifact_rejected(self):
-        wine, producer = self.build_wines._match_producer_and_wine(
+        _, producer = self.build_wines._match_producer_and_wine(
             self.matcher, "Unbekannter Wein 1990", "0",
             self.producer_overrides)
         self.assertIsNone(producer)
 
     def test_real_producer_is_not_rejected(self):
-        wine, producer = self.build_wines._match_producer_and_wine(
+        _, producer = self.build_wines._match_producer_and_wine(
             self.matcher, "Meursault Les Perrières", "Coche-Dury",
             self.producer_overrides)
         self.assertEqual(producer, "Coche-Dury")
@@ -75,7 +76,7 @@ class TestMatchProducerAndWine(unittest.TestCase):
         load_producer_overrides' docstring: "Jacques" alone collides with
         several unrelated, real producers via ProducerMatcher's fuzzy
         coverage match)."""
-        wine, producer = self.build_wines._match_producer_and_wine(
+        _, producer = self.build_wines._match_producer_and_wine(
             self.matcher, "Pinot Noir Les Margiles", "Jacques Tatasciore",
             self.producer_overrides)
         self.assertEqual(producer, "Domaine de la Rochette")
@@ -84,7 +85,7 @@ class TestMatchProducerAndWine(unittest.TestCase):
         """The bare token "Jacques" must not match the curated override by
         itself -- confirmed real collision risk (Jacques Prieur, Jacques
         Selosse, Jacquesson, Jean Jacques Confuron, ... all contain it)."""
-        wine, producer = self.build_wines._match_producer_and_wine(
+        _, producer = self.build_wines._match_producer_and_wine(
             self.matcher, "Beaune Greves", "Jacques Prieur",
             self.producer_overrides)
         self.assertEqual(producer, "Jacques Prieur")
