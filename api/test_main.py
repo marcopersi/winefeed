@@ -370,6 +370,12 @@ class TestSearch(unittest.TestCase):
             "/v1/admin/audit-log",
             # Phase 3d "Admin-Dashboard/Import-Trigger":
             "/v1/admin/dashboard", "/v1/admin/import/trigger",
+            # Phase 4a "Katalog-Scanner":
+            "/v1/admin/catalog-scans/fetch",
+            "/v1/admin/catalog-scans/upload-file",
+            "/v1/admin/catalog-scans/upload",
+            "/v1/admin/catalog-scans/", "/v1/admin/catalog-scans/{scan_id}",
+            "/v1/admin/catalog-scans/{scan_id}/lots/{lot_id}",
         })
 
     def test_docs_ui_is_served(self):

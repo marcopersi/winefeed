@@ -143,6 +143,69 @@ CREATE TABLE IF NOT EXISTS import_triggers (
     outcome TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_import_triggers_triggered_at ON import_triggers(triggered_at);
+CREATE TABLE IF NOT EXISTS catalog_scans (
+    id            TEXT PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users(id),
+    uploaded_at   TEXT NOT NULL,
+    label         TEXT NOT NULL,
+    house_name    TEXT NOT NULL,
+    source        TEXT NOT NULL CHECK(source IN ('fetch', 'file', 'csv')),
+    auction_title TEXT NOT NULL,
+    auction_date  TEXT NOT NULL,
+    premium_rate  REAL NOT NULL,
+    row_count     INTEGER NOT NULL,
+    -- Rows the parser recognized as a real catalog lot line but still
+    -- couldn't fully parse (see catalog_sources.denzauktionen.
+    -- parse_catalog_pdf's own skipped_count) -- never silently dropped
+    -- from the admin's view, even though they never became a
+    -- catalog_scan_lots row at all.
+    skipped_count INTEGER NOT NULL DEFAULT 0,
+    -- Cheap, denormalized counters for the list view -- kept in sync on
+    -- every insert/PATCH (see update_catalog_scan_lot), never computed
+    -- live from catalog_scan_lots on every GET / (a per-scan live
+    -- COUNT(*) on the list endpoint would mean one extra query per row
+    -- shown).
+    matched_count INTEGER NOT NULL,
+    needs_review_count INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_catalog_scans_user_id ON catalog_scans(user_id);
+CREATE TABLE IF NOT EXISTS catalog_scan_lots (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id         TEXT NOT NULL REFERENCES catalog_scans(id),
+    lot_no          TEXT NOT NULL,
+    -- Nullable, unlike the plan doc's first draft of this table:
+    -- a real mixed lot (catalog_sources' own contract) legitimately has
+    -- producer=wine=None, and weinauktion's live API can plausibly
+    -- return a null quantity/estimate/currency for a single lot without
+    -- that being a reason to fail the WHOLE scan (review finding --
+    -- NOT NULL here would turn one such row into an IntegrityError,
+    -- which auth_db.with_conn turns into a 503 for the entire upload).
+    producer_raw    TEXT,
+    wine_raw        TEXT,
+    region_raw      TEXT,
+    vintage         INTEGER,
+    quantity        INTEGER,
+    estimate_low    REAL,
+    estimate_high   REAL,
+    currency        TEXT,
+    bottle_size_raw TEXT,
+    bottle_size_dl  REAL,
+    description     TEXT,
+    mixed_lot       INTEGER NOT NULL DEFAULT 0,
+    status          TEXT NOT NULL CHECK(status IN
+                      ('needs_review', 'matched', 'rejected')),
+    -- NEVER wine_id -- see wine_match.resolve_stable_key's own
+    -- docstring for why this is the only value a PATCH confirm/rematch
+    -- may accept, and why it's re-verified live against the current
+    -- wines table on every GET rather than trusted at face value here.
+    stable_key      TEXT,
+    -- Top-N suggest_wines() candidates as of the last (re)match, JSON
+    -- ([{"stable_key", "canonical_name", "producer", "region", "score"}, ...]) --
+    -- only ever read back for display while status='needs_review'.
+    candidates_json TEXT,
+    confirmed_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_catalog_scan_lots_scan_id ON catalog_scan_lots(scan_id);
 """
 
 
@@ -1028,6 +1091,185 @@ def get_last_import_trigger(conn):
         "SELECT it.triggered_at, it.outcome, u.email FROM import_triggers it"
         " JOIN users u ON u.id = it.user_id"
         " ORDER BY it.id DESC LIMIT 1").fetchone()
+
+
+# -- Phase 4a "Katalog-Scanner" ---------------------------------------------
+
+
+def insert_catalog_scan(conn, *, scan_id, user_id, label, house_name,
+                         source, auction_title, auction_date, premium_rate,
+                         skipped_count, lots):
+    """``lots``: a list of dicts, each already shaped exactly like
+    catalog_scan_lots' own columns (lot_no/producer_raw/wine_raw/
+    region_raw/vintage/quantity/estimate_low/estimate_high/currency/
+    bottle_size_raw/bottle_size_dl/description/mixed_lot/
+    candidates_json) -- api/catalog_scan.py builds this shape (including
+    running wine_match.suggest_wines per row for candidates_json) BEFORE
+    calling this function, never inside this BEGIN IMMEDIATE: that
+    matching work is real CPU time (hundreds of ms per row over a
+    multi-thousand-lot catalog, confirmed real against a live 3045-lot
+    auction), and holding this table's write lock for the whole scan
+    would stall every other writer touching this same auth DB file for
+    just as long -- the same reasoning as soft_delete_user's own
+    BEGIN-IMMEDIATE-comes-after-the-CPU-work docstring.
+
+    Every inserted row starts 'needs_review' -- see wine_match.
+    suggest_wines' own docstring for why nothing is ever auto-matched,
+    even a literal 100 score. Returns ``scan_id`` unchanged."""
+    now = _now()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "INSERT INTO catalog_scans (id, user_id, uploaded_at, label,"
+            " house_name, source, auction_title, auction_date,"
+            " premium_rate, row_count, skipped_count, matched_count,"
+            " needs_review_count)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            (scan_id, user_id, now, label, house_name, source,
+             auction_title, auction_date, premium_rate, len(lots),
+             skipped_count, len(lots)))
+        conn.executemany(
+            "INSERT INTO catalog_scan_lots (scan_id, lot_no, producer_raw,"
+            " wine_raw, region_raw, vintage, quantity, estimate_low,"
+            " estimate_high, currency, bottle_size_raw, bottle_size_dl,"
+            " description, mixed_lot, status, candidates_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+            " 'needs_review', ?)",
+            [(scan_id, lot["lot_no"], lot["producer_raw"], lot["wine_raw"],
+              lot["region_raw"], lot["vintage"], lot["quantity"],
+              lot["estimate_low"], lot["estimate_high"], lot["currency"],
+              lot["bottle_size_raw"], lot["bottle_size_dl"],
+              lot["description"], 1 if lot["mixed_lot"] else 0,
+              lot["candidates_json"])
+             for lot in lots])
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return scan_id
+
+
+def list_catalog_scans(conn, user_id):
+    """Own scans only, newest first -- ``user_id`` is always a bound
+    WHERE parameter (never a path the caller could omit), same isolation
+    discipline as get_catalog_scan/list_catalog_scan_lots below."""
+    return conn.execute(
+        "SELECT * FROM catalog_scans WHERE user_id = ? ORDER BY uploaded_at DESC",
+        (user_id,)).fetchall()
+
+
+def get_catalog_scan(conn, scan_id, user_id):
+    """Returns None for a scan that doesn't exist OR belongs to a
+    different user -- both cases must produce the same 404 at the API
+    layer, never a 403 that would confirm to a non-owner that a given
+    scan_id exists at all (same "no oracle" principle as every other
+    per-user resource in this file)."""
+    return conn.execute(
+        "SELECT * FROM catalog_scans WHERE id = ? AND user_id = ?",
+        (scan_id, user_id)).fetchone()
+
+
+def list_catalog_scan_lots(conn, scan_id, user_id):
+    """Every lot of one scan -- the join against catalog_scans (not a
+    bare ``WHERE scan_id = ?``) is what enforces per-user isolation
+    here, since catalog_scan_lots itself carries no user_id column of
+    its own. Returns an empty list for a scan_id that isn't real or
+    isn't this user's, exactly like get_catalog_scan -- callers that
+    need to distinguish "no such scan" from "scan has no lots" should
+    call get_catalog_scan first (see api/catalog_scan.py)."""
+    return conn.execute(
+        "SELECT l.* FROM catalog_scan_lots l"
+        " JOIN catalog_scans s ON s.id = l.scan_id"
+        " WHERE s.id = ? AND s.user_id = ? ORDER BY l.id",
+        (scan_id, user_id)).fetchall()
+
+
+def get_catalog_scan_lot(conn, scan_id, user_id, lot_id):
+    """One lot, isolation-checked the same way as list_catalog_scan_lots
+    above. Returns None if the scan/lot doesn't exist or isn't this
+    user's, or if ``lot_id`` belongs to a DIFFERENT scan than
+    ``scan_id`` (the AND l.scan_id = ? clause) -- a client that owns
+    scan A must not be able to PATCH a lot_id it guessed from scan B,
+    even one of its own."""
+    return conn.execute(
+        "SELECT l.* FROM catalog_scan_lots l"
+        " JOIN catalog_scans s ON s.id = l.scan_id"
+        " WHERE s.id = ? AND s.user_id = ? AND l.id = ? AND l.scan_id = ?",
+        (scan_id, user_id, lot_id, scan_id)).fetchone()
+
+
+def delete_catalog_scan(conn, scan_id, user_id):
+    """Deletes the scan and all its lots. Returns True if a scan was
+    actually deleted, False if it didn't exist or wasn't this user's
+    (caller must treat False as a 404). BEGIN IMMEDIATE: the ownership
+    check and both deletes must be atomic, not three separate autocommit
+    statements that could race a concurrent delete of the same scan."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        scan = get_catalog_scan(conn, scan_id, user_id)
+        if scan is None:
+            conn.execute("ROLLBACK")
+            return False
+        conn.execute(
+            "DELETE FROM catalog_scan_lots WHERE scan_id = ?", (scan_id,))
+        conn.execute("DELETE FROM catalog_scans WHERE id = ?", (scan_id,))
+        conn.execute("COMMIT")
+        return True
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def update_catalog_scan_lot(conn, *, scan_id, user_id, lot_id, status,
+                             stable_key=None, candidates_json=None,
+                             producer_raw=None, wine_raw=None,
+                             region_raw=None):
+    """Apply a PATCH confirm/reject/rematch to one lot and recompute
+    catalog_scans' matched_count/needs_review_count in the SAME
+    transaction (see that table's own comment -- these are cheap,
+    denormalized counters for the list view, never a live COUNT(*) on
+    every GET /). Returns the updated row, or None if the lot/scan
+    doesn't belong to ``user_id`` (caller must treat that as 404 --
+    same no-oracle principle as get_catalog_scan).
+
+    ``producer_raw``/``wine_raw``/``region_raw`` are only ever non-None
+    for a 'rematch' PATCH (the admin typed corrected free text) --
+    COALESCE keeps the stored value unchanged for confirm/reject, which
+    never touch the raw text. ``confirmed_at`` is set to now() only when
+    ``status == 'matched'``, and cleared (NULL) otherwise -- a lot that
+    was once confirmed and is later rejected/rematched must not keep
+    showing a stale "confirmed at" timestamp for a match that no longer
+    holds."""
+    now = _now()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        lot = get_catalog_scan_lot(conn, scan_id, user_id, lot_id)
+        if lot is None:
+            conn.execute("ROLLBACK")
+            return None
+        conn.execute(
+            "UPDATE catalog_scan_lots SET status = ?, stable_key = ?,"
+            " candidates_json = COALESCE(?, candidates_json),"
+            " producer_raw = COALESCE(?, producer_raw),"
+            " wine_raw = COALESCE(?, wine_raw),"
+            " region_raw = COALESCE(?, region_raw),"
+            " confirmed_at = CASE WHEN ? = 'matched' THEN ? ELSE NULL END"
+            " WHERE id = ?",
+            (status, stable_key, candidates_json, producer_raw, wine_raw,
+             region_raw, status, now, lot_id))
+        conn.execute(
+            "UPDATE catalog_scans SET"
+            " matched_count = (SELECT COUNT(*) FROM catalog_scan_lots"
+            "   WHERE scan_id = ? AND status = 'matched'),"
+            " needs_review_count = (SELECT COUNT(*) FROM catalog_scan_lots"
+            "   WHERE scan_id = ? AND status = 'needs_review')"
+            " WHERE id = ?",
+            (scan_id, scan_id, scan_id))
+        conn.execute("COMMIT")
+        return get_catalog_scan_lot(conn, scan_id, user_id, lot_id)
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def _now():

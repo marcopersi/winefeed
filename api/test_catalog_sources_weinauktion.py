@@ -201,6 +201,42 @@ class TestParseProducerAndWine(unittest.TestCase):
         self.assertIsNone(vintage)
         self.assertTrue(mixed_lot)
 
+    def test_steinfels_lone_subitem_vintage_is_used_as_fallback(self):
+        # A SINGLE "<N>x <year>, ..." sub-item (not a vertical of
+        # several -- that's test_steinfels_vertical_subitems_flag_mixed
+        # _lot above) still carries this lot's one real vintage, e.g.
+        # "12x 1996 OWC" with no other vintage-bearing segment at all --
+        # see _STEINFELS_VINTAGE_SUBITEM's own comment for why this
+        # needs its own fallback variable rather than being read off
+        # wine_parts (_wb_is_real_subwine correctly rejects it, it's
+        # not a wine name).
+        producer, wine, vintage, region, mixed_lot = _parse_producer_and_wine(
+            "<b>Château Example</b><br>12x 1996 OWC<br><b>12 bottles</b><br>",
+            house="steinfels")
+        self.assertEqual(producer, "Château Example")
+        self.assertEqual(wine, "Château Example")
+        self.assertEqual(vintage, 1996)
+        self.assertIsNone(region)
+        self.assertFalse(mixed_lot)
+
+    def test_steinfels_wine_name_survives_without_a_region_vintage_line(self):
+        # Regression: a real wine-name segment that never gets a
+        # region+vintage match (no comma+year suffix, e.g. an NV
+        # Madeira/Sherry-style name or "Unico Reserva Especial, NV")
+        # must survive into wine_parts -- the unconditional "drop
+        # everything else in wine_parts" (see _STEINFELS_REGION_VINTAGE's
+        # own comment two cases above) only fires AFTER a region+vintage
+        # match is actually found; it must never fire, and the real
+        # wine text must never be mistaken for condition-note prose,
+        # when there is no such match at all.
+        _, wine, vintage, region, mixed_lot = _parse_producer_and_wine(
+            "<b>Vega Sicilia</b><br>Unico Reserva Especial, NV<br>"
+            "<b>1 bottle</b><br>", house="steinfels")
+        self.assertEqual(wine, "Unico Reserva Especial, NV")
+        self.assertIsNone(vintage)
+        self.assertIsNone(region)
+        self.assertFalse(mixed_lot)
+
     def test_steinfels_pre_1900_vintage_is_recognized(self):
         # Regression (confirmed real, steinfels api-840 lot 236,
         # 2026-12-19): a pre-1900 vintage ("1870") was silently
@@ -345,6 +381,25 @@ class TestFetchOpenLots(unittest.TestCase):
         self.assertEqual(lots[0]["currency"], "CHF")
         self.assertEqual(lots[0]["vintage"], 2015)
         self.assertNotIn("hammer_price", lots[0])
+
+    @patch("catalog_sources.weinauktion.httpx.Client")
+    def test_page_cap_overflow_raises_502_instead_of_truncating(
+            self, mock_client_cls):
+        # Regression (confirmed real, 2026-12-19): a real Steinfels
+        # auction had more real pages than the (then 50-page) safety cap,
+        # silently dropping over 500 real lots. _MAX_PAGES is now 400,
+        # but the SAME silent-truncation risk exists for any auction
+        # with more pages than that -- must fail loudly (502), never
+        # hand back a partial catalog.
+        body = dict(_SAMPLE_BODY_PAGE_1)
+        body["$totalPages"] = 500
+        mock_client = MagicMock()
+        mock_client.get.return_value = _fake_response(body)
+        mock_client_cls.return_value.__enter__.return_value = mock_client
+
+        with self.assertRaises(HTTPException) as ctx:
+            fetch_open_lots("steinfels", "840")
+        self.assertEqual(ctx.exception.status_code, 502)
 
     @patch("catalog_sources.weinauktion.httpx.Client")
     def test_empty_auction_raises_404(self, mock_client_cls):
