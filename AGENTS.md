@@ -95,12 +95,20 @@
 - `.github/workflows/ci.yml`: gitleaks, pip-audit, npm audit,
   dependency-cruiser, Semgrep (`--error`) und tsc (`price-service-ui`, JS via
   JSDoc) sind blocking. Details/Historie: `docs/ci-quality-gates.md`.
-- **Husky-Hooks (`.husky/pre-commit`, `.husky/pre-push`) sind erst nach
-  einem einmaligen `npm install` im Repo-Root aktiv** (nicht in
-  `price-service-ui/` -- husky braucht `.git` im cwd beim Ausführen seines
-  `prepare`-Scripts). Dieser `npm install` wurde bewusst nicht automatisch
-  ausgeführt: er schreibt `core.hooksPath` in die (zwischen Worktrees/Agent-
-  Sessions geteilte) `.git/config`.
+- **Husky-Hooks (`.husky/pre-commit`, `.husky/pre-push`) brauchen `npm
+  install` im Repo-Root** (nicht in `price-service-ui/` -- husky braucht
+  `.git` im cwd beim Ausführen seines `prepare`-Scripts). Dieser
+  `npm install` wurde bewusst nicht automatisch ausgeführt: er schreibt
+  `core.hooksPath` in die (zwischen allen Worktrees geteilte) `.git/config`.
+  **Wichtig, kein einmaliger globaler Schritt:** `core.hooksPath` selbst ist
+  zwar geteilt, aber `.husky/_` (das husky dort anlegt) ist lokal pro
+  Worktree und `.gitignore`d -- jeder Worktree/jedes Arbeitsverzeichnis
+  braucht sein **eigenes** `npm install`, sonst laufen dort gar keine Hooks
+  (auch nicht mehr das alte, nicht versionierte `.git/hooks/pre-commit`
+  [Gradle+npm-Build bei jedem Commit] -- `core.hooksPath` ersetzt die
+  Lookup dorthin komplett, sobald es *irgendwo* gesetzt wurde, auch wenn
+  der jeweilige Worktree kein eigenes `.husky/_` hat). Verifiziert per
+  Test-Checkout + `git worktree add`.
 
 ## Preis-Prognose (Stufe 0-5, docs/price-prediction-plan.md)
 
