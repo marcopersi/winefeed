@@ -1,0 +1,18 @@
+#!/usr/bin/env sh
+# Fast per-commit check: only the price-service-ui frontend, only when its
+# files are actually staged. api/ and data/ have no comparably fast check
+# (their test suites hit real I/O); those run at pre-push instead.
+
+STAGED_UI=$(git diff --cached --name-only --diff-filter=ACM -- price-service-ui/src)
+
+if [ -z "$STAGED_UI" ]; then
+  exit 0
+fi
+
+if [ ! -d price-service-ui/node_modules ]; then
+  echo "pre-commit: price-service-ui/node_modules missing, skipping lint/typecheck (run: npm ci --prefix price-service-ui)"
+  exit 0
+fi
+
+echo "pre-commit: price-service-ui changed -- lint + typecheck..."
+npm run lint --prefix price-service-ui && npm run typecheck --prefix price-service-ui

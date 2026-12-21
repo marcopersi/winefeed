@@ -53,7 +53,7 @@ export function HistoryTooltipBody({ point }) {
   );
 }
 
-function ChartTooltip({ active, payload }) {
+function ChartTooltip({ active = false, payload = [] } = {}) {
   if (!active || !payload || !payload.length) {
     return null;
   }

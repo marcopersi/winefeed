@@ -1,0 +1,41 @@
+#!/usr/bin/env sh
+# Fuller, change-scoped check before a push leaves the machine: lint,
+# typecheck, architecture boundaries and unit tests for whichever of
+# price-service-ui / api actually changed since the upstream branch (falls
+# back to origin/master for a branch with no upstream yet, e.g. a brand new
+# PR branch).
+
+BASE=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || echo origin/master)
+
+UI_CHANGED=$(git diff --name-only "$BASE...HEAD" -- price-service-ui/src 2>/dev/null)
+API_CHANGED=$(git diff --name-only "$BASE...HEAD" -- api 2>/dev/null)
+
+FAILED=0
+
+if [ -n "$UI_CHANGED" ]; then
+  if [ ! -d price-service-ui/node_modules ]; then
+    echo "pre-push: price-service-ui/node_modules missing, skipping UI checks (run: npm ci --prefix price-service-ui)"
+  else
+    echo "pre-push: price-service-ui changed -- lint, typecheck, architecture, tests..."
+    npm run lint --prefix price-service-ui || FAILED=1
+    npm run typecheck --prefix price-service-ui || FAILED=1
+    npm run depcruise --prefix price-service-ui || FAILED=1
+    npm test --prefix price-service-ui || FAILED=1
+  fi
+fi
+
+if [ -n "$API_CHANGED" ]; then
+  if python3 -c "import fastapi" >/dev/null 2>&1; then
+    echo "pre-push: api/ changed -- running API test suite..."
+    python3 -m unittest discover -s api -p "test_*.py" || FAILED=1
+  else
+    echo "pre-push: api/ changed but its dependencies aren't importable locally, skipping (run: pip install -r api/requirements.txt)"
+  fi
+fi
+
+if [ "$FAILED" -ne 0 ]; then
+  echo "pre-push: one or more checks failed. Push aborted."
+  exit 1
+fi
+
+exit 0
