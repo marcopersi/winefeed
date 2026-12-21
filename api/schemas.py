@@ -10,7 +10,7 @@ Pydantic shapes for api/", not "response-only" specifically.
 """
 import re
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class WineSummary(BaseModel):
@@ -359,3 +359,134 @@ class DashboardResponse(BaseModel):
 
 class ImportTriggerResponse(BaseModel):
     triggered_at: str
+
+
+# -- Phase 4a "Katalog-Scanner" ----------------------------------------------
+
+
+class CatalogScanFetchRequest(BaseModel):
+    """POST /v1/admin/catalog-scans/fetch -- live pre-sale fetch, Wave 1
+    houses only (api.catalog_sources.weinauktion.BASE_URLS)."""
+    house: str
+    auction_url_or_id: str
+    auction_title: str
+    auction_date: str
+    # A published estimate is conventionally ex-premium -- see
+    # api/catalog_scoring.py's own docstring for why this matters for
+    # every lot's score, not just a display nicety.
+    premium_rate: float = Field(ge=0, le=1)
+    label: str | None = None
+
+
+class CatalogScanCandidate(BaseModel):
+    stable_key: str
+    canonical_name: str
+    producer: str | None
+    region: str | None
+    score: float
+
+
+class CatalogScanSummary(BaseModel):
+    id: str
+    uploaded_at: str
+    label: str
+    house_name: str
+    source: str
+    auction_title: str
+    auction_date: str
+    premium_rate: float
+    row_count: int
+    skipped_count: int
+    matched_count: int
+    needs_review_count: int
+
+
+class CatalogScanListResponse(BaseModel):
+    scans: list[CatalogScanSummary]
+
+
+class CatalogScanLotResponse(BaseModel):
+    """One lot, as returned by upload/GET-list/GET-detail alike.
+
+    ``status`` is 'needs_review'/'matched'/'rejected' (the stored DB
+    value) OR the API-computed 'unresolved' (a stored stable_key that no
+    longer resolves against the live wines table, see
+    wine_match.resolve_stable_key) -- 'unresolved' is never written back
+    to the DB, only ever shown.
+
+    The scoring fields (undervalued_score/median_eur/.../flags) are
+    populated ONLY for a currently-resolved 'matched' row -- see
+    api/catalog_scoring.py. For such a row, a non-empty ``flags`` always
+    means ``undervalued_score is None`` and vice versa; a row that was
+    never scored at all (needs_review/rejected/unresolved) instead
+    carries an EMPTY ``flags`` alongside ``undervalued_score is None``
+    -- that combination means "not scored", not "scored clean"."""
+    id: int
+    lot_no: str
+    producer_raw: str | None
+    wine_raw: str | None
+    region_raw: str | None
+    vintage: int | None
+    quantity: int | None
+    estimate_low: float | None
+    estimate_high: float | None
+    currency: str | None
+    bottle_size_raw: str | None
+    bottle_size_dl: float | None
+    description: str | None
+    mixed_lot: bool
+    status: str
+    stable_key: str | None
+    candidates: list[CatalogScanCandidate]
+    confirmed_at: str | None
+    canonical_name: str | None = None
+    matched_producer: str | None = None
+    matched_region: str | None = None
+    flags: list[str] = []
+    undervalued_score: float | None = None
+    estimate_high_eur_per_bottle: float | None = None
+    median_eur: float | None = None
+    p25_eur: float | None = None
+    p75_eur: float | None = None
+    n_obs: int | None = None
+    latest_observation_date: str | None = None
+
+
+class CatalogScanUploadResponse(BaseModel):
+    scan: CatalogScanSummary
+    lots: list[CatalogScanLotResponse]
+
+
+class CatalogScanDetailResponse(BaseModel):
+    scan: CatalogScanSummary
+    # Confirmed, resolved, and scorable (flags empty) -- sorted by
+    # undervalued_score descending. Never includes needs_review/
+    # rejected/unresolved/flagged rows -- see api/catalog_scan.py.
+    ranked: list[CatalogScanLotResponse]
+    # Confirmed and resolved, but flagged (SIZE_MISMATCH/NV_NOT_SCORABLE/
+    # FX_UNAVAILABLE/INSUFFICIENT_DATA) -- no score possible.
+    unscored: list[CatalogScanLotResponse]
+    # needs_review / rejected / unresolved.
+    review: list[CatalogScanLotResponse]
+
+
+class CatalogScanLotPatchRequest(BaseModel):
+    """``action='confirm'`` requires ``stable_key`` (re-verified live
+    against the current wines table, see wine_match.resolve_stable_key
+    -- never trusted at face value, whether it came from this lot's own
+    stored candidates or a manual search). ``action='rematch'`` requires
+    at least one of producer_raw/wine_raw/region_raw (the admin's
+    corrected free text) and runs wine_match.suggest_wines again, always
+    landing back on 'needs_review'. ``action='reject'`` needs neither."""
+    action: str
+    stable_key: str | None = None
+    producer_raw: str | None = None
+    wine_raw: str | None = None
+    region_raw: str | None = None
+
+    @field_validator("action")
+    @classmethod
+    def _valid_action(cls, v):
+        if v not in ("confirm", "reject", "rematch"):
+            raise ValueError("action must be confirm/reject/rematch")
+        return v
