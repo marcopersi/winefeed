@@ -1,0 +1,45 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    environment:
+      DB_PATH: /data/wine_auction_prices.sqlite
+      AUTH_DB_PATH: /data/app_auth.sqlite
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      JWT_SECRET: ${JWT_SECRET}
+      COOKIE_SECURE: "true"
+      INGEST_TRIGGER_TOKEN: ${INGEST_TRIGGER_TOKEN}
+    volumes:
+      # Deliberately NOT ./data -- that path is already the repo's own
+      # data/ pipeline source directory (build_db.py, forecast/, ...).
+      # DATA_DIR must point outside the repo on the host; see .env.example.
+      - ${DATA_DIR:-/opt/winefeed/data}:/data
+    networks: [internal]
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    depends_on: [api]
+    networks: [internal]
+
+  # Outbound-only connection to Cloudflare -- no inbound port is
+  # published on the host by any service in this file. TLS, DNS and
+  # public reachability are entirely Cloudflare's side of the tunnel;
+  # create the tunnel in the Cloudflare Zero Trust dashboard (Networks >
+  # Tunnels), set its public hostname's service to http://web:80, and
+  # put the tunnel token below in .env (see deploy/README.md).
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on: [web]
+    networks: [internal]
+
+networks:
+  internal:

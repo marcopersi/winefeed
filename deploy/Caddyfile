@@ -1,0 +1,21 @@
+# Plain HTTP on :80 -- TLS is terminated at Cloudflare's edge, and
+# cloudflared forwards plaintext HTTP to this container over the
+# compose-internal network (never exposed to the public internet
+# directly, no port published on the host). Running our own ACME/HTTPS
+# here would be redundant and would require a publicly reachable :443,
+# which the tunnel-only setup deliberately avoids.
+:80 {
+	encode gzip
+
+	# /v1/* (including /v1/docs, /v1/redoc, /v1/openapi.json) goes to
+	# the API container; everything else is the built SPA.
+	handle /v1/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /usr/share/caddy
+		try_files {path} /index.html
+		file_server
+	}
+}
