@@ -37,7 +37,12 @@
   },
   "forecast": {
     "error": "Impossible de charger l'estimation de prix pour le moment.",
+    "errorNetwork": "Le serveur était inaccessible pour l'estimation de prix — vérifiez votre connexion et réessayez.",
+    "errorServer": "Le service d'estimation de prix a signalé une erreur — veuillez réessayer sous peu.",
     "empty": "Pas encore assez de données pour une estimation de prix.",
+    "unavailable": "Les prévisions de prix ne sont pas encore disponibles pour cette base de données de vins.",
+    "multipleVintagesNote": "Sélectionnez un seul millésime pour voir une prévision de prix.",
+    "toggleLabel": "Afficher la prévision de prix",
     "disclaimer": "Estimation : médiane + intervalles 50/80/95 % — pas un conseil d'investissement.",
     "tooltipPriceSuffix": "EUR (estimation)",
     "horizon": {

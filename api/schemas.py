@@ -63,9 +63,11 @@ class ForecastQuantiles(BaseModel):
     q90: float | None
     q975: float | None
     # NULL when the forecast is a real calibrated band (no flag to
-    # raise); only set to e.g. "INSUFFICIENT_DATA" when the Stufe-3
-    # decision rule actually flags this horizon -- confirmed against
-    # the real data shape in test_main.py's fixture.
+    # raise); "INSUFFICIENT_DATA" when the Stufe-3 decision rule flags
+    # this horizon's density class; "UNAVAILABLE" when `price_forecasts`
+    # itself doesn't exist on this deployment's DB yet (see routes.py's
+    # forecast() docstring) -- confirmed against the real data shape in
+    # test_main.py's fixture.
     flags: str | None
     n_obs: int
     last_obs_date: str | None

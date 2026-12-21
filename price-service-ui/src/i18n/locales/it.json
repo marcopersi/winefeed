@@ -37,7 +37,12 @@
   },
   "forecast": {
     "error": "Impossibile caricare la stima di prezzo al momento.",
+    "errorNetwork": "Il server non era raggiungibile per la stima di prezzo — controlla la connessione e riprova.",
+    "errorServer": "Il servizio di stima di prezzo ha segnalato un errore — riprova a breve.",
     "empty": "Dati ancora insufficienti per una stima di prezzo.",
+    "unavailable": "Le previsioni di prezzo non sono ancora disponibili per questo database vini.",
+    "multipleVintagesNote": "Seleziona esattamente un'annata per vedere una previsione di prezzo.",
+    "toggleLabel": "Mostra previsione di prezzo",
     "disclaimer": "Stima: mediana + intervalli 50/80/95% — non è un consiglio di investimento.",
     "tooltipPriceSuffix": "EUR (stima)",
     "horizon": {

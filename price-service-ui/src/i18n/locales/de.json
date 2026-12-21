@@ -37,7 +37,12 @@
   },
   "forecast": {
     "error": "Die Preisschätzung konnte gerade nicht geladen werden.",
+    "errorNetwork": "Der Server war für die Preisschätzung nicht erreichbar — bitte Verbindung prüfen und erneut versuchen.",
+    "errorServer": "Der Preisschätzungs-Dienst meldet einen Fehler — bitte in Kürze erneut versuchen.",
     "empty": "Für eine Preisschätzung liegen noch nicht genug Daten vor.",
+    "unavailable": "Preisprognosen sind für diese Weindatenbank noch nicht verfügbar.",
+    "multipleVintagesNote": "Wähle genau einen Jahrgang, um eine Preisprognose zu sehen.",
+    "toggleLabel": "Preisprognose anzeigen",
     "disclaimer": "Schätzung: Median + 50/80/95%-Bereiche — keine Anlageberatung.",
     "tooltipPriceSuffix": "EUR (Schätzung)",
     "horizon": {

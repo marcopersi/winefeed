@@ -30,6 +30,10 @@ const WINE_B = {
 
 afterEach(() => {
   vi.resetAllMocks();
+  // The forecast on/off toggle persists via localStorage (by design --
+  // it's a user-level preference, not per-wine) -- clear it so one
+  // test's toggle click can't leak into the next.
+  localStorage.clear();
 });
 
 describe("SearchPanel wine switching", () => {
@@ -112,11 +116,11 @@ describe("SearchPanel wine switching", () => {
     // still read the old wine's stale vintage on the very first render
     // after switching wines. A backend-*adopted* default vintage can no
     // longer leak this way (it lands only in `resolvedVintage`, never
-    // sent as a request param, per the requestedVintage/resolvedVintage
+    // sent as a request param, per the selectedVintages/resolvedVintage
     // split -- second-review-pass finding: a version of this test that
-    // never drives the picker can't exercise that leak at all, since the
-    // only way `requestedVintage` becomes non-null is a user pick), so
-    // this test drives the picker itself to reproduce the real risk.
+    // never drives the chips can't exercise that leak at all, since the
+    // only way `selectedVintages` becomes non-empty is a user pick), so
+    // this test clicks a chip itself to reproduce the real risk.
     axios.get.mockImplementation((url, config) => {
       if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({
@@ -144,8 +148,8 @@ describe("SearchPanel wine switching", () => {
     const { rerender } = render(
       <SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />,
     );
-    const select = await screen.findByLabelText(/vintage/i);
-    fireEvent.change(select, { target: { value: "2010" } });
+    const chip2010 = await screen.findByRole("button", { name: "2010 (1)" });
+    fireEvent.click(chip2010);
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
         "/v1/wines/1/prices",
@@ -240,7 +244,7 @@ describe("SearchPanel search", () => {
 });
 
 describe("SearchPanel vintage picker", () => {
-  it("offers a vintage picker and refetches prices for the chosen vintage", async () => {
+  it("offers vintage chips and refetches prices for the chosen vintage", async () => {
     axios.get.mockImplementation((url, config) => {
       if (url === "/v1/wines/1/vintages") {
         return Promise.resolve({
@@ -267,15 +271,16 @@ describe("SearchPanel vintage picker", () => {
     });
 
     render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
-    const select = await screen.findByLabelText(/vintage/i);
-    expect(
-      screen.getByRole("option", { name: "2015 (5)" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: "2010 (2)" }),
-    ).toBeInTheDocument();
+    const chip2015 = await screen.findByRole("button", { name: "2015 (5)" });
+    const chip2010 = screen.getByRole("button", { name: "2010 (2)" });
+    // The backend-resolved default (2015) shows as active without any
+    // explicit pick, the other chip does not.
+    await waitFor(() =>
+      expect(chip2015).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(chip2010).toHaveAttribute("aria-pressed", "false");
 
-    fireEvent.change(select, { target: { value: "2010" } });
+    fireEvent.click(chip2010);
 
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(
@@ -285,6 +290,164 @@ describe("SearchPanel vintage picker", () => {
         }),
       ),
     );
+  });
+
+  it("adds to the backend-resolved default instead of replacing it on the first click (additive, review finding)", async () => {
+    axios.get.mockImplementation((url, config) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({
+          data: {
+            vintages: [
+              { vintage: 2015, lot_count: 5 },
+              { vintage: 2010, lot_count: 2 },
+            ],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/prices") {
+        // The backend resolves 2015 as the default when no vintage is
+        // requested at all -- exactly the state before any explicit
+        // chip click.
+        const vintage = config.params.vintage ?? 2015;
+        return Promise.resolve({
+          data: {
+            vintage,
+            prices: [
+              { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    const chip2015 = await screen.findByRole("button", { name: "2015 (5)" });
+    const chip2010 = screen.getByRole("button", { name: "2010 (2)" });
+    // 2015 is already active via the backend default, with no explicit
+    // click yet.
+    await waitFor(() =>
+      expect(chip2015).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(chip2010).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(chip2010);
+
+    // Both must end up active -- a version that toggled from the empty
+    // `selectedVintages` instead of the displayed `activeVintages` would
+    // drop 2015 here instead of adding 2010 to it.
+    await waitFor(() => {
+      expect(chip2015).toHaveAttribute("aria-pressed", "true");
+      expect(chip2010).toHaveAttribute("aria-pressed", "true");
+    });
+  });
+
+  it("deselecting the only active chip (clicking the default again) is a no-op, not a stuck forecast (review finding)", async () => {
+    axios.get.mockImplementation((url, config) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({
+          data: {
+            vintages: [
+              { vintage: 2015, lot_count: 5 },
+              { vintage: 2010, lot_count: 2 },
+            ],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/prices") {
+        const vintage = config.params.vintage ?? 2015;
+        return Promise.resolve({
+          data: {
+            vintage,
+            prices: [
+              { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
+            ],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/forecast") {
+        return Promise.resolve({
+          data: {
+            forecasts: {
+              "12m": { flags: null, median: 120 },
+              next: { flags: "INSUFFICIENT_DATA", median: null },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    const chip2015 = await screen.findByRole("button", { name: "2015 (5)" });
+    await waitFor(() =>
+      expect(chip2015).toHaveAttribute("aria-pressed", "true"),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector(".chart-card.forecast-chart"),
+      ).toBeInTheDocument(),
+    );
+
+    // Clicking the only active chip -- which is only implicitly active via
+    // the backend-resolved default, with no explicit pick yet -- would, in
+    // a version that let `selectedVintages`/`activeVintages` go to `[]`,
+    // leave `forecastLoading` stuck `true` forever: `forecastVintage` is
+    // `null` both before and after (0 or >1 explicit picks both map to
+    // `null`), so the forecast effect's deps never change and never clear
+    // it. Must be a no-op instead.
+    fireEvent.click(chip2015);
+
+    expect(chip2015).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() =>
+      expect(
+        document.querySelector(".chart-card.forecast-chart"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("overlays more than one vintage's own line when multiple chips are clicked", async () => {
+    axios.get.mockImplementation((url, config) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({
+          data: {
+            vintages: [
+              { vintage: 2015, lot_count: 5 },
+              { vintage: 2010, lot_count: 2 },
+            ],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/prices") {
+        const vintage = config.params.vintage;
+        return Promise.resolve({
+          data: {
+            vintage,
+            prices: [
+              { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    const chip2015 = await screen.findByRole("button", { name: "2015 (5)" });
+    const chip2010 = screen.getByRole("button", { name: "2010 (2)" });
+    fireEvent.click(chip2015);
+    fireEvent.click(chip2010);
+
+    await waitFor(() => {
+      expect(chip2015).toHaveAttribute("aria-pressed", "true");
+      expect(chip2010).toHaveAttribute("aria-pressed", "true");
+    });
+    expect(document.querySelector(".price-chart-legend")).toBeInTheDocument();
+    // No single vintage left to forecast from -- the forecast card is
+    // replaced with an explanatory note instead of silently picking one.
+    expect(
+      await screen.findByText(/select exactly one vintage/i),
+    ).toBeInTheDocument();
   });
 
   it("hides the picker when there is only one vintage", async () => {
@@ -302,10 +465,12 @@ describe("SearchPanel vintage picker", () => {
 
     render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
     await screen.findByText(/no price history/i);
-    expect(screen.queryByLabelText(/vintage/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: /vintage/i }),
+    ).not.toBeInTheDocument();
   });
 
-  it("shows a load-failure note, not 'not enough data', when the forecast fetch fails", async () => {
+  it("shows a network-specific load-failure note, not 'not enough data', when the forecast request gets no response", async () => {
     // Review finding: a failed/timed-out forecast request used to set
     // `forecast` to null, which ForecastChart renders identically to a
     // real INSUFFICIENT_DATA answer -- telling the user their wine
@@ -330,8 +495,34 @@ describe("SearchPanel vintage picker", () => {
 
     render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
     expect(
-      await screen.findByText(/couldn't load the price estimate/i),
+      await screen.findByText(/check your connection/i),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/not enough data/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a server-specific load-failure note when the forecast request gets an error status back", async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({ data: { vintages: [] } });
+      }
+      if (url === "/v1/wines/1/prices") {
+        return Promise.resolve({
+          data: {
+            vintage: 2015,
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/forecast") {
+        const error = new Error("server error");
+        error.response = { status: 503 };
+        return Promise.reject(error);
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    expect(await screen.findByText(/reported an error/i)).toBeInTheDocument();
     expect(screen.queryByText(/not enough data/i)).not.toBeInTheDocument();
   });
 
@@ -385,5 +576,81 @@ describe("SearchPanel vintage picker", () => {
     expect(document.querySelectorAll(".chart-card.forecast-chart").length).toBe(
       1,
     );
+  });
+});
+
+describe("SearchPanel forecast toggle", () => {
+  function mockWineOneWithForecast() {
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({ data: { vintages: [] } });
+      }
+      if (url === "/v1/wines/1/prices") {
+        return Promise.resolve({
+          data: {
+            vintage: 2015,
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/forecast") {
+        return Promise.resolve({
+          data: {
+            forecasts: {
+              "12m": { flags: null, median: 120 },
+              next: { flags: "INSUFFICIENT_DATA", median: null },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+  }
+
+  it("is on by default and switching it off skips the forecast fetch and hides the card", async () => {
+    mockWineOneWithForecast();
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+
+    const toggle = await screen.findByLabelText(/show price forecast/i);
+    expect(toggle).toBeChecked();
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        "/v1/wines/1/forecast",
+        expect.anything(),
+      ),
+    );
+    expect(
+      document.querySelector(".chart-card.forecast-chart"),
+    ).toBeInTheDocument();
+
+    axios.get.mockClear();
+    fireEvent.click(toggle);
+
+    expect(toggle).not.toBeChecked();
+    await waitFor(() =>
+      expect(
+        document.querySelector(".chart-card.forecast-chart"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(axios.get).not.toHaveBeenCalledWith(
+      "/v1/wines/1/forecast",
+      expect.anything(),
+    );
+  });
+
+  it("remembers the toggle across SearchPanel instances (persisted, not per-wine)", async () => {
+    mockWineOneWithForecast();
+    const { unmount } = render(
+      <SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />,
+    );
+    const toggle = await screen.findByLabelText(/show price forecast/i);
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    unmount();
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    expect(
+      await screen.findByLabelText(/show price forecast/i),
+    ).not.toBeChecked();
   });
 });

@@ -77,19 +77,48 @@ function ForecastTooltip({ active = false, payload = [] } = {}) {
 // "INSUFFICIENT_DATA"` (or whose `forecast` is missing) are not
 // plotted -- 3.6's own "that is the result, not an error" -- but are
 // still named in a note below the chart, never silently dropped.
-export default function ForecastChart({ prices, horizons, error }) {
+export default function ForecastChart({ prices, horizons, error, errorKind }) {
   const { t, i18n } = useTranslation();
-  const available = horizons.filter(
-    (h) => h.forecast && h.forecast.flags !== "INSUFFICIENT_DATA",
+  // "UNAVAILABLE" (api/routes.py's forecast()) means the `price_forecasts`
+  // table itself doesn't exist on this deployment's DB yet -- a
+  // deployment-state fact true of every horizon at once, not a per-wine
+  // data question, so it gets its own message instead of being folded
+  // into "not enough data for THIS wine" (misleading) or the generic
+  // request-failed error (misleading the other way: retrying won't help).
+  const unavailable = horizons.every(
+    (h) => h.forecast?.flags === "UNAVAILABLE",
   );
-  const missing = horizons.filter((h) => !available.includes(h));
-  const hasAny = !error && available.length > 0;
+  const available = horizons.filter(
+    (h) =>
+      h.forecast &&
+      h.forecast.flags !== "INSUFFICIENT_DATA" &&
+      h.forecast.flags !== "UNAVAILABLE",
+  );
+  const missing = horizons.filter(
+    (h) => !available.includes(h) && h.forecast?.flags !== "UNAVAILABLE",
+  );
+  const hasAny = !error && !unavailable && available.length > 0;
   // Hook must run on every render (rules of hooks) -- the empty-state
   // early returns below happen after it, not before.
   const visible = useRevealOnData(hasAny);
 
   if (error) {
-    return <p className="empty-note">{t("forecast.error")}</p>;
+    // Told apart so the message says WHY, not just "couldn't load" --
+    // "network" (axios never got a response: timeout/offline/CORS,
+    // retrying may help) vs. "server" (the backend answered with an
+    // error status, retrying won't help by itself). Falls back to the
+    // old generic string when the caller doesn't know which (e.g. a
+    // caller that only ever sets `error`, not `errorKind`).
+    const key =
+      errorKind === "network"
+        ? "forecast.errorNetwork"
+        : errorKind === "server"
+          ? "forecast.errorServer"
+          : "forecast.error";
+    return <p className="empty-note">{t(key)}</p>;
+  }
+  if (unavailable) {
+    return <p className="empty-note">{t("forecast.unavailable")}</p>;
   }
   if (!hasAny) {
     return <p className="empty-note">{t("forecast.empty")}</p>;

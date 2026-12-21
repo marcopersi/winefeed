@@ -5,6 +5,8 @@ connections/queries, schemas.py owns response shapes, this module just wires
 the two together per endpoint. Docstrings carried over verbatim from the
 pre-split main.py.
 """
+import sqlite3
+
 from fastapi import APIRouter, Query, Request
 
 import auth_db
@@ -30,6 +32,23 @@ def _empty_forecast():
         median=None, q025=None, q10=None, q25=None,
         q75=None, q90=None, q975=None,
         flags="INSUFFICIENT_DATA", n_obs=0, last_obs_date=None,
+    )
+
+
+# Distinct from _empty_forecast()'s INSUFFICIENT_DATA: that flag means
+# "the Stufe-3 decision rule looked at this wine's data and decided it
+# isn't enough" -- a real, data-driven answer. UNAVAILABLE means the
+# `price_forecasts` table itself doesn't exist on this deployment's DB
+# yet (Stufe 5's build_price_forecasts.py hasn't been run against it --
+# e.g. a DB copied straight from the Samsung-disk canonical source,
+# bypassing the CI artifact that runs that step). Telling the two apart
+# lets the UI say "forecasts aren't live here yet" instead of the
+# misleading "this wine doesn't have enough data".
+def _unavailable_forecast():
+    return ForecastQuantiles(
+        median=None, q025=None, q10=None, q25=None,
+        q75=None, q90=None, q975=None,
+        flags="UNAVAILABLE", n_obs=0, last_obs_date=None,
     )
 
 
@@ -182,6 +201,12 @@ def forecast(wine_id: int, vintage: int | None = Query(None)):
     ``flags: "INSUFFICIENT_DATA"`` -- the plan's own 5.4 wording
     ("Antwort ohne Punktwert bei INSUFFICIENT_DATA"), never a missing
     key the UI would have to special-case.
+
+    If `price_forecasts` itself doesn't exist (Stufe 5 never run against
+    this DB), every horizon comes back `flags: "UNAVAILABLE"` instead of
+    the generic 503 `db.with_conn()` would otherwise raise for any other
+    `sqlite3.Error` -- a missing table is deployment state, not a
+    transient query failure a caller should retry.
     """
     def run(conn):
         nonlocal vintage
@@ -189,28 +214,36 @@ def forecast(wine_id: int, vintage: int | None = Query(None)):
             vintage = db.default_vintage(conn, wine_id)
             if vintage is None:
                 return None
-        return conn.execute(
-            """
-            SELECT horizon,
-                   median_eur AS median, q025_eur AS q025, q10_eur AS q10,
-                   q25_eur AS q25, q75_eur AS q75, q90_eur AS q90,
-                   q975_eur AS q975,
-                   flags, n_obs, last_obs_date
-            FROM price_forecasts
-            WHERE wine_ref_id = ? AND vintage = ? AND size_class = 7.5
-                  AND model_version = ?
-            """,
-            (wine_id, vintage, db.FORECAST_MODEL_VERSION)).fetchall()
+        try:
+            return conn.execute(
+                """
+                SELECT horizon,
+                       median_eur AS median, q025_eur AS q025, q10_eur AS q10,
+                       q25_eur AS q25, q75_eur AS q75, q90_eur AS q90,
+                       q975_eur AS q975,
+                       flags, n_obs, last_obs_date
+                FROM price_forecasts
+                WHERE wine_ref_id = ? AND vintage = ? AND size_class = 7.5
+                      AND model_version = ?
+                """,
+                (wine_id, vintage, db.FORECAST_MODEL_VERSION)).fetchall()
+        except sqlite3.OperationalError as e:
+            if "no such table: price_forecasts" not in str(e):
+                raise
+            return "UNAVAILABLE"
 
     rows = db.with_conn(run)
-    by_horizon = {r["horizon"]: ForecastQuantiles(
-        median=r["median"], q025=r["q025"], q10=r["q10"],
-        q25=r["q25"], q75=r["q75"], q90=r["q90"],
-        q975=r["q975"], flags=r["flags"], n_obs=r["n_obs"],
-        last_obs_date=r["last_obs_date"],
-    ) for r in (rows or [])}
-    for horizon in ("next", "12m"):
-        by_horizon.setdefault(horizon, _empty_forecast())
+    if rows == "UNAVAILABLE":
+        by_horizon = {h: _unavailable_forecast() for h in ("next", "12m")}
+    else:
+        by_horizon = {r["horizon"]: ForecastQuantiles(
+            median=r["median"], q025=r["q025"], q10=r["q10"],
+            q25=r["q25"], q75=r["q75"], q90=r["q90"],
+            q975=r["q975"], flags=r["flags"], n_obs=r["n_obs"],
+            last_obs_date=r["last_obs_date"],
+        ) for r in (rows or [])}
+        for horizon in ("next", "12m"):
+            by_horizon.setdefault(horizon, _empty_forecast())
     return ForecastResponse(wine_id=wine_id, vintage=vintage, size_class=7.5,
                              forecasts=by_horizon)
 

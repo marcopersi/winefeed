@@ -85,20 +85,176 @@ export function useRevealOnData(hasData) {
   return visible;
 }
 
-export default function PriceChart({ prices }) {
+// Cycled by index when more than one vintage is overlaid on the same
+// chart (the vintage chips above the chart allow an additive, multi-
+// select pick) -- index 0 always maps to --series-1, so the common
+// single-vintage case keeps its original color unchanged. Exported so
+// SearchPanel.jsx can color a chip to match the line it toggles.
+const SERIES_COLOR_VARS = [
+  "var(--series-1)",
+  "var(--series-2)",
+  "var(--series-3)",
+  "var(--series-4)",
+];
+export function vintageSeriesColor(index) {
+  return SERIES_COLOR_VARS[index % SERIES_COLOR_VARS.length];
+}
+
+// One shared x-axis ("lot_date") across every selected vintage's own,
+// never-mixed line (api/routes.py's /prices docstring: a vintage is a
+// genuinely different product, mixing two into one series was a past
+// bug) -- one row per actual lot (never collapsed onto one row per
+// date: auction data regularly has more than one lot of the same
+// vintage on the same sale date, and a first version of this function
+// that keyed rows by date alone silently dropped every but the last of
+// those). Each row carries only its own vintage's key, `undefined` for
+// every other selected vintage, so Recharts' `connectNulls` skips the
+// gap instead of drawing a line through zero.
+export function mergeSeriesByDate(series) {
+  const rows = [];
+  for (const { vintage, prices } of series) {
+    for (const p of prices) {
+      rows.push({
+        lot_date: p.lot_date,
+        [`price_${vintage}`]: p.price,
+        [`point_${vintage}`]: p,
+      });
+    }
+  }
+  return rows.sort((a, b) =>
+    a.lot_date < b.lot_date ? -1 : a.lot_date > b.lot_date ? 1 : 0,
+  );
+}
+
+function MultiVintageTooltip({ active = false, payload = [], vintages }) {
+  const { i18n } = useTranslation();
+  if (!active || !payload || !payload.length) {
+    return null;
+  }
+  // A row can carry a point for more than one of the selected vintages
+  // (they can share a sale date) -- list every vintage that actually has
+  // one here, not just whichever line Recharts put first in `payload`.
+  const row = payload[0].payload;
+  return (
+    <div className="chart-tooltip">
+      <p className="chart-tooltip-date">
+        {formatDate(row.lot_date, i18n.language)}
+      </p>
+      {vintages.map((vintage, i) => {
+        const point = row[`point_${vintage}`];
+        if (!point) {
+          return null;
+        }
+        return (
+          <p className="chart-tooltip-value" key={vintage}>
+            <span
+              className="chart-tooltip-swatch"
+              style={{ background: vintageSeriesColor(i) }}
+              aria-hidden="true"
+            />
+            {vintage}:{" "}
+            {point.price.toLocaleString(i18n.language, {
+              maximumFractionDigits: 0,
+            })}{" "}
+            {point.currency}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+// `series`: [{ vintage, prices }], in display order (SearchPanel.jsx
+// sorts ascending by vintage) -- 0 or 1 entries render exactly as the
+// original single-line chart always did (same markup/classes), so that
+// still-overwhelmingly-common case is unchanged in look; 2+ overlay one
+// line per vintage, each its own color + a legend, never merged into
+// one undifferentiated series.
+export default function PriceChart({ series }) {
   const { t, i18n } = useTranslation();
-  const hasData = prices.length > 0;
+  const hasData = series.some((s) => s.prices.length > 0);
   const visible = useRevealOnData(hasData);
 
   if (!hasData) {
     return <p className="empty-note">{t("chart.priceEmpty")}</p>;
   }
 
+  if (series.length <= 1) {
+    const prices = series[0]?.prices ?? [];
+    return (
+      <div className={`chart-card${visible ? " is-visible" : ""}`}>
+        <ResponsiveContainer width="100%" height={380}>
+          <LineChart
+            data={prices}
+            margin={{ top: 8, right: 24, bottom: 0, left: 0 }}
+          >
+            <CartesianGrid vertical={false} stroke="var(--gridline)" />
+            <XAxis
+              dataKey="lot_date"
+              tickFormatter={(value) => formatDate(value, i18n.language)}
+              tick={{ fill: "var(--text-muted)", fontSize: 12 }}
+              axisLine={{ stroke: "var(--baseline)" }}
+              tickLine={false}
+            />
+            <YAxis
+              tick={{ fill: "var(--text-muted)", fontSize: 12 }}
+              axisLine={false}
+              tickLine={false}
+              width={56}
+            />
+            <Tooltip
+              content={<ChartTooltip />}
+              cursor={{ stroke: "var(--baseline)", strokeWidth: 1 }}
+            />
+            <Line
+              type="monotone"
+              dataKey="price"
+              stroke="var(--series-1)"
+              strokeWidth={2}
+              dot={{
+                r: 4,
+                fill: "var(--series-1)",
+                stroke: "var(--surface-1)",
+                strokeWidth: 2,
+              }}
+              activeDot={{
+                r: 5,
+                fill: "var(--series-1)",
+                stroke: "var(--surface-1)",
+                strokeWidth: 2,
+              }}
+              isAnimationActive={false}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    );
+  }
+
+  const vintages = series.map((s) => s.vintage);
+  const data = mergeSeriesByDate(series);
+
   return (
     <div className={`chart-card${visible ? " is-visible" : ""}`}>
+      <div className="price-chart-legend">
+        {vintages.map((vintage, i) => (
+          <span className="price-chart-legend-item" key={vintage}>
+            <span
+              className="price-chart-legend-swatch"
+              style={
+                /** @type {import("react").CSSProperties} */ ({
+                  "--chip-color": vintageSeriesColor(i),
+                })
+              }
+              aria-hidden="true"
+            />
+            {vintage}
+          </span>
+        ))}
+      </div>
       <ResponsiveContainer width="100%" height={380}>
         <LineChart
-          data={prices}
+          data={data}
           margin={{ top: 8, right: 24, bottom: 0, left: 0 }}
         >
           <CartesianGrid vertical={false} stroke="var(--gridline)" />
@@ -116,28 +272,33 @@ export default function PriceChart({ prices }) {
             width={56}
           />
           <Tooltip
-            content={<ChartTooltip />}
+            content={<MultiVintageTooltip vintages={vintages} />}
             cursor={{ stroke: "var(--baseline)", strokeWidth: 1 }}
           />
-          <Line
-            type="monotone"
-            dataKey="price"
-            stroke="var(--series-1)"
-            strokeWidth={2}
-            dot={{
-              r: 4,
-              fill: "var(--series-1)",
-              stroke: "var(--surface-1)",
-              strokeWidth: 2,
-            }}
-            activeDot={{
-              r: 5,
-              fill: "var(--series-1)",
-              stroke: "var(--surface-1)",
-              strokeWidth: 2,
-            }}
-            isAnimationActive={false}
-          />
+          {vintages.map((vintage, i) => (
+            <Line
+              key={vintage}
+              type="monotone"
+              dataKey={`price_${vintage}`}
+              name={String(vintage)}
+              stroke={vintageSeriesColor(i)}
+              strokeWidth={2}
+              dot={{
+                r: 4,
+                fill: vintageSeriesColor(i),
+                stroke: "var(--surface-1)",
+                strokeWidth: 2,
+              }}
+              activeDot={{
+                r: 5,
+                fill: vintageSeriesColor(i),
+                stroke: "var(--surface-1)",
+                strokeWidth: 2,
+              }}
+              connectNulls
+              isAnimationActive={false}
+            />
+          ))}
         </LineChart>
       </ResponsiveContainer>
     </div>

@@ -393,5 +393,72 @@ class TestSearch(unittest.TestCase):
              "lot_count"})
 
 
+# Separate fixture/class, not a case inside TestSearch above: that
+# class's setUp always creates `price_forecasts` (even empty), so it
+# can't reproduce a DB that never ran Stufe 5's build_price_forecasts.py
+# at all -- the real shape of the production gap found during the
+# 2026-12-21 UI pass (deploy/README.md's manual DB copy step uses the
+# plain `data/build_db.py` output, which never writes that table).
+class TestForecastWithoutForecastsTable(unittest.TestCase):
+    def setUp(self):
+        with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
+            self.tmp_path = tmp.name
+        conn = sqlite3.connect(self.tmp_path)
+        conn.executescript("""
+            CREATE TABLE wines (
+                id INTEGER PRIMARY KEY, stable_key TEXT, canonical_name TEXT,
+                producer TEXT, region TEXT);
+            CREATE TABLE providers (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE auctions (
+                id INTEGER PRIMARY KEY, provider_id INTEGER, location TEXT);
+            CREATE TABLE lots (
+                id INTEGER PRIMARY KEY, wine_ref_id INTEGER,
+                auction_id INTEGER, lot_date TEXT, total_price REAL,
+                realised_price REAL, currency TEXT,
+                lot_kind TEXT, vintage_status TEXT, vintage_final INTEGER,
+                price_per_bottle_eur REAL, price_kind TEXT,
+                bottle_size_dl REAL, sold INTEGER);
+            -- deliberately no `price_forecasts` table here.
+            INSERT INTO wines VALUES (1, 'sk-1', 'Château Montrose',
+                'Château Montrose', 'Saint-Estèphe');
+            INSERT INTO providers VALUES (1, 'koppe');
+            INSERT INTO auctions VALUES (1, 1, 'Köln');
+            INSERT INTO lots VALUES
+                (1, 1, 1, '2020-01-01', 100.0, 95.0, 'EUR',
+                 'SINGLE', 'STRUCTURED', 2020, 95.0, NULL, 7.5, 1);
+        """)
+        conn.commit()
+        conn.close()
+        db.DB_PATH = self.tmp_path
+        with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
+            self.auth_tmp_path = tmp.name
+        self.original_auth_db_path = auth_db.AUTH_DB_PATH
+        auth_db.AUTH_DB_PATH = self.auth_tmp_path
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        os.unlink(self.tmp_path)
+        auth_db.AUTH_DB_PATH = self.original_auth_db_path
+        os.unlink(self.auth_tmp_path)
+
+    def test_forecast_without_forecasts_table_is_unavailable_not_503(self):
+        resp = self.client.get("/v1/wines/1/forecast")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["vintage"], 2020)
+        for horizon in ("next", "12m"):
+            self.assertEqual(body["forecasts"][horizon]["flags"],
+                             "UNAVAILABLE")
+            self.assertIsNone(body["forecasts"][horizon]["median"])
+
+    def test_prices_endpoint_unaffected_by_missing_forecasts_table(self):
+        # Sanity check: the try/except in forecast() is scoped to that
+        # one query -- /prices (no price_forecasts dependency at all)
+        # must still work normally against the same DB.
+        resp = self.client.get("/v1/wines/1/prices")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["vintage"], 2020)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,14 @@
   --text-muted: #898781;
   --series-1: #2a78d6;
   --series-1-step-250: #86b6ef;
+  /* Extra vintages overlaid on the same price chart (chips can select
+     more than one) get their own hue instead of reusing --series-1,
+     which stays reserved for the single-vintage case so that view's
+     look doesn't change. Cycled by index -- see vintageSeriesColor() in
+     PriceChart.jsx. */
+  --series-2: #c2762a;
+  --series-3: #5f9e52;
+  --series-4: #9d5fc2;
   --gridline: #e1e0d9;
   --baseline: #c3c2b7;
   --border: rgba(11, 11, 11, 0.1);
@@ -26,6 +34,9 @@
     --text-muted: #898781;
     --series-1: #3987e5;
     --series-1-step-250: #184f95;
+    --series-2: #d48b3f;
+    --series-3: #74b865;
+    --series-4: #b57bd4;
     --gridline: #2c2c2a;
     --baseline: #383835;
     --border: rgba(255, 255, 255, 0.1);
@@ -115,6 +126,38 @@ code {
 }
 
 .app-auth-link:hover {
+  color: var(--text-primary);
+}
+
+/* Logged-out header CTAs -- unlike the logged-in links above (profile,
+   logout, admin nav), these are the only way a first-time visitor
+   finds login/register at all, so they get real button chrome instead
+   of blending in as plain text (visually missed on the live site --
+   see the 2026-12-21 UI pass). */
+.app-auth-link--primary,
+.app-auth-link--outline {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.app-auth-link--primary {
+  color: var(--surface-1);
+  background: var(--series-1);
+}
+
+.app-auth-link--primary:hover {
+  color: var(--surface-1);
+  opacity: 0.9;
+}
+
+.app-auth-link--outline {
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+
+.app-auth-link--outline:hover {
+  border-color: var(--series-1);
   color: var(--text-primary);
 }
 
@@ -344,8 +387,9 @@ code {
 
 .vintage-picker {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
   margin: 0 0 16px;
 }
 
@@ -355,23 +399,72 @@ code {
   color: var(--text-secondary);
 }
 
-.vintage-picker-select {
-  font: inherit;
-  font-size: 14px;
-  color: var(--text-primary);
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 10px;
-  outline: none;
-  transition:
-    box-shadow 180ms ease,
-    border-color 180ms ease;
+.vintage-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  /* A wine with a long auction history can have 100+ vintages (e.g. Mouton
+     Rothschild): cap the wall of chips to roughly three rows instead of
+     pushing the chart far below the fold, and let it scroll internally. */
+  max-height: 124px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
-.vintage-picker-select:focus {
-  border-color: var(--series-1);
-  box-shadow: 0 0 0 4px var(--focus-ring);
+.vintage-chip {
+  appearance: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    color 150ms ease,
+    background 150ms ease;
+}
+
+.vintage-chip:hover {
+  color: var(--text-primary);
+}
+
+.vintage-chip[aria-pressed="true"] {
+  color: var(--surface-1);
+  background: var(--chip-color, var(--series-1));
+  border-color: var(--chip-color, var(--series-1));
+}
+
+.vintage-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.price-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 0 8px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.price-chart-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.price-chart-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--chip-color, var(--series-1));
 }
 
 .chart-card {
@@ -450,6 +543,53 @@ code {
   font-size: 12px;
   margin: 8px 8px 4px;
   text-align: center;
+}
+
+.forecast-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.forecast-toggle-switch {
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+
+.forecast-toggle-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface-1);
+  transition: transform 150ms ease;
+}
+
+.forecast-toggle-switch:checked {
+  background: var(--series-1);
+}
+
+.forecast-toggle-switch:checked::before {
+  transform: translateX(14px);
+}
+
+.forecast-toggle-switch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* ------------------------------------------------------------------ */
