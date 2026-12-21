@@ -107,5 +107,28 @@ class TestRepeatedVintageSeparator(unittest.TestCase):
         self.assertFalse(m.has_repeated_vintage_separator(None))
 
 
+class TestMultiItemBreakdown(unittest.TestCase):
+    def test_single_count_not_flagged(self):
+        # One "1x"/"6x" mention is just that lot's own bottle count, not
+        # evidence of several bundled sub-items.
+        self.assertFalse(m.has_multi_item_breakdown("6x 75cl"))
+
+    def test_repeated_vintage_breakdown_flagged(self):
+        # Confirmed real case: a single raw record enumerating several
+        # vintages of the same cuvee under one hammer price.
+        self.assertTrue(m.has_multi_item_breakdown(
+            "Pinot Noir Les Margiles: 1x 2016, 1x 2017"))
+
+    def test_repeated_cuvee_breakdown_flagged(self):
+        # Confirmed real case: several different cuvees of the same
+        # producer concatenated into one raw record.
+        self.assertTrue(m.has_multi_item_breakdown(
+            "Pinot Noir, 2019. 1x Les Rissieux, 1x Les Margiles,"
+            " 1x Les Chypres, 1x Les Virgas, 1x La Rochette."))
+
+    def test_none_text(self):
+        self.assertFalse(m.has_multi_item_breakdown(None))
+
+
 if __name__ == "__main__":
     unittest.main()

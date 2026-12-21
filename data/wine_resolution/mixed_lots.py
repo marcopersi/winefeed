@@ -30,6 +30,21 @@ def has_repeated_vintage_separator(text):
     return len(_VINTAGE_SEPARATOR.findall(text or "")) >= 2
 
 
+# A "1x <something>" enumeration marker repeated two or more times means
+# several distinct sub-items (different vintages or different cuvées) were
+# concatenated into one raw record -- confirmed real case: "Pinot Noir Les
+# Margiles: 1x 2016, 1x 2017" (two vintages, one hammer price) and "Pinot
+# Noir, 2019. 1x Les Rissieux, 1x Les Margiles, 1x Les Chypres, 1x Les
+# Virgas, 1x La Rochette" (five different cuvées, one hammer price). A
+# single occurrence is just that lot's own bottle count ("6x 75cl") and
+# must not be flagged.
+_ITEM_ENUMERATION = re.compile(r"\b\d+\s*x\b", re.IGNORECASE)
+
+
+def has_multi_item_breakdown(text):
+    return len(_ITEM_ENUMERATION.findall(text or "")) >= 2
+
+
 def lot_text(wine, description):
     return " ".join(x for x in (wine or "", description or "") if x)
 
