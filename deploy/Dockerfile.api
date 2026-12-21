@@ -17,4 +17,12 @@ COPY docs/ /docs/
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --forwarded-allow-ips is pinned to web's own address (docker-compose.yml's
+# `internal` network), not '*' or the whole subnet -- that's the only
+# container allowed to set X-Forwarded-For/X-Forwarded-Proto for
+# auth.py's client_ip(). web (deploy/Caddyfile) is in turn the only
+# thing that writes that header, from CF-Connecting-IP it trusts solely
+# from cloudflared's own pinned address -- an arbitrary client-supplied
+# header is never trusted at either hop.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", \
+     "--proxy-headers", "--forwarded-allow-ips=172.28.0.11"]

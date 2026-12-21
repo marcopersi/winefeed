@@ -1,0 +1,9 @@
+# Local SQLite databases and their WAL/SHM/journal sidecar files never
+# belong in an image layer -- api/app_auth.sqlite in particular can
+# carry password hashes, sessions and TOTP secrets from local dev/test,
+# and would otherwise be baked into a build layer even though the /data
+# volume mount (docker-compose.yml) overwrites it at runtime -- a
+# `docker save`/layer export would still expose the baked-in copy.
+# Runtime data always comes from that volume mount, never from the
+# build context.
+**/*.sqlite*

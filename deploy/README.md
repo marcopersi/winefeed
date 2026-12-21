@@ -48,6 +48,15 @@ docker compose up -d --build
 left the server on a detached `HEAD` -- skip it if you're already on
 `master`. The `api`/`web` images rebuild; `cloudflared` doesn't need to.
 
+**One-time exception:** the first redeploy after the `internal` network
+gained a fixed subnet/static IPs (client-IP-forwarding trust between
+`cloudflared` -> `web` -> `api`, see deploy/Caddyfile and
+deploy/Dockerfile.api) needs `docker compose down` once before `up -d
+--build` -- Compose won't change an already-running network's subnet
+in place. Pick a different `internal.ipam.config` subnet in
+docker-compose.yml first if `172.28.0.0/24` happens to collide with
+another Docker network already on that host.
+
 ## Updating the price DB (existing Samsung-disk workflow, AGENTS.md)
 
 After the usual `rsync` back to the Samsung disk, also copy the fresh
