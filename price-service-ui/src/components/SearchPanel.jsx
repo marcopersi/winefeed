@@ -385,6 +385,17 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
     if (next === activeVintages) {
       return;
     }
+    // Never let the chips go to zero: `forecastVintage`/`forecastSkipped
+    // ForMultipleVintages` (the forecast effect's real deps) both land on
+    // the same value whether `selectedVintages` is `[]` the first time or
+    // `[]` again now, so the effect wouldn't rerun and `forecastLoading`
+    // (set true below) would never be cleared -- review finding, a forecast
+    // stuck on "loading" forever. Deselecting the only active chip is a
+    // no-op instead: there must always be exactly one implicit or explicit
+    // vintage showing.
+    if (next.length === 0) {
+      return;
+    }
     // Cleared here, not in an effect: otherwise the old series (or a
     // stale error) stays on screen -- looking current -- for as long as
     // the new selection's request is in flight (review finding, carried
@@ -496,7 +507,9 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
                       aria-pressed={active}
                       style={
                         active
-                          ? { "--chip-color": vintageSeriesColor(colorIndex) }
+                          ? /** @type {import("react").CSSProperties} */ ({
+                              "--chip-color": vintageSeriesColor(colorIndex),
+                            })
                           : undefined
                       }
                       onClick={() => toggleVintage(v.vintage)}

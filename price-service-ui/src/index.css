@@ -403,6 +403,12 @@ code {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  /* A wine with a long auction history can have 100+ vintages (e.g. Mouton
+     Rothschild): cap the wall of chips to roughly three rows instead of
+     pushing the chart far below the fold, and let it scroll internally. */
+  max-height: 124px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .vintage-chip {

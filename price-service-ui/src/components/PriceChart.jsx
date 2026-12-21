@@ -126,7 +126,7 @@ export function mergeSeriesByDate(series) {
   );
 }
 
-function MultiVintageTooltip({ active, payload, vintages }) {
+function MultiVintageTooltip({ active = false, payload = [], vintages }) {
   const { i18n } = useTranslation();
   if (!active || !payload || !payload.length) {
     return null;
@@ -241,7 +241,11 @@ export default function PriceChart({ series }) {
           <span className="price-chart-legend-item" key={vintage}>
             <span
               className="price-chart-legend-swatch"
-              style={{ "--chip-color": vintageSeriesColor(i) }}
+              style={
+                /** @type {import("react").CSSProperties} */ ({
+                  "--chip-color": vintageSeriesColor(i),
+                })
+              }
               aria-hidden="true"
             />
             {vintage}

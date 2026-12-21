@@ -342,6 +342,70 @@ describe("SearchPanel vintage picker", () => {
     });
   });
 
+  it("deselecting the only active chip (clicking the default again) is a no-op, not a stuck forecast (review finding)", async () => {
+    axios.get.mockImplementation((url, config) => {
+      if (url === "/v1/wines/1/vintages") {
+        return Promise.resolve({
+          data: {
+            vintages: [
+              { vintage: 2015, lot_count: 5 },
+              { vintage: 2010, lot_count: 2 },
+            ],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/prices") {
+        const vintage = config.params.vintage ?? 2015;
+        return Promise.resolve({
+          data: {
+            vintage,
+            prices: [
+              { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
+            ],
+          },
+        });
+      }
+      if (url === "/v1/wines/1/forecast") {
+        return Promise.resolve({
+          data: {
+            forecasts: {
+              "12m": { flags: null, median: 120 },
+              next: { flags: "INSUFFICIENT_DATA", median: null },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={WINE_A} onSelectWine={() => {}} />);
+    const chip2015 = await screen.findByRole("button", { name: "2015 (5)" });
+    await waitFor(() =>
+      expect(chip2015).toHaveAttribute("aria-pressed", "true"),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector(".chart-card.forecast-chart"),
+      ).toBeInTheDocument(),
+    );
+
+    // Clicking the only active chip -- which is only implicitly active via
+    // the backend-resolved default, with no explicit pick yet -- would, in
+    // a version that let `selectedVintages`/`activeVintages` go to `[]`,
+    // leave `forecastLoading` stuck `true` forever: `forecastVintage` is
+    // `null` both before and after (0 or >1 explicit picks both map to
+    // `null`), so the forecast effect's deps never change and never clear
+    // it. Must be a no-op instead.
+    fireEvent.click(chip2015);
+
+    expect(chip2015).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() =>
+      expect(
+        document.querySelector(".chart-card.forecast-chart"),
+      ).toBeInTheDocument(),
+    );
+  });
+
   it("overlays more than one vintage's own line when multiple chips are clicked", async () => {
     axios.get.mockImplementation((url, config) => {
       if (url === "/v1/wines/1/vintages") {
