@@ -110,6 +110,19 @@
   der jeweilige Worktree kein eigenes `.husky/_` hat). Verifiziert per
   Test-Checkout + `git worktree add`.
 
+## Stats-Teaser (GET /v1/stats)
+
+- Precompute wie Stufe 5 (price_forecasts): `data/build_stats.py` füllt
+  `stats_summary` (ein Singleton-Row: wine_count, price_record_count,
+  earliest/latest priceable lot_date) -- läuft in CI als Schritt NACH
+  dem Forecast-Build in `process.yml`. Grund: COUNT(*)/MIN/MAX über die
+  ~1.48M PRICEABLE-Lots dauert auf der lokalen Kopie 2-3.5s warm,
+  20-27s kalt -- zu langsam für eine Pre-Login-Hero-Seite auf dem
+  2-vCPU-Server. `api/db.py`'s `get_stats()` hat einen Live-Fallback
+  (per DB-Datei-Identität gecacht) für den Fall, dass `stats_summary`
+  auf einer DB noch fehlt (z.B. direkt nach dem Feature-Rollout, vor dem
+  nächsten monatlichen Rebuild).
+
 ## Preis-Prognose (Stufe 0-5, docs/price-prediction-plan.md)
 
 - Stufe 0-4 (Datengrundlage, Baselines, local_level/Kalman, Kalibrierung)

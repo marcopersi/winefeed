@@ -18,6 +18,7 @@ from schemas import (
     PriceObservation,
     PricesResponse,
     SearchResponse,
+    StatsResponse,
     TopWinesResponse,
     VintageEntry,
     VintagesResponse,
@@ -120,6 +121,17 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
     except Exception:  # pylint: disable=broad-except
         pass
     return SearchResponse(results=results)
+
+
+@router.get("/stats", response_model=StatsResponse)
+def stats():
+    """Headline numbers for a pre-login hero-page teaser: total wines,
+    total priceable price records (same ``PRICEABLE`` definition as
+    every other endpoint -- a lot without a usable price isn't a "price
+    record"), and the earliest/latest date among them. See db.get_stats
+    for the precomputed-vs-live-fallback split and its caching."""
+    data = db.with_conn(db.get_stats)
+    return StatsResponse(**data)
 
 
 @router.get("/wines/top", response_model=TopWinesResponse)

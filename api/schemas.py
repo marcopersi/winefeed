@@ -92,6 +92,18 @@ class PriceObservation(BaseModel):
     location: str | None
 
 
+class StatsResponse(BaseModel):
+    """GET /v1/stats -- a handful of headline numbers for a pre-login
+    marketing teaser (hero page chips), not a dashboard. Contract fixed
+    with the frontend ahead of time; see api/db.py's get_stats() for how
+    these are computed/cached and data/build_stats.py for the precompute
+    step that normally fills them."""
+    wine_count: int
+    price_record_count: int
+    earliest_price_date: str | None
+    latest_price_date: str | None
+
+
 class PricesResponse(BaseModel):
     """Interim shape, not yet the fix for the exposure docs/data-api-
     security-plan.md's D1/Stufe 4 flags: this is the raw, unaggregated
