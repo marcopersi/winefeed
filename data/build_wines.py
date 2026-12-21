@@ -16,14 +16,16 @@ from wine_resolution import NORMALIZER_VERSION, RESOLVER_VERSION
 from wine_resolution.normalize import normalize, is_valid_name
 from wine_resolution.vintage import resolve_vintage
 from wine_resolution.mixed_lots import classify_group, \
-    has_repeated_vintage_separator, lot_text, matches_keyword, \
-    KIND_SINGLE, KIND_MIXED, KIND_UNKNOWN
+    has_repeated_vintage_separator, has_multi_item_breakdown, lot_text, \
+    matches_keyword, KIND_SINGLE, KIND_MIXED, KIND_UNKNOWN
 from wine_resolution.resolver import resolve_group, stable_key, \
     STATUS_RESOLVED, STATUS_AMBIGUOUS
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 OVERRIDES_PATH = os.path.join(SCRIPT_DIR, "reference",
                               "wine_alias_overrides.csv")
+PRODUCER_OVERRIDES_PATH = os.path.join(SCRIPT_DIR, "reference",
+                                       "producer_alias_overrides.csv")
 
 BATCH = 10000
 
@@ -33,10 +35,27 @@ def load_overrides():
         return list(csv.DictReader(fh))
 
 
+def load_producer_overrides():
+    """Curated EXACT producer-string aliases, kept out of
+    ``ProducerMatcher``/``producers.csv`` on purpose (see
+    ``_match_producer_and_wine``'s docstring): an alias registered there
+    also joins the module's token-coverage index, so a short/common-word
+    alias (confirmed real case: "Jacques Tatasciore" -- "Jacques" alone
+    collides with Jacques Prieur, Jacques Selosse, Jacquesson, Jean
+    Jacques Confuron, ... at exactly the 0.5 coverage threshold) would
+    silently reattribute unrelated producers' wines. This table is only
+    ever compared against the *whole* producer string, never used for
+    substring/token extraction, so it carries no such risk."""
+    with open(PRODUCER_OVERRIDES_PATH, encoding="utf-8") as fh:
+        return {normalize(row["alias_raw"]): row["canonical_name"]
+                for row in csv.DictReader(fh)}
+
+
 def run(conn):
     _set_source_lot_key(conn)
     _separate_vintage(conn)
     _strip_bottle_format_from_wine(conn)
+    _clean_wine_text(conn)
     _classify_lots(conn)
     _parse_bottle_formats(conn)
     _assume_default_bottle_size(conn)
@@ -161,6 +180,32 @@ def _strip_bottle_format_from_wine(conn):
             wine_updates.append((stripped, lot_id))
     conn.executemany(
         "UPDATE lots SET wine=? WHERE id=?", wine_updates)
+
+
+def _clean_wine_text(conn):
+    """Strip catalog-photo pointers and condition/label-damage remarks out
+    of ``lots.wine`` into ``condition_text`` (see
+    ``wine_resolution.condition``) so they never pollute ``alias_key``
+    (confirmed real case: "Pinot Noir Les Margiles" vs. "Pinot Noir Les
+    Margiles (FOTO: Katalog)" vs. "... Les Margiles, 2011. 2glv." --
+    three separate ``wines`` rows for the same real wine before this fix).
+
+    Runs BEFORE ``_classify_lots`` for the same reason as
+    ``_strip_bottle_format_from_wine``: the multi-lot group classification
+    there groups by ``wine_key = normalize(wine)``, which must already be
+    noise-free. Only ever touches ``condition_text`` when it is still
+    NULL, so a loader's own, already-structured condition value is never
+    overwritten."""
+    from wine_resolution.condition import strip_condition_notes
+    updates = []
+    for lot_id, wine, condition_text in conn.execute(
+            "SELECT id, wine, condition_text FROM lots WHERE wine IS NOT NULL"):
+        cleaned, note = strip_condition_notes(wine)
+        if cleaned != wine:
+            new_condition = condition_text if condition_text else note
+            updates.append((cleaned, new_condition, lot_id))
+    conn.executemany(
+        "UPDATE lots SET wine=?, condition_text=? WHERE id=?", updates)
 
 
 def _parse_bottle_formats(conn):
@@ -364,6 +409,19 @@ def _classify_lots(conn):
         has_repeated_vintage_separator, "repeated-vintage-separator",
         "repeated-vintage-separator")
 
+    # Same idea, different marker: a "1x <item>" enumeration repeated two
+    # or more times within one raw record concatenates several distinct
+    # sub-lots (different vintages or different cuvees) under one hammer
+    # price (confirmed real case: "Pinot Noir Les Margiles: 1x 2016, 1x
+    # 2017" and "... 1x Les Rissieux, 1x Les Margiles, 1x Les Chypres, ...").
+    # Must run BEFORE producer/wine reference matching ever gets a chance
+    # to canonicalize this text against a single real cuvee -- see
+    # wine_resolution.condition's module docstring.
+    _apply_text_rule(
+        conn, "wine LIKE '%x%' OR description LIKE '%x%'",
+        has_multi_item_breakdown, "multi-item-breakdown",
+        "multi-item-breakdown")
+
     # multi-lot groups need per-group classification
     multi = [r[0] for r in conn.execute(
         "SELECT source_lot_key FROM lots WHERE lot_kind IS NULL"
@@ -423,7 +481,7 @@ _JUNK_PRODUCER_CODES = {
 }
 
 
-def _match_producer_and_wine(matcher, wine, producer):
+def _match_producer_and_wine(matcher, wine, producer, producer_overrides):
     """Apply §4.2/§4.3 to one (wine, producer) pair, return the resolved pair."""
     if producer and normalize(producer) in _JUNK_PRODUCER_CODES:
         producer = None
@@ -434,13 +492,20 @@ def _match_producer_and_wine(matcher, wine, producer):
         if matched:
             producer = matched
     else:
-        # The source producer may be a raw variant ("Ch. Margaux") that
-        # isn't the key match_wine's producer_wines index is built on (the
-        # canonical name) — canonicalize it first, or §4.3 below silently
-        # finds no wines and skips the fuzzy match.
-        canonical = matcher.canonical_producer(producer)
-        if canonical:
-            producer = canonical
+        # A curated exact override (see load_producer_overrides) outranks
+        # ProducerMatcher -- it exists specifically for raw producer
+        # strings that must NOT be added to producers.csv itself.
+        override = producer_overrides.get(normalize(producer))
+        if override:
+            producer = override
+        else:
+            # The source producer may be a raw variant ("Ch. Margaux")
+            # that isn't the key match_wine's producer_wines index is
+            # built on (the canonical name) — canonicalize it first, or
+            # §4.3 below silently finds no wines and skips the fuzzy match.
+            canonical = matcher.canonical_producer(producer)
+            if canonical:
+                producer = canonical
     if producer:
         # §4.3: if the producer is known, normalize the wine name against
         # its reference list (fuzzy).
@@ -453,6 +518,7 @@ def _match_producer_and_wine(matcher, wine, producer):
 def _build_observations(conn):
     from wine_resolution.producer_match import ProducerMatcher
     matcher = ProducerMatcher()
+    producer_overrides = load_producer_overrides()
     observations = []
     lot_updates = []
     cache = {}
@@ -468,7 +534,8 @@ def _build_observations(conn):
             continue
         ckey = (wine, producer)
         if ckey not in cache:
-            cache[ckey] = _match_producer_and_wine(matcher, wine, producer)
+            cache[ckey] = _match_producer_and_wine(
+                matcher, wine, producer, producer_overrides)
         wine, producer = cache[ckey]
         # Persist the matched values: _backfill_wine_ref (and any other
         # consumer) reads lots.wine/lots.producer directly, so they must

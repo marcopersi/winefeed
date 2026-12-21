@@ -1,4 +1,5 @@
 """Tests for the producer + wine reference-list matching (§4.2/4.3)."""
+# pylint: disable=protected-access
 import os
 import sys
 import unittest
@@ -48,21 +49,46 @@ class TestMatchProducerAndWine(unittest.TestCase):
         import build_wines
         cls.build_wines = build_wines
         cls.matcher = ProducerMatcher()
+        cls.producer_overrides = build_wines.load_producer_overrides()
 
     def test_vdt_code_rejected_falls_back_to_name_extraction(self):
-        wine, producer = self.build_wines._match_producer_and_wine(
-            self.matcher, "Weingut Bernhard Huber Spätburgunder", "VdT")
+        _, producer = self.build_wines._match_producer_and_wine(
+            self.matcher, "Weingut Bernhard Huber Spätburgunder", "VdT",
+            self.producer_overrides)
         self.assertEqual(producer, "Weingut Bernhard Huber")
 
     def test_junk_parse_artifact_rejected(self):
-        wine, producer = self.build_wines._match_producer_and_wine(
-            self.matcher, "Unbekannter Wein 1990", "0")
+        _, producer = self.build_wines._match_producer_and_wine(
+            self.matcher, "Unbekannter Wein 1990", "0",
+            self.producer_overrides)
         self.assertIsNone(producer)
 
     def test_real_producer_is_not_rejected(self):
-        wine, producer = self.build_wines._match_producer_and_wine(
-            self.matcher, "Meursault Les Perrières", "Coche-Dury")
+        _, producer = self.build_wines._match_producer_and_wine(
+            self.matcher, "Meursault Les Perrières", "Coche-Dury",
+            self.producer_overrides)
         self.assertEqual(producer, "Coche-Dury")
+
+    def test_exact_producer_override_applies(self):
+        """Jacques Tatasciore is Domaine de la Rochette's own winemaker,
+        used as the raw producer value by wermuth-sa/weinboerse -- curated
+        in producer_alias_overrides.csv rather than producers.csv (see
+        load_producer_overrides' docstring: "Jacques" alone collides with
+        several unrelated, real producers via ProducerMatcher's fuzzy
+        coverage match)."""
+        _, producer = self.build_wines._match_producer_and_wine(
+            self.matcher, "Pinot Noir Les Margiles", "Jacques Tatasciore",
+            self.producer_overrides)
+        self.assertEqual(producer, "Domaine de la Rochette")
+
+    def test_exact_producer_override_does_not_leak_into_fuzzy_match(self):
+        """The bare token "Jacques" must not match the curated override by
+        itself -- confirmed real collision risk (Jacques Prieur, Jacques
+        Selosse, Jacquesson, Jean Jacques Confuron, ... all contain it)."""
+        _, producer = self.build_wines._match_producer_and_wine(
+            self.matcher, "Beaune Greves", "Jacques Prieur",
+            self.producer_overrides)
+        self.assertEqual(producer, "Jacques Prieur")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,78 @@
+"""Condition-note / catalog-reference removal from wine-name text.
+
+Some providers bury a bottle-condition remark or a bare catalog-photo
+pointer inside the wine-name field itself instead of a dedicated column.
+Left in, "Pinot Noir Les Margiles" and "Pinot Noir Les Margiles (FOTO:
+Katalog)" fragment into two different ``wines`` rows for the same real
+wine. This module extracts that noise before ``alias_key`` is computed.
+
+Anchored on an explicit condition-vocabulary allow-list (German/French
+label- and capsule-damage terms, confirmed real cases) -- never on a bare
+``\\d+x`` pattern, which also appears in legitimate quantity-breakdown text
+("1x 2016, 1x 2017") that is not a condition remark at all (see
+``mixed_lots.has_multi_item_breakdown`` for that case).
+
+A catalog-photo pointer ("(FOTO: Katalog)") carries no information about
+the wine and is dropped outright. A genuine condition remark (label/
+capsule state) is real information and is preserved in ``condition_text``
+rather than discarded, same treatment as a provider's own dedicated
+condition column.
+"""
+import re
+
+_FOTO = re.compile(r"\(\s*foto\s*:?[^)]*\)", re.IGNORECASE)
+
+# Condition/label-damage vocabulary, confirmed real (steinfels/weinboerse):
+# label state (Etikett*), capsule state (Kapsel*), seepage (Ausfluss),
+# crusted/stained/torn/damaged capsule or label, a signed vintage label,
+# and the houses' own short codes ("glv", "glz", "lstl") -- the codes are
+# frequently glued directly to a leading bottle count ("1glv", "2glv")
+# with no space, so the digits are matched as part of the same token
+# rather than required to be a separate word.
+_CONDITION_WORD = (
+    r"etikett\w*|kapsel\w*|ausfluss\w*|verkrustet\w*|befleckt\w*|"
+    r"gesch[üu]rft\w*|gerissen\w*|besch[äa]digt\w*|angerissen\w*|"
+    r"signierte?|jahrgangsetikette\w*"
+)
+_CONDITION_KEYWORD = re.compile(
+    rf"\b(?:\d*(?:glv|glz|lstl)|{_CONDITION_WORD})\b", re.IGNORECASE)
+
+# A separator (";", ",", ".") or a leading quantity marker ("1x ")
+# immediately preceding the condition text belongs to it, not to the wine
+# name -- backed up over here so it is removed together with the note
+# rather than left dangling.
+_TRAILING_SEPARATOR = re.compile(r"(?:[;,.]\s*)?(?:\d+\s*x\s*)?\Z")
+
+_LEAD_PUNCT = re.compile(r"^[\s.,;:]+")
+_TRAIL_PUNCT = re.compile(r"[\s.,;:]+$")
+_WS = re.compile(r"\s+")
+
+
+def _tidy_punctuation(name):
+    name = _LEAD_PUNCT.sub("", name)
+    name = _TRAIL_PUNCT.sub("", name)
+    return _WS.sub(" ", name).strip()
+
+
+def strip_condition_notes(name):
+    """Remove a FOTO/catalog pointer and a condition remark from ``name``.
+
+    Returns ``(cleaned_name, condition_note)``; ``condition_note`` is
+    ``None`` when nothing was extracted (a FOTO pointer alone yields a
+    cleaned name but no note -- it carries no information worth keeping).
+    """
+    if not name:
+        return name, None
+    cleaned = _FOTO.sub(" ", name)
+
+    note = None
+    m = _CONDITION_KEYWORD.search(cleaned)
+    if m:
+        head = cleaned[:m.start()]
+        back = _TRAILING_SEPARATOR.search(head)
+        start = back.start() if back else m.start()
+        note = cleaned[start:].strip(" \t;,.") or None
+        cleaned = cleaned[:start]
+
+    cleaned = _tidy_punctuation(cleaned)
+    return cleaned, note

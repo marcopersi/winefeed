@@ -145,11 +145,33 @@ def resolve_vintage(raw_name, structured_vintage=None, auction_year=None):
                 "evidence": f"structured={structured_vintage} extracted={extracted}",
                 "cleaned_name": name,
             }
-        # Structured wins; the year is already a separate attribute.
+        # Structured wins as the source of truth for `final` -- but the
+        # literal year token must still come out of the name, same as the
+        # EXTRACTED case below, or it survives into alias_key next to a
+        # wine that is otherwise identical (confirmed real case: a loader
+        # that fills a structured vintage column from the SAME text that
+        # also carries the year as a trailing/glued token, e.g. "Camille
+        # Giroud Chambertin 2015" -- previously left wholly uncleaned,
+        # fragmenting one real wine into one row per vintage,
+        # project-wide).
+        if extracted is not None:
+            cleaned = _remove_token(name, extracted)
+        elif (len(distinct_years) == 1
+              and next(iter(distinct_years)) == structured_vintage
+              and not _is_negative_context(name)):
+            # No accepted-position regex matched (e.g. the year is
+            # followed by trailing junk the position rules don't allow,
+            # "..., 2015." or "..., 2011. 2glv."), but it is the only year
+            # anywhere in the text and it agrees with the structured
+            # value -- unambiguously the lot's own vintage, so remove it
+            # the same way.
+            cleaned = _remove_token(name, structured_vintage)
+        else:
+            cleaned = name
         return {
             "status": STATUS_STRUCTURED, "final": structured_vintage,
             "extracted": None, "rule_id": "structured",
-            "evidence": str(structured_vintage), "cleaned_name": name,
+            "evidence": str(structured_vintage), "cleaned_name": cleaned,
         }
 
     # No structured vintage: rely on extraction only.
