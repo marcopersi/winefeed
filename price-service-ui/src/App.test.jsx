@@ -23,7 +23,7 @@ describe("App", () => {
 
   it("renders title and search input", () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/search"]}>
         <App />
       </MemoryRouter>,
     );
@@ -33,6 +33,19 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders the marketing hero at / instead of the search tabs", () => {
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByText(/historical fine wine auction prices/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^wine price search$/i)).not.toBeInTheDocument();
+  });
+
   describe("language switching", () => {
     afterEach(() => {
       i18n.changeLanguage("en");
@@ -40,7 +53,7 @@ describe("App", () => {
 
     it("re-renders every translated string when the flag is clicked, with no reload", () => {
       render(
-        <MemoryRouter>
+        <MemoryRouter initialEntries={["/search"]}>
           <App />
         </MemoryRouter>,
       );

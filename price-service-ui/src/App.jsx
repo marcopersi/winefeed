@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Link,
   Navigate,
   Route,
   Routes,
@@ -19,6 +20,7 @@ import AdminCatalogScanDetail from "./pages/AdminCatalogScanDetail.jsx";
 import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AdminSearchLog from "./pages/AdminSearchLog.jsx";
 import AdminUsers from "./pages/AdminUsers.jsx";
+import Hero from "./pages/Hero.jsx";
 import Login from "./pages/Login.jsx";
 import Profile from "./pages/Profile.jsx";
 import Register from "./pages/Register.jsx";
@@ -73,6 +75,11 @@ function AppShell() {
       "/admin/catalog-scans",
     ].includes(location.pathname) ||
     location.pathname.startsWith("/admin/catalog-scans/");
+  // "/" is the marketing landing page (Hero), not a wine-browsing view
+  // either -- same reasoning as isAccountRoute above, it gets no tab bar.
+  // It also supplies its own, larger headline (Hero.jsx's h2), so the
+  // generic app-title h1 would just be duplicate text above it.
+  const isHeroRoute = location.pathname === "/";
 
   function openWineFromLeaderboard(wine) {
     setSelectedWine(wine);
@@ -83,8 +90,15 @@ function AppShell() {
     <div className="app-shell">
       <header className="app-header">
         <div className="app-brand">
-          <p className="app-eyebrow">FineWinePrice</p>
-          <h1 className="app-title">{t("app.title")}</h1>
+          <Link
+            to="/"
+            className={
+              isHeroRoute ? "app-eyebrow app-eyebrow--hero" : "app-eyebrow"
+            }
+          >
+            FineWinePrice
+          </Link>
+          {!isHeroRoute && <h1 className="app-title">{t("app.title")}</h1>}
         </div>
         <div className="app-header-controls">
           <LanguageSwitcher />
@@ -92,7 +106,7 @@ function AppShell() {
         </div>
       </header>
 
-      {!isAccountRoute && (
+      {!isAccountRoute && !isHeroRoute && (
         <Tabs
           tabs={TABS}
           activeId={activeTab}
@@ -101,7 +115,7 @@ function AppShell() {
       )}
 
       <Routes>
-        <Route path="/" element={<Navigate to="/search" replace />} />
+        <Route path="/" element={<Hero />} />
         <Route
           path="/search"
           element={
