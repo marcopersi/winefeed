@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
 import auth_db
 from admin import router as admin_router
@@ -17,6 +18,30 @@ from auth import router as auth_router
 from catalog_scan import router as catalog_scan_router
 from mfa import router as mfa_router
 from routes import router
+
+# Generous headroom over catalog_scan.MAX_FILE_BYTES (25 MiB, the
+# largest legitimate body on any route today) for multipart boundaries/
+# field overhead -- every other route's real body is KB-sized, so this
+# cap is a backstop, not a tuning knob per endpoint.
+#
+# Needed because FastAPI resolves an UploadFile/Form parameter (see
+# catalog_scan.py's upload-file endpoint) by parsing/spooling the FULL
+# multipart body as part of binding the path operation's own arguments,
+# which happens BEFORE any dependency -- including require_admin --
+# runs. Without a cap enforced OUTSIDE routing/dependency resolution,
+# an UNAUTHENTICATED client could force an arbitrarily large body to be
+# parsed/spooled to disk before ever getting a 401, admin-only or not
+# (confirmed in test_main_middleware.py: disabling this middleware
+# turns an oversized, cookie-less upload-file POST into a 400 from
+# FastAPI's own multipart parser, never the 401 require_admin would
+# give -- proof the body is read before auth runs, not after).
+#
+# RequestBodyLimitMiddleware is Starlette's own (not a FastAPI
+# constructor kwarg yet, hence add_middleware rather than
+# FastAPI(max_body_size=...)) -- checks Content-Length up front AND
+# counts bytes as they actually arrive, catching a chunked-encoding
+# request with no Content-Length at all.
+MAX_REQUEST_BODY_BYTES = 30 * 1024 * 1024
 
 
 @asynccontextmanager
@@ -78,6 +103,20 @@ CORS_ORIGINS = [
 # one registrable domain, or a same-origin reverse-proxy path), not
 # "any two arbitrary domains" -- a genuinely cross-site deployment would
 # need SameSite=None (plus Secure) instead, not attempted here.
+# Registered BEFORE CORSMiddleware so CORSMiddleware ends up OUTERMOST
+# (app.add_middleware always wraps around what's already there -- the
+# LAST one registered is outermost). This still runs ahead of routing/
+# dependency resolution either way, but CORS being outermost means its
+# `send` wrapper is the one that ultimately emits the response, so an
+# early 413 from this middleware still gets an
+# Access-Control-Allow-Origin header attached on its way out -- with
+# the order reversed, a cross-origin oversized-upload rejection would
+# be invisible to the caller's JS (no CORS headers on a response two
+# layers further in than CORSMiddleware), misreported by the frontend
+# as a timeout/network error rather than the clean 413 it actually is.
+app.add_middleware(
+    RequestBodyLimitMiddleware, max_body_size=MAX_REQUEST_BODY_BYTES)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,

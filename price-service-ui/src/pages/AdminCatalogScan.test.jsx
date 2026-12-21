@@ -168,6 +168,10 @@ describe("AdminCatalogScan", () => {
     expect(body.get("premium_rate")).toBe("0.15");
     expect(body.get("file")).toBe(file);
     expect(config.headers?.["Content-Type"]).toBeUndefined();
+    // CSRF defense: a custom header forces a browser preflight for a
+    // request whose Content-Type (multipart/form-data) can't be
+    // changed to do that job itself -- see api.js's own comment.
+    expect(config.headers?.["X-Requested-With"]).toBe("XMLHttpRequest");
   });
 
   it("sends the CSV upload as a raw text/csv body with query params", async () => {

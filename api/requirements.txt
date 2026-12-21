@@ -1,4 +1,5 @@
 fastapi>=0.143
+starlette>=1.8
 uvicorn>=0.54
 httpx>=0.1
 pydantic>=2

@@ -23,6 +23,7 @@ matches anything, then ~20ms/lot of matching) -- callers (eventually
 the admin frontend) must expect a long-running request, not a
 sub-second response, and show a spinner rather than a short timeout."""
 import json
+import math
 import uuid
 from datetime import date
 
@@ -134,6 +135,16 @@ def _parse_csv_row(row, row_index):
         estimate_high = float(row["estimate_high"])
     except (KeyError, TypeError, ValueError):
         err("estimate_low/estimate_high must be numbers")
+    # float() also accepts "-5"/"inf"/"nan" -- catalog_scoring.score_lot
+    # independently guards estimate_high (covering the fetch/file paths
+    # too), but a garbage estimate_low would otherwise reach storage and
+    # display unchallenged, since score_lot never looks at it.
+    if not (math.isfinite(estimate_low) and math.isfinite(estimate_high)):
+        err("estimate_low/estimate_high must be finite numbers")
+    if estimate_low < 0 or estimate_high <= 0:
+        err("estimate_low must not be negative, estimate_high must be positive")
+    if estimate_low > estimate_high:
+        err("estimate_low must not exceed estimate_high")
     currency = (row.get("currency") or "").strip().upper()
     if len(currency) != 3:
         err("currency must be a 3-letter ISO code")
@@ -287,7 +298,8 @@ def _score_lot_response(conn, scan, row):
                 estimate_high=row["estimate_high"], quantity=row["quantity"],
                 currency=row["currency"], bottle_size_dl=row["bottle_size_dl"],
                 premium_rate=scan["premium_rate"],
-                price_date=scan["auction_date"])
+                price_date=scan["auction_date"],
+                mixed_lot=bool(row["mixed_lot"]))
     return _lot_response_from_row(
         row, status_override=status, scoring=scoring,
         canonical_name=canonical_name, matched_producer=matched_producer,
@@ -312,10 +324,30 @@ async def fetch_catalog(
 
 @router.post("/upload-file", response_model=CatalogScanUploadResponse)
 async def upload_catalog_file(
-        *, house: str = Form(...), premium_rate: float = Form(..., ge=0, le=1),
+        request: Request, *, house: str = Form(...),
+        premium_rate: float = Form(..., ge=0, le=1),
         auction_title: str = Form(...), auction_date: str = Form(...),
         label: str | None = Form(None), file: UploadFile = File(...),
         current_user=Depends(require_admin)):
+    # CSRF guard: multipart/form-data is one of the three CORS "simple"
+    # content types, so it cannot be changed to force a browser
+    # preflight the way csv_upload.py's text/csv requirement does (see
+    # that module's own docstring). Requiring a non-safelisted header
+    # instead, and REJECTING its absence HERE (not just adding it on
+    # the client, which protects nothing -- a forged request is never
+    # built with our frontend's code, so a client-only header checks
+    # nothing about who's asking) forces the same effect from the
+    # other end: a request without this header is refused outright
+    # (blocks a plain cross-site <form>, which cannot set custom
+    # headers at all, and any hostile fetch()/XHR that doesn't bother
+    # adding it); a request WITH it becomes non-simple, so the browser
+    # preflights it, and CORSMiddleware's allowlist (main.py) then
+    # blocks the actual request for any origin outside CORS_ORIGINS --
+    # including a same-SITE-but-different-origin one that SameSite=Lax
+    # alone would not stop (main.py's own CORS comment already flags
+    # this gap for a same-site deployment shape).
+    if request.headers.get("x-requested-with") != "XMLHttpRequest":
+        raise HTTPException(400, "missing required X-Requested-With header")
     auction_date = _validate_auction_date(auction_date)
     if house not in FILE_PARSERS:
         raise HTTPException(
