@@ -2,6 +2,18 @@
   "app": {
     "title": "Ricerca prezzi vino"
   },
+  "hero": {
+    "claim": "Prezzi storici delle aste di vini pregiati. Trasparente. Basato sui dati.",
+    "subline": "Oltre un milione di prezzi registrati da aste in tutto il mondo — ricercabili, tracciabili, senza fronzoli di marketing.",
+    "cta": "Cerca i prezzi dei vini",
+    "comingSoon": "Prossimamente",
+    "performancePlaceholder": "L'analisi della miglior performance storica arriverà presto."
+  },
+  "stats": {
+    "wineCount": "Vini censiti",
+    "priceRecordCount": "Dati sui prezzi",
+    "period": "Periodo"
+  },
   "tabs": {
     "search": "Cerca",
     "top": "Più dati di prezzo"

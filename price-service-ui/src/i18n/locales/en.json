@@ -2,6 +2,18 @@
   "app": {
     "title": "Wine Price Search"
   },
+  "hero": {
+    "claim": "Historical fine wine auction prices. Transparent. Data-driven.",
+    "subline": "Over a million recorded price points from auctions worldwide — searchable, traceable, no marketing fluff.",
+    "cta": "Search wine prices",
+    "comingSoon": "Coming soon",
+    "performancePlaceholder": "Best historical performance analysis is coming soon."
+  },
+  "stats": {
+    "wineCount": "Wines tracked",
+    "priceRecordCount": "Price records",
+    "period": "Period"
+  },
   "tabs": {
     "search": "Search",
     "top": "Most price data"

@@ -2,6 +2,18 @@
   "app": {
     "title": "Recherche de prix du vin"
   },
+  "hero": {
+    "claim": "Prix historiques des ventes aux enchères de grands vins. Transparent. Basé sur les données.",
+    "subline": "Plus d'un million de prix enregistrés lors de ventes aux enchères dans le monde entier — consultables, traçables, sans discours marketing.",
+    "cta": "Rechercher des prix de vin",
+    "comingSoon": "Bientôt disponible",
+    "performancePlaceholder": "L'analyse de la meilleure performance historique arrive bientôt."
+  },
+  "stats": {
+    "wineCount": "Vins recensés",
+    "priceRecordCount": "Données de prix",
+    "period": "Période"
+  },
   "tabs": {
     "search": "Recherche",
     "top": "Le plus de données de prix"

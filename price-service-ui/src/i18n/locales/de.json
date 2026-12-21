@@ -2,6 +2,18 @@
   "app": {
     "title": "Weinpreis-Suche"
   },
+  "hero": {
+    "claim": "Historische Wein-Auktionspreise. Transparent. Datenbasiert.",
+    "subline": "Über eine Million erfasste Preisdaten aus Auktionen weltweit — durchsuchbar, nachvollziehbar, ohne Marketing-Geschwurbel.",
+    "cta": "Jetzt Weinpreise durchsuchen",
+    "comingSoon": "Demnächst",
+    "performancePlaceholder": "Die Analyse der besten historischen Wertentwicklung folgt in Kürze."
+  },
+  "stats": {
+    "wineCount": "Weine erfasst",
+    "priceRecordCount": "Preisdatensätze",
+    "period": "Zeitraum"
+  },
   "tabs": {
     "search": "Suche",
     "top": "Meiste Preisdaten"

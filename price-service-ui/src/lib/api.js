@@ -47,6 +47,12 @@ export function fetchTopWines(n = 10) {
   });
 }
 
+export function fetchStats() {
+  return axios.get(`${API_BASE}/stats`, {
+    timeout: TIMEOUT_MS,
+  });
+}
+
 // Phase 2 "Auth-Fundament": the backend identifies a request via an
 // HttpOnly session cookie (docs/data-api-security-plan.md D3), not a
 // bearer token the JS layer could read/attach itself -- `withCredentials`
