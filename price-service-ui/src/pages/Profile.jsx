@@ -4,6 +4,7 @@ import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { useForceLogout } from "../auth/useForceLogout.js";
 import MfaSettings from "../components/MfaSettings.jsx";
+import PasswordInput from "../components/PasswordInput.jsx";
 import { formatDate } from "../components/PriceChart.jsx";
 import { updatePassword } from "../lib/api.js";
 
@@ -82,30 +83,22 @@ export default function Profile() {
       </p>
 
       <form onSubmit={handleSubmit}>
-        <label className="auth-field">
-          <span>{t("auth.currentPassword")}</span>
-          <input
-            type="password"
-            className="search-input"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            required
-          />
-        </label>
-        <label className="auth-field">
-          <span>{t("auth.newPassword")}</span>
-          <input
-            type="password"
-            className="search-input"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            minLength={8}
-            // No maxLength -- see Register.jsx's identical note on why
-            // that would silently truncate instead of surfacing the
-            // backend's 422.
-            required
-          />
-        </label>
+        <PasswordInput
+          label={t("auth.currentPassword")}
+          value={currentPassword}
+          onChange={(e) => setCurrentPassword(e.target.value)}
+          required
+        />
+        <PasswordInput
+          label={t("auth.newPassword")}
+          value={newPassword}
+          onChange={(e) => setNewPassword(e.target.value)}
+          minLength={8}
+          // No maxLength -- see Register.jsx's identical note on why
+          // that would silently truncate instead of surfacing the
+          // backend's 422.
+          required
+        />
         {status && (
           <p
             className={status.kind === "error" ? "auth-error" : "auth-success"}

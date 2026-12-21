@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
+import PasswordInput from "../components/PasswordInput.jsx";
 
 export default function Register() {
   const { t } = useTranslation();
@@ -60,25 +61,21 @@ export default function Register() {
           required
         />
       </label>
-      <label className="auth-field">
-        <span>{t("auth.password")}</span>
-        <input
-          type="password"
-          className="search-input"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          minLength={8}
-          // No maxLength here on purpose: it would silently truncate a
-          // typed/pasted password at the browser level (no warning), so
-          // the account gets created from a different password than the
-          // user believes they set -- the next login then fails against
-          // the full, untruncated string with no recovery flow. The
-          // backend's 422 (api/schemas.py's MAX_PASSWORD_BYTES) is the
-          // real boundary; over-length now surfaces the specific
-          // invalidInput message above instead of truncating.
-          required
-        />
-      </label>
+      <PasswordInput
+        label={t("auth.password")}
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        minLength={8}
+        // No maxLength here on purpose: it would silently truncate a
+        // typed/pasted password at the browser level (no warning), so
+        // the account gets created from a different password than the
+        // user believes they set -- the next login then fails against
+        // the full, untruncated string with no recovery flow. The
+        // backend's 422 (api/schemas.py's MAX_PASSWORD_BYTES) is the
+        // real boundary; over-length now surfaces the specific
+        // invalidInput message above instead of truncating.
+        required
+      />
       <label className="auth-checkbox-field">
         <input
           type="checkbox"

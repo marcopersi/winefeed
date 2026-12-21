@@ -82,13 +82,13 @@ function AppShell() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
-          <p className="app-eyebrow">Winefeed</p>
+        <div className="app-brand">
+          <p className="app-eyebrow">FineWinePrice</p>
           <h1 className="app-title">{t("app.title")}</h1>
         </div>
         <div className="app-header-controls">
-          <AuthHeaderStatus />
           <LanguageSwitcher />
+          <AuthHeaderStatus />
         </div>
       </header>
 

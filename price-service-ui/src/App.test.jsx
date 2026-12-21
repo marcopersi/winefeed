@@ -45,9 +45,8 @@ describe("App", () => {
         </MemoryRouter>,
       );
 
-      fireEvent.click(
-        screen.getByRole("button", { name: /auf deutsch wechseln/i }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: /english/i }));
+      fireEvent.click(screen.getByRole("option", { name: "Deutsch" }));
 
       expect(screen.getByText("Weinpreis-Suche")).toBeInTheDocument();
       expect(screen.getByPlaceholderText("Wein suchen…")).toBeInTheDocument();

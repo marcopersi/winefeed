@@ -60,7 +60,7 @@ describe("AuthHeaderStatus", () => {
     expect(screen.queryByText("search page")).not.toBeInTheDocument();
   });
 
-  it("shows the admin link for an admin user", async () => {
+  it("shows an Admin menu for an admin user, with all 5 nav links once opened", async () => {
     axios.get.mockResolvedValue({
       data: {
         email: "admin@b.com",
@@ -70,10 +70,32 @@ describe("AuthHeaderStatus", () => {
     });
     renderHeader();
     await screen.findByText("admin@b.com");
-    expect(screen.getByRole("link", { name: "Admin" })).toBeInTheDocument();
+
+    const trigger = screen.getByRole("button", { name: "Admin" });
+    expect(
+      screen.queryByRole("menuitem", { name: "User management" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+
+    expect(
+      screen.getByRole("menuitem", { name: "User management" }),
+    ).toHaveAttribute("href", "/admin/users");
+    expect(
+      screen.getByRole("menuitem", { name: "Search log" }),
+    ).toHaveAttribute("href", "/admin/search-log");
+    expect(
+      screen.getByRole("menuitem", { name: "Audit log" }),
+    ).toHaveAttribute("href", "/admin/audit-log");
+    expect(
+      screen.getByRole("menuitem", { name: "Dashboard" }),
+    ).toHaveAttribute("href", "/admin/dashboard");
+    expect(
+      screen.getByRole("menuitem", { name: "Catalog scanner" }),
+    ).toHaveAttribute("href", "/admin/catalog-scans");
   });
 
-  it("does not show the admin link for a plain user", async () => {
+  it("does not show the Admin menu for a plain user", async () => {
     axios.get.mockResolvedValue({
       data: {
         email: "a@b.com",
@@ -84,7 +106,7 @@ describe("AuthHeaderStatus", () => {
     renderHeader();
     await screen.findByText("a@b.com");
     expect(
-      screen.queryByRole("link", { name: "Admin" }),
+      screen.queryByRole("button", { name: "Admin" }),
     ).not.toBeInTheDocument();
   });
 });

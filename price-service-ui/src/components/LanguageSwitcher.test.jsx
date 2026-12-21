@@ -8,18 +8,33 @@ describe("LanguageSwitcher", () => {
     i18n.changeLanguage("en");
   });
 
-  it("changes the active language and <html lang> together on click", async () => {
+  it("opens a listbox of all 4 languages and changes the active language and <html lang> together on selection", async () => {
     render(<LanguageSwitcher />);
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /auf deutsch wechseln/i }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /english/i }));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("option", { name: "Deutsch" }));
 
     expect(i18n.language).toBe("de");
-    await screen.findByRole("button", {
-      name: /auf deutsch wechseln/i,
-      pressed: true,
-    });
     expect(document.documentElement.lang).toBe("de");
+    // Selecting closes the menu and updates the trigger's label.
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /deutsch/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("closes the menu on Escape and returns focus to the trigger", async () => {
+    render(<LanguageSwitcher />);
+
+    const trigger = screen.getByRole("button", { name: /english/i });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });
