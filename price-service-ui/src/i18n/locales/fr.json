@@ -61,7 +61,12 @@
     }
   },
   "languageSwitcher": {
-    "groupLabel": "Langue"
+    "groupLabel": "Langue",
+    "triggerLabel": "Langue : {{language}}"
+  },
+  "passwordInput": {
+    "show": "Afficher le mot de passe",
+    "hide": "Masquer le mot de passe"
   },
   "auth": {
     "login": "Se connecter",
@@ -99,6 +104,7 @@
     }
   },
   "admin": {
+    "menuLabel": "Admin",
     "navLabel": "Admin",
     "title": "Gestion des utilisateurs",
     "yes": "Oui",

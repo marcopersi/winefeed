@@ -1,11 +1,30 @@
+import {
+  ChevronDown,
+  FileSearch,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  ScanLine,
+  ShieldCheck,
+  User,
+  Users,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
+import { useDropdown } from "../hooks/useDropdown.js";
 
 export default function AuthHeaderStatus() {
   const { t } = useTranslation();
   const { user, loading, logout } = useAuth();
   const navigate = useNavigate();
+  const {
+    open: adminMenuOpen,
+    close: closeAdminMenu,
+    toggle: toggleAdminMenu,
+    containerRef: adminMenuRef,
+    triggerRef: adminMenuTriggerRef,
+  } = useDropdown();
 
   // Nothing to show yet while the initial /auth/me check is in flight --
   // showing "Log in" for a split second on an already-authenticated
@@ -41,29 +60,92 @@ export default function AuthHeaderStatus() {
   return (
     <div className="app-auth-status">
       {user.role === "admin" && (
-        <>
-          <Link to="/admin/users" className="app-auth-link">
-            {t("admin.navLabel")}
-          </Link>
-          <Link to="/admin/search-log" className="app-auth-link">
-            {t("admin.searchLog.navLabel")}
-          </Link>
-          <Link to="/admin/audit-log" className="app-auth-link">
-            {t("admin.auditLog.navLabel")}
-          </Link>
-          <Link to="/admin/dashboard" className="app-auth-link">
-            {t("admin.dashboard.navLabel")}
-          </Link>
-          <Link to="/admin/catalog-scans" className="app-auth-link">
-            {t("admin.catalogScan.navLabel")}
-          </Link>
-        </>
+        <div className="app-admin-menu" ref={adminMenuRef}>
+          <button
+            ref={adminMenuTriggerRef}
+            type="button"
+            className="app-auth-link app-admin-trigger"
+            aria-haspopup="menu"
+            aria-expanded={adminMenuOpen}
+            onClick={toggleAdminMenu}
+          >
+            <ShieldCheck size={15} aria-hidden="true" />
+            {t("admin.menuLabel")}
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+          {adminMenuOpen && (
+            <ul className="app-admin-dropdown" role="menu">
+              <li role="presentation">
+                <Link
+                  to="/admin/users"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <Users size={15} aria-hidden="true" />
+                  {t("admin.title")}
+                </Link>
+              </li>
+              <li role="presentation">
+                <Link
+                  to="/admin/search-log"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <FileSearch size={15} aria-hidden="true" />
+                  {t("admin.searchLog.navLabel")}
+                </Link>
+              </li>
+              <li role="presentation">
+                <Link
+                  to="/admin/audit-log"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <ListChecks size={15} aria-hidden="true" />
+                  {t("admin.auditLog.navLabel")}
+                </Link>
+              </li>
+              <li role="presentation">
+                <Link
+                  to="/admin/dashboard"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <LayoutDashboard size={15} aria-hidden="true" />
+                  {t("admin.dashboard.navLabel")}
+                </Link>
+              </li>
+              <li role="presentation">
+                <Link
+                  to="/admin/catalog-scans"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <ScanLine size={15} aria-hidden="true" />
+                  {t("admin.catalogScan.navLabel")}
+                </Link>
+              </li>
+            </ul>
+          )}
+        </div>
       )}
-      <Link to="/profile" className="app-auth-link">
+      <Link to="/profile" className="app-auth-link app-auth-link--profile">
+        <User size={15} aria-hidden="true" />
         {user.email}
       </Link>
-      <button type="button" className="app-auth-link" onClick={handleLogout}>
-        {t("auth.logout")}
+      <button
+        type="button"
+        className="app-auth-link"
+        onClick={handleLogout}
+        title={t("auth.logout")}
+        aria-label={t("auth.logout")}
+      >
+        <LogOut size={15} aria-hidden="true" />
       </button>
     </div>
   );

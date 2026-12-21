@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { verifyMfaLogin } from "../lib/api.js";
+import PasswordInput from "../components/PasswordInput.jsx";
 
 export default function Login() {
   const { t } = useTranslation();
@@ -128,16 +129,12 @@ export default function Login() {
           required
         />
       </label>
-      <label className="auth-field">
-        <span>{t("auth.password")}</span>
-        <input
-          type="password"
-          className="search-input"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-      </label>
+      <PasswordInput
+        label={t("auth.password")}
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        required
+      />
       {error && <p className="auth-error">{error}</p>}
       <button type="submit" className="auth-submit" disabled={submitting}>
         {t("auth.loginButton")}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { useTranslation } from "react-i18next";
 import { useForceLogout } from "../auth/useForceLogout.js";
+import PasswordInput from "./PasswordInput.jsx";
 import {
   disableMfa,
   enrollMfaStart,
@@ -247,16 +248,12 @@ export default function MfaSettings({ user, onMfaChanged }) {
 
       {mode === "enroll-password" && (
         <form onSubmit={handleEnrollStart}>
-          <label className="auth-field">
-            <span>{t("auth.currentPassword")}</span>
-            <input
-              type="password"
-              className="search-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </label>
+          <PasswordInput
+            label={t("auth.currentPassword")}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
           {status && <p className="auth-error">{status.message}</p>}
           <div>
             <button type="submit" className="auth-submit" disabled={submitting}>
@@ -301,16 +298,12 @@ export default function MfaSettings({ user, onMfaChanged }) {
 
       {mode === "disable" && (
         <form onSubmit={handleDisable}>
-          <label className="auth-field">
-            <span>{t("auth.currentPassword")}</span>
-            <input
-              type="password"
-              className="search-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </label>
+          <PasswordInput
+            label={t("auth.currentPassword")}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
           <label className="auth-field">
             <span>{t("mfa.codeOrBackupLabel")}</span>
             <input

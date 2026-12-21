@@ -94,26 +94,38 @@ code {
 
 .app-header {
   margin-bottom: 36px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
+  flex-wrap: wrap;
+}
+
+.app-brand {
+  min-width: 0;
 }
 
 .app-header-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .app-auth-status {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .app-auth-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   appearance: none;
   background: none;
   border: none;
@@ -123,10 +135,30 @@ code {
   color: var(--text-secondary);
   text-decoration: none;
   cursor: pointer;
+  padding: 7px 10px;
+  border-radius: 8px;
 }
 
 .app-auth-link:hover {
   color: var(--text-primary);
+  background: var(--surface-2);
+}
+
+.app-auth-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.app-auth-link--profile {
+  max-width: 220px;
+  min-width: 0;
+}
+
+.app-auth-link--profile span,
+.app-auth-link--profile {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Logged-out header CTAs -- unlike the logged-in links above (profile,
@@ -136,7 +168,7 @@ code {
    see the 2026-12-21 UI pass). */
 .app-auth-link--primary,
 .app-auth-link--outline {
-  padding: 7px 14px;
+  padding: 8px 16px;
   border-radius: 8px;
   font-size: 13px;
 }
@@ -148,6 +180,7 @@ code {
 
 .app-auth-link--primary:hover {
   color: var(--surface-1);
+  background: var(--series-1);
   opacity: 0.9;
 }
 
@@ -159,48 +192,113 @@ code {
 .app-auth-link--outline:hover {
   border-color: var(--series-1);
   color: var(--text-primary);
+  background: none;
 }
 
-.app-lang-switcher {
-  display: flex;
-  gap: 4px;
+/* ------------------------------------------------------------------ */
+/* Header dropdowns -- language switcher + admin nav share this visual  */
+/* language (trigger button, floating menu panel, menu item row).      */
+/* ------------------------------------------------------------------ */
+
+.app-lang-switcher,
+.app-admin-menu {
+  position: relative;
   flex-shrink: 0;
 }
 
-.app-lang-button {
-  display: flex;
+.app-lang-trigger,
+.app-admin-trigger {
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  gap: 6px;
+  padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-1);
   color: var(--text-secondary);
-  font-size: 12px;
+  font: inherit;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.app-lang-button[aria-pressed="true"] {
-  border-color: var(--series-1);
+.app-lang-trigger:hover,
+.app-admin-trigger:hover {
   color: var(--text-primary);
+  border-color: var(--series-1);
 }
 
-.app-lang-button:focus-visible {
+.app-lang-trigger:focus-visible,
+.app-admin-trigger:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
-.app-lang-text {
+.app-lang-code {
   letter-spacing: 0.02em;
+}
+
+.app-lang-menu,
+.app-admin-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 180px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.app-lang-option,
+.app-admin-dropdown-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-lang-option:hover,
+.app-admin-dropdown-link:hover {
+  background: var(--surface-2);
+}
+
+.app-lang-option:focus-visible,
+.app-admin-dropdown-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.app-lang-option[aria-selected="true"] {
+  color: var(--series-1);
+  font-weight: 650;
+}
+
+.app-lang-option svg,
+.app-admin-dropdown-link svg {
+  flex-shrink: 0;
 }
 
 .app-eyebrow {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--series-1);
   margin: 0 0 6px;
 }
 
@@ -720,6 +818,43 @@ code {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary);
+}
+
+.password-field {
+  position: relative;
+  display: flex;
+}
+
+.password-field .search-input {
+  flex: 1;
+  padding-right: 40px;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  color: var(--text-primary);
+  background: var(--surface-2);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .auth-checkbox-field {
