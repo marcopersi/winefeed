@@ -202,6 +202,119 @@
         "dispatchFailed": "Das Auslösen des Workflows ist fehlgeschlagen. Bitte versuche es später erneut.",
         "generic": "Das hat nicht funktioniert. Bitte erneut versuchen."
       }
+    },
+    "catalogScan": {
+      "navLabel": "Katalog-Scanner",
+      "title": "Katalog-Scanner",
+      "intro": "Scannt den Katalog einer kommenden Auktion nach Losen, die im Vergleich zu ihrer eigenen Preishistorie günstig aussehen. Nichts wird automatisch gematcht -- jedes Lot braucht eine menschliche Bestätigung, bevor es zählt.",
+      "list": {
+        "title": "Deine Scans",
+        "empty": "Noch keine Scans -- starte unten einen.",
+        "columns": {
+          "label": "Label",
+          "house": "Haus",
+          "source": "Quelle",
+          "auction": "Auktion",
+          "rowCount": "Lose",
+          "matched": "Bestätigt",
+          "needsReview": "Zu prüfen",
+          "uploadedAt": "Hochgeladen",
+          "actions": "Aktionen"
+        },
+        "sourceLabels": {
+          "fetch": "Live-Abruf",
+          "file": "Datei-Upload",
+          "csv": "CSV"
+        },
+        "viewButton": "Ansehen",
+        "deleteButton": "Löschen",
+        "confirmDelete": "Diesen Scan wirklich löschen? Das kann nicht rückgängig gemacht werden.",
+        "confirmDeleteButton": "Ja, löschen",
+        "cancelButton": "Abbrechen"
+      },
+      "forms": {
+        "fetchTitle": "Von einem Live-Katalog abrufen",
+        "fetchHint": "Nur Steinfels und Weinboerse.ch -- diese veröffentlichen Schätzpreise für eine offene Auktion, bevor sie schliesst.",
+        "fileTitle": "Katalog-Datei hochladen",
+        "fileHint": "Vorerst nur Denz Weine -- ein Vorab-Katalog-PDF.",
+        "csvTitle": "CSV hochladen",
+        "csvHint": "Fallback für jedes Haus ohne eigenen Parser oben. Pflichtspalten: lot_no, wine, producer, vintage, quantity, estimate_low, estimate_high, currency. Optional: bottle_size, description.",
+        "houseLabel": "Haus",
+        "houseNameLabel": "Hausname",
+        "auctionIdLabel": "Auktions-URL oder -ID",
+        "auctionTitleLabel": "Auktionstitel",
+        "auctionDateLabel": "Auktionsdatum",
+        "premiumRateLabel": "Aufgeld (%)",
+        "premiumRateHint": "Ein veröffentlichter Schätzpreis versteht sich meist ohne Aufgeld -- trage die vom Haus veröffentlichte Rate ein, damit der Score Gleiches mit Gleichem vergleicht.",
+        "labelLabel": "Label (optional)",
+        "fileLabel": "Datei",
+        "submitButton": "Scan starten",
+        "submitting": "Scan läuft… das kann ein bis zwei Minuten dauern ({{elapsed}}s)",
+        "timeoutNote": "Noch keine Antwort -- der Scan läuft möglicherweise noch auf dem Server. Die Liste unten neu zu laden statt erneut zu starten vermeidet einen doppelten Lauf."
+      },
+      "errors": {
+        "loadFailed": "Die Scan-Liste konnte gerade nicht geladen werden.",
+        "startFailed": "Das hat nicht funktioniert. Bitte Felder prüfen und erneut versuchen.",
+        "actionFailed": "Das hat nicht funktioniert. Bitte erneut versuchen."
+      },
+      "detail": {
+        "backLink": "Zurück zu den Scans",
+        "deleteScanButton": "Scan löschen",
+        "confirmDeleteScan": "Diesen Scan und alle seine Lose wirklich löschen? Das kann nicht rückgängig gemacht werden.",
+        "sections": {
+          "ranked": "Rangliste (bestätigt, bewertet)",
+          "unscored": "Bestätigt, nicht bewertbar",
+          "review": "Zu prüfen"
+        },
+        "empty": {
+          "ranked": "Noch keine bewerteten Lose -- bestätige unten ein Match, um es hier zu sehen.",
+          "unscored": "Keine.",
+          "review": "Keine."
+        },
+        "columns": {
+          "lot": "Los",
+          "wine": "Wein",
+          "vintage": "Jahrgang",
+          "quantity": "Menge",
+          "estimate": "Schätzung",
+          "bottleSize": "Grösse",
+          "score": "Score",
+          "median": "Median",
+          "nObs": "Beob.",
+          "status": "Status",
+          "actions": "Aktionen"
+        },
+        "mixedLot": "Mischlos",
+        "statusLabels": {
+          "needs_review": "Zu prüfen",
+          "matched": "Bestätigt",
+          "rejected": "Abgelehnt",
+          "unresolved": "Nicht auflösbar (Wein geändert)"
+        },
+        "flags": {
+          "SIZE_MISMATCH": "Keine Standardflasche",
+          "NV_NOT_SCORABLE": "Kein Jahrgang (NV)",
+          "QUANTITY_UNKNOWN": "Menge unbekannt",
+          "ESTIMATE_UNAVAILABLE": "Keine Schätzung",
+          "FX_UNAVAILABLE": "Kein Wechselkurs verfügbar",
+          "INSUFFICIENT_DATA": "Zu wenig Preishistorie ({{n}} Beobachtungen)"
+        },
+        "candidatesTitle": "Vorgeschlagene Treffer",
+        "noCandidates": "Keine Vorschläge -- unten manuell suchen.",
+        "confirmButton": "Bestätigen",
+        "rejectButton": "Ablehnen",
+        "rematchToggle": "Text korrigieren",
+        "rematchSubmit": "Erneut suchen",
+        "rematchCancel": "Abbrechen",
+        "rematchProducerLabel": "Produzent",
+        "rematchWineLabel": "Wein",
+        "rematchRegionLabel": "Region (optional)",
+        "searchToggle": "Manuell suchen",
+        "searchPlaceholder": "Nach Produzent oder Weinname suchen",
+        "searchButton": "Suchen",
+        "searchNoResults": "Keine Treffer gefunden.",
+        "useThisButton": "Diesen verwenden"
+      }
     }
   },
   "mfa": {

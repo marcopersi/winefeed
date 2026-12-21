@@ -202,6 +202,119 @@
         "dispatchFailed": "Triggering the workflow failed. Please try again later.",
         "generic": "That didn't work. Please try again."
       }
+    },
+    "catalogScan": {
+      "navLabel": "Catalog scanner",
+      "title": "Catalog scanner",
+      "intro": "Scan an upcoming auction's catalog for lots that look underpriced compared to their own historical prices. Nothing is ever auto-matched -- every lot needs a human to confirm its match before it counts.",
+      "list": {
+        "title": "Your scans",
+        "empty": "No scans yet -- start one below.",
+        "columns": {
+          "label": "Label",
+          "house": "House",
+          "source": "Source",
+          "auction": "Auction",
+          "rowCount": "Lots",
+          "matched": "Matched",
+          "needsReview": "Needs review",
+          "uploadedAt": "Uploaded",
+          "actions": "Actions"
+        },
+        "sourceLabels": {
+          "fetch": "Live fetch",
+          "file": "File upload",
+          "csv": "CSV"
+        },
+        "viewButton": "View",
+        "deleteButton": "Delete",
+        "confirmDelete": "Really delete this scan? This can't be undone.",
+        "confirmDeleteButton": "Yes, delete",
+        "cancelButton": "Cancel"
+      },
+      "forms": {
+        "fetchTitle": "Fetch from a live catalog",
+        "fetchHint": "Steinfels and Weinboerse.ch only -- these publish estimates for an open auction before it closes.",
+        "fileTitle": "Upload a catalog file",
+        "fileHint": "Denz Weine only for now -- a pre-sale catalog PDF.",
+        "csvTitle": "Upload a CSV",
+        "csvHint": "Fallback for any house without a dedicated parser above. Required columns: lot_no, wine, producer, vintage, quantity, estimate_low, estimate_high, currency. Optional: bottle_size, description.",
+        "houseLabel": "House",
+        "houseNameLabel": "House name",
+        "auctionIdLabel": "Auction URL or ID",
+        "auctionTitleLabel": "Auction title",
+        "auctionDateLabel": "Auction date",
+        "premiumRateLabel": "Buyer's premium (%)",
+        "premiumRateHint": "A published estimate is usually quoted without the buyer's premium -- enter the house's published rate so the score compares like with like.",
+        "labelLabel": "Label (optional)",
+        "fileLabel": "File",
+        "submitButton": "Start scan",
+        "submitting": "Scanning… this can take a minute or two ({{elapsed}}s)",
+        "timeoutNote": "No response yet -- the scan may still be running on the server. Reloading the list below instead of retrying avoids starting it twice."
+      },
+      "errors": {
+        "loadFailed": "The scan list couldn't be loaded right now.",
+        "startFailed": "That didn't work. Please check the fields and try again.",
+        "actionFailed": "That didn't work. Please try again."
+      },
+      "detail": {
+        "backLink": "Back to scans",
+        "deleteScanButton": "Delete scan",
+        "confirmDeleteScan": "Really delete this scan and all its lots? This can't be undone.",
+        "sections": {
+          "ranked": "Ranked (confirmed, scored)",
+          "unscored": "Confirmed, not scorable",
+          "review": "Needs review"
+        },
+        "empty": {
+          "ranked": "No scored lots yet -- confirm a match below to see it here.",
+          "unscored": "None.",
+          "review": "None."
+        },
+        "columns": {
+          "lot": "Lot",
+          "wine": "Wine",
+          "vintage": "Vintage",
+          "quantity": "Qty",
+          "estimate": "Estimate",
+          "bottleSize": "Size",
+          "score": "Score",
+          "median": "Median",
+          "nObs": "Obs.",
+          "status": "Status",
+          "actions": "Actions"
+        },
+        "mixedLot": "Mixed lot",
+        "statusLabels": {
+          "needs_review": "Needs review",
+          "matched": "Matched",
+          "rejected": "Rejected",
+          "unresolved": "Unresolved (wine changed)"
+        },
+        "flags": {
+          "SIZE_MISMATCH": "Non-standard bottle size",
+          "NV_NOT_SCORABLE": "No vintage (NV)",
+          "QUANTITY_UNKNOWN": "Quantity unknown",
+          "ESTIMATE_UNAVAILABLE": "No estimate",
+          "FX_UNAVAILABLE": "No exchange rate available",
+          "INSUFFICIENT_DATA": "Not enough price history ({{n}} observations)"
+        },
+        "candidatesTitle": "Suggested matches",
+        "noCandidates": "No suggestions -- search manually below.",
+        "confirmButton": "Confirm",
+        "rejectButton": "Reject",
+        "rematchToggle": "Correct the text",
+        "rematchSubmit": "Search again",
+        "rematchCancel": "Cancel",
+        "rematchProducerLabel": "Producer",
+        "rematchWineLabel": "Wine",
+        "rematchRegionLabel": "Region (optional)",
+        "searchToggle": "Search manually",
+        "searchPlaceholder": "Search by producer or wine name",
+        "searchButton": "Search",
+        "searchNoResults": "No matches found.",
+        "useThisButton": "Use this"
+      }
     }
   },
   "mfa": {
