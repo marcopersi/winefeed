@@ -6,6 +6,7 @@ the two together per endpoint. Docstrings carried over verbatim from the
 pre-split main.py.
 """
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Query, Request
 
@@ -13,15 +14,19 @@ import auth_db
 import db
 from auth import client_ip
 from schemas import (
+    CountryAnalyticsEntry,
+    CountryAnalyticsResponse,
     ForecastQuantiles,
     ForecastResponse,
     PriceObservation,
     PricesResponse,
     SearchResponse,
     StatsResponse,
+    TopWineAnalyticsResponse,
     TopWinesResponse,
     VintageEntry,
     VintagesResponse,
+    WineAnalyticsEntry,
     WineSummary,
 )
 
@@ -132,6 +137,110 @@ def stats():
     for the precomputed-vs-live-fallback split and its caching."""
     data = db.with_conn(db.get_stats)
     return StatsResponse(**data)
+
+
+_ANALYTICS_COLUMNS = {
+    "performance": ("performance_cagr", "eligible_performance"),
+    "volatility": ("volatility_log_return_stdev", "eligible_volatility"),
+}
+
+
+@router.get("/analytics/wines/top", response_model=TopWineAnalyticsResponse)
+def analytics_wines_top(
+        metric: Literal["performance", "volatility"] = Query("performance"),
+        limit: int = Query(20, ge=1, le=100)):
+    """Top ``limit`` (wine, vintage) series ranked by historical
+    performance (CAGR-style, first valid period -> peak) or by
+    volatility (std-dev of year-over-year log-returns of yearly median
+    prices) -- see docs/analytics-methodology.md for the full
+    methodology and eligibility thresholds. Both metrics rank
+    descending (highest performance / most volatile first).
+
+    Only series flagged eligible for the requested metric (data/
+    analytics/build_analytics.py's own ``eligible_performance``/
+    ``eligible_volatility``) are ever returned -- same "no point value
+    without a real decision" convention as the forecast endpoint.
+
+    If ``wine_analytics`` doesn't exist yet on this deployment's DB
+    (the precompute step never ran against it), ``available=False``
+    with an empty ``results`` -- a missing table is deployment state,
+    not "zero wines happen to qualify."
+    """
+    value_column, eligible_column = _ANALYTICS_COLUMNS[metric]
+
+    def run(conn):
+        try:
+            return conn.execute(
+                f"""
+                SELECT w.id, w.stable_key, w.canonical_name, w.producer,
+                       w.region, wa.vintage, wa.n_periods, wa.n_lots,
+                       wa.first_period, wa.last_period, wa.peak_period,
+                       wa.first_median_eur, wa.max_median_eur,
+                       wa.performance_cagr, wa.n_returns,
+                       wa.volatility_log_return_stdev
+                FROM wine_analytics wa
+                JOIN wines w ON w.id = wa.wine_ref_id
+                WHERE wa.{eligible_column} = 1
+                ORDER BY wa.{value_column} DESC
+                LIMIT ?
+                """,
+                (limit,)).fetchall()
+        except sqlite3.OperationalError as e:
+            if "no such table: wine_analytics" not in str(e):
+                raise
+            return None
+
+    rows = db.with_conn(run)
+    if rows is None:
+        return TopWineAnalyticsResponse(metric=metric, available=False, results=[])
+    return TopWineAnalyticsResponse(metric=metric, available=True, results=[
+        WineAnalyticsEntry(
+            wine_id=r["id"], stable_key=r["stable_key"],
+            canonical_name=r["canonical_name"], producer=r["producer"],
+            region=r["region"], vintage=r["vintage"],
+            n_periods=r["n_periods"], n_lots=r["n_lots"],
+            first_period=r["first_period"], last_period=r["last_period"],
+            peak_period=r["peak_period"],
+            first_median_eur=r["first_median_eur"],
+            max_median_eur=r["max_median_eur"],
+            performance_cagr=r["performance_cagr"],
+            n_returns=r["n_returns"],
+            volatility_log_return_stdev=r["volatility_log_return_stdev"],
+        ) for r in rows])
+
+
+@router.get("/analytics/countries", response_model=CountryAnalyticsResponse)
+def analytics_countries():
+    """Country-level rollup: priceable lot count (``wine_record_count``)
+    and median historical performance across eligible series, per
+    country -- see docs/analytics-methodology.md's "Länder-Rollup"
+    section, including its documented ~70% origin-resolution coverage
+    gap (this only covers lots with a resolved ``origin_id``).
+    ``available=False`` (empty ``results``) if ``country_analytics``
+    hasn't been built yet on this deployment's DB."""
+    def run(conn):
+        try:
+            return conn.execute(
+                "SELECT country_code, country_name, wine_record_count,"
+                " eligible_series_count, median_performance_cagr"
+                " FROM country_analytics"
+                " ORDER BY wine_record_count DESC").fetchall()
+        except sqlite3.OperationalError as e:
+            if "no such table: country_analytics" not in str(e):
+                raise
+            return None
+
+    rows = db.with_conn(run)
+    if rows is None:
+        return CountryAnalyticsResponse(available=False, results=[])
+    return CountryAnalyticsResponse(available=True, results=[
+        CountryAnalyticsEntry(
+            country_code=r["country_code"],
+            country_name=r["country_name"],
+            wine_record_count=r["wine_record_count"],
+            eligible_series_count=r["eligible_series_count"],
+            median_performance_cagr=r["median_performance_cagr"],
+        ) for r in rows])
 
 
 @router.get("/wines/top", response_model=TopWinesResponse)

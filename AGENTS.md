@@ -123,6 +123,29 @@
   auf einer DB noch fehlt (z.B. direkt nach dem Feature-Rollout, vor dem
   nächsten monatlichen Rebuild).
 
+## Analytics-Tab (GET /v1/analytics/wines/top, /v1/analytics/countries)
+
+- Precompute wie Stufe 5/Stats-Teaser: `data/analytics/build_analytics.py`
+  füllt `wine_analytics` (Performance/Volatilität pro (wine_ref_id,
+  vintage)) und `country_analytics` (Länder-Rollup) -- läuft in CI als
+  Schritt NACH dem Stats-Build in `process.yml`. Volle Methodik samt
+  Schwellenwerten: `docs/analytics-methodology.md`.
+- Länder-Zuordnung läuft über `lots.origin_id -> wine_origins.origin_id
+  -> country_code` (Mehrheitsentscheid pro Wein) -- `origin_id` ist auf
+  der echten DB für ca. 70% der priceable Lots NULL (Herkunftsauflösung
+  lief dafür nie), `country_analytics` deckt also nur die aufgelöste
+  Teilmenge ab. Vorgelagerte Datenlücke, kein Bug dieses Moduls.
+- Bei der Qualitätskontrolle (Top-20 nach Performance gegen die lokale
+  DB-Kopie) wurden zwei bekannte Datenprobleme bestätigt: (1) Wein-Namen,
+  die reine Verpackungs-/Zustandsnotizen sind (z.B. "Conditionnement :
+  (Caisse Bois d'origine)") -- die lokale Kopie wurde VOR PR #222
+  ("collapse wine-name fragmentation") gebaut, sollte nach dem nächsten
+  Rebuild weg sein; (2) `raw_producer="Comando G"` wurde systematisch zu
+  "Domaine Georges Roumier" fehlgeordnet (Token-Kollision über "G" in
+  `producers.csv`'s "G. Roumier"-Alias) -- behoben via
+  `data/reference/producer_alias_overrides.csv` (gleicher Mechanismus
+  wie der bestehende Jacques-Tatasciore-Eintrag).
+
 ## Preis-Prognose (Stufe 0-5, docs/price-prediction-plan.md)
 
 - Stufe 0-4 (Datengrundlage, Baselines, local_level/Kalman, Kalibrierung)
