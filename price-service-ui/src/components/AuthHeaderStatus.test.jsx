@@ -84,12 +84,14 @@ describe("AuthHeaderStatus", () => {
     expect(
       screen.getByRole("menuitem", { name: "Search log" }),
     ).toHaveAttribute("href", "/admin/search-log");
-    expect(
-      screen.getByRole("menuitem", { name: "Audit log" }),
-    ).toHaveAttribute("href", "/admin/audit-log");
-    expect(
-      screen.getByRole("menuitem", { name: "Dashboard" }),
-    ).toHaveAttribute("href", "/admin/dashboard");
+    expect(screen.getByRole("menuitem", { name: "Audit log" })).toHaveAttribute(
+      "href",
+      "/admin/audit-log",
+    );
+    expect(screen.getByRole("menuitem", { name: "Dashboard" })).toHaveAttribute(
+      "href",
+      "/admin/dashboard",
+    );
     expect(
       screen.getByRole("menuitem", { name: "Catalog scanner" }),
     ).toHaveAttribute("href", "/admin/catalog-scans");

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 const ITEM_SELECTOR = '[role="menuitem"], [role="option"]';
 const PANEL_SELECTOR = '[role="menu"], [role="listbox"]';

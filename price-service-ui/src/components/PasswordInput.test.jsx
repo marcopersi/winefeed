@@ -4,7 +4,9 @@ import PasswordInput from "./PasswordInput.jsx";
 
 describe("PasswordInput", () => {
   it("masks the value by default and reveals it as plain text on toggle", () => {
-    render(<PasswordInput label="Password" value="secret123" onChange={() => {}} />);
+    render(
+      <PasswordInput label="Password" value="secret123" onChange={() => {}} />,
+    );
 
     const input = screen.getByLabelText(/^password$/i);
     expect(input).toHaveAttribute("type", "password");

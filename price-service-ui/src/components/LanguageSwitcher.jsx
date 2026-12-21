@@ -48,7 +48,9 @@ export default function LanguageSwitcher() {
         className="app-lang-trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={t("languageSwitcher.triggerLabel", { language: current.name })}
+        aria-label={t("languageSwitcher.triggerLabel", {
+          language: current.name,
+        })}
         onClick={toggle}
       >
         <CurrentFlag />
@@ -56,7 +58,11 @@ export default function LanguageSwitcher() {
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (
-        <ul className="app-lang-menu" role="listbox" aria-label={t("languageSwitcher.groupLabel")}>
+        <ul
+          className="app-lang-menu"
+          role="listbox"
+          aria-label={t("languageSwitcher.groupLabel")}
+        >
           {LANGUAGES.map((lang) => {
             const Flag = FLAGS_BY_LANGUAGE[lang.code];
             const selected = lang.code === current.code;
