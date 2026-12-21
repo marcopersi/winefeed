@@ -7,7 +7,7 @@ updates:
     # Give a newly published action version a few days to surface problems
     # (incl. a compromised release) before Dependabot proposes bumping to it.
     cooldown:
-      default-days: 5
+      default-days: 7
     groups:
       github-actions:
         patterns:

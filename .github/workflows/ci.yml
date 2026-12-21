@@ -73,10 +73,13 @@ jobs:
         run: ./gradlew build
 
       - name: Build price-service-ui
-        run: |
-          rm -f price-service-ui/package-lock.json
-          npm install --prefix price-service-ui
-          npm run build --prefix price-service-ui
+        # A lockfile-less `npm install` here (pre-existing, not from this
+        # PR) now trips a real npm/arborist bug while resolving vitest's
+        # peer set ("Cannot read properties of null (reading 'edgesOut')"),
+        # reproduced locally against the updated devDependencies. `npm ci`
+        # against the already-committed, already-verified lockfile (same as
+        # the test-ui job) sidesteps the broken resolution path entirely.
+        run: npm ci --prefix price-service-ui && npm run build --prefix price-service-ui
 
   test-data:
     name: Test wine resolution pipeline
