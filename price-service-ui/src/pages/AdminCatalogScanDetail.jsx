@@ -35,8 +35,30 @@ function stripHtml(html) {
     .replace(/&amp;/g, "&");
 }
 
+// Denz's own parser never fills bottle_size_raw (it resolves the unit
+// itself at parse time, see catalog_sources/denzauktionen.py) -- every
+// Denz lot would otherwise show a blank "—" here even for a known
+// magnum/standard bottle. bottle_size_dl is in deciliters (7.5 = a
+// standard 750ml bottle), the same unit every other part of this
+// feature already uses (catalog_scoring.STANDARD_BOTTLE_DL).
+function formatBottleSize(dl) {
+  if (dl == null) return null;
+  return `${Math.round(dl * 100)} ml`;
+}
+
 function pageOf(items, page) {
   return items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+}
+
+// Confirming the only lot on the last page shrinks `total` on the next
+// load() -- without clamping, the stored page index can point past the
+// new last page, pageOf() then returns no rows, and Pager (seeing
+// total <= PAGE_SIZE once the overshoot itself removed a whole page)
+// can hide its own "prev" button, stranding the admin looking at an
+// empty table with nothing left to click.
+function clampPage(page, total) {
+  const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+  return Math.min(page, maxPage);
 }
 
 function Pager({ page, setPage, total, t }) {
@@ -49,7 +71,7 @@ function Pager({ page, setPage, total, t }) {
         type="button"
         className="admin-action-button"
         disabled={page === 0}
-        onClick={() => setPage((p) => Math.max(0, p - 1))}
+        onClick={() => setPage(Math.max(0, page - 1))}
       >
         {t("admin.pagination.prev")}
       </button>
@@ -60,12 +82,25 @@ function Pager({ page, setPage, total, t }) {
         type="button"
         className="admin-action-button"
         disabled={to >= total}
-        onClick={() => setPage((p) => p + 1)}
+        onClick={() => setPage(page + 1)}
       >
         {t("admin.pagination.next")}
       </button>
     </div>
   );
+}
+
+// LotActionsPanel pre-fills each rematch input from the lot's current
+// value, substituting "" for a null one so the <input> has a defined
+// value. Sending that back verbatim is only safe when the field is left
+// as-is -- the server's contract (api/catalog_scan.py's PATCH rematch)
+// is: null means "leave this field alone", "" means "clear it". A
+// non-empty typed value always wins; an emptied field must resolve to
+// "" when it had real text to begin with (an explicit clear) and to
+// null when it was already blank (never touched, nothing to clear).
+function normalizeRematchField(original, value) {
+  if (value) return value;
+  return original ? "" : null;
 }
 
 function LotActionsPanel({
@@ -193,7 +228,22 @@ function LotActionsPanel({
             type="button"
             className="admin-action-button"
             disabled={pending}
-            onClick={() => onRematch(rematchFields)}
+            onClick={() =>
+              onRematch({
+                producer_raw: normalizeRematchField(
+                  lot.producer_raw,
+                  rematchFields.producer_raw,
+                ),
+                wine_raw: normalizeRematchField(
+                  lot.wine_raw,
+                  rematchFields.wine_raw,
+                ),
+                region_raw: normalizeRematchField(
+                  lot.region_raw,
+                  rematchFields.region_raw,
+                ),
+              })
+            }
           >
             {t("admin.catalogScan.detail.rematchSubmit")}
           </button>
@@ -283,7 +333,9 @@ function LotRow({
         <td>
           {lot.estimate_low ?? "?"}–{lot.estimate_high ?? "?"} {lot.currency}
         </td>
-        <td>{lot.bottle_size_raw || "—"}</td>
+        <td>
+          {lot.bottle_size_raw || formatBottleSize(lot.bottle_size_dl) || "—"}
+        </td>
         {showScore && (
           <td
             className={
@@ -363,6 +415,7 @@ function LotSection({
       </section>
     );
   }
+  const safePage = clampPage(page, lots.length);
   return (
     <section>
       <h3>{title}</h3>
@@ -383,7 +436,7 @@ function LotSection({
           </tr>
         </thead>
         <tbody>
-          {pageOf(lots, page).map((lot) => (
+          {pageOf(lots, safePage).map((lot) => (
             <LotRow
               key={lot.id}
               lot={lot}
@@ -402,7 +455,7 @@ function LotSection({
           ))}
         </tbody>
       </table>
-      <Pager page={page} setPage={setPage} total={lots.length} t={t} />
+      <Pager page={safePage} setPage={setPage} total={lots.length} t={t} />
     </section>
   );
 }
@@ -435,6 +488,15 @@ export default function AdminCatalogScanDetail() {
       if (requestId !== requestIdRef.current) return;
       setDetail(resp.data);
       setLoadError(false);
+      // Clamp the page state itself here, not just what gets handed to
+      // Pager -- otherwise a bucket that later GROWS back past a page
+      // boundary (e.g. a rematch moves a lot into review, pushing its
+      // count back up) recomputes a render-time clamp off the old,
+      // unreset page index and can jump the admin to a page they never
+      // asked for.
+      setRankedPage((p) => clampPage(p, resp.data.ranked.length));
+      setUnscoredPage((p) => clampPage(p, resp.data.unscored.length));
+      setReviewPage((p) => clampPage(p, resp.data.review.length));
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
       const status = err.response?.status;
@@ -491,16 +553,10 @@ export default function AdminCatalogScanDetail() {
     doPatch(lotId, { action: "reject" });
   }
   function handleRematch(lotId, fields) {
-    // LotActionsPanel pre-fills these three fields from the lot's
-    // current values, substituting "" for a null one so the <input>
-    // has a defined value -- sending that "" back verbatim would
-    // overwrite a field the admin never touched with an empty string
-    // instead of leaving it null, unlike every other null-capable raw
-    // field on this row.
-    const normalized = Object.fromEntries(
-      Object.entries(fields).map(([key, value]) => [key, value || null]),
-    );
-    doPatch(lotId, { action: "rematch", ...normalized });
+    // LotActionsPanel (normalizeRematchField) already resolved each
+    // field to a new value / "" (explicit clear) / null (untouched) --
+    // nothing left to do here but forward it.
+    doPatch(lotId, { action: "rematch", ...fields });
   }
 
   async function handleDeleteScan() {
@@ -542,6 +598,13 @@ export default function AdminCatalogScanDetail() {
             <p className="profile-meta">
               {detail.scan.auction_title} ({detail.scan.auction_date})
             </p>
+            {detail.scan.skipped_count > 0 && (
+              <p className="auth-error">
+                {t("admin.catalogScan.detail.partialImportWarning", {
+                  count: detail.scan.skipped_count,
+                })}
+              </p>
+            )}
             {confirmDeleteScan ? (
               <p>
                 {t("admin.catalogScan.detail.confirmDeleteScan")}{" "}

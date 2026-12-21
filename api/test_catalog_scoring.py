@@ -127,6 +127,41 @@ class TestScoreLot(unittest.TestCase):
         result = self._score(estimate_high=None)
         self.assertIn(cs.FLAG_ESTIMATE_UNAVAILABLE, result["flags"])
 
+    def test_zero_estimate_is_estimate_unavailable(self):
+        # A zero would otherwise divide down to a 100% "undervalued"
+        # score and sort first in the ranking -- not caught by the
+        # "estimate_high is None" check alone.
+        result = self._score(estimate_high=0)
+        self.assertIn(cs.FLAG_ESTIMATE_UNAVAILABLE, result["flags"])
+        self.assertIsNone(result["undervalued_score"])
+
+    def test_negative_estimate_is_estimate_unavailable(self):
+        result = self._score(estimate_high=-50.0)
+        self.assertIn(cs.FLAG_ESTIMATE_UNAVAILABLE, result["flags"])
+
+    def test_non_finite_estimate_is_estimate_unavailable(self):
+        # Reachable via the CSV path's float() conversion (e.g. a literal
+        # "inf"/"nan" cell) before this guard was added there too.
+        result = self._score(estimate_high=float("nan"))
+        self.assertIn(cs.FLAG_ESTIMATE_UNAVAILABLE, result["flags"])
+        result = self._score(estimate_high=float("inf"))
+        self.assertIn(cs.FLAG_ESTIMATE_UNAVAILABLE, result["flags"])
+
+    def test_mixed_lot_is_flagged_and_not_scored(self):
+        # A mixed lot bundles several distinct wines under one lot_no
+        # (catalog_sources' own contract) -- even if an admin manually
+        # confirms one of them via a single stable_key, the lot's
+        # quantity/estimate still cover ALL the bundled bottles, not
+        # just the confirmed wine's share.
+        result = self._score(mixed_lot=True)
+        self.assertIn(cs.FLAG_MIXED_LOT, result["flags"])
+        self.assertIsNone(result["undervalued_score"])
+
+    def test_mixed_lot_combines_with_other_flags(self):
+        result = self._score(mixed_lot=True, vintage=None)
+        self.assertIn(cs.FLAG_MIXED_LOT, result["flags"])
+        self.assertIn(cs.FLAG_NV_NOT_SCORABLE, result["flags"])
+
     def test_unsupported_currency_is_fx_unavailable(self):
         result = self._score(currency="ZZZ")
         self.assertIn(cs.FLAG_FX_UNAVAILABLE, result["flags"])

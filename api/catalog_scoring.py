@@ -35,6 +35,8 @@ CHF estimate that's actually ~1:1 with EUR would have scored as if it
 were already in EUR either way, masking the bug for CHF specifically --
 confirmed by testing with a rate far from 1).
 """
+import math
+
 from db import get_fx_rate, historical_price_stats
 
 # Same convention as db.PRICEABLE's own 7.5dl definition -- a lot in any
@@ -57,6 +59,14 @@ FLAG_QUANTITY_UNKNOWN = "QUANTITY_UNKNOWN"
 FLAG_ESTIMATE_UNAVAILABLE = "ESTIMATE_UNAVAILABLE"
 FLAG_FX_UNAVAILABLE = "FX_UNAVAILABLE"
 FLAG_INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
+# A mixed lot (several distinct wines under one lot_no, catalog_sources'
+# own contract -- producer_raw/wine_raw are both None for it) bundles one
+# quantity/estimate across wines that don't share a price history. The
+# admin can still confirm one against a single stable_key (e.g. via
+# manual search, see api/catalog_scan.py's PATCH), so this is enforced
+# here -- unconditionally, regardless of how a row became "matched" --
+# rather than only at confirm time.
+FLAG_MIXED_LOT = "MIXED_LOT"
 
 
 def _no_score(flags, n_obs=0):
@@ -70,7 +80,7 @@ def _no_score(flags, n_obs=0):
 
 def score_lot(conn, *, wine_id, vintage, estimate_high, quantity,
                currency, bottle_size_dl, premium_rate, price_date,
-               before_date=None):
+               mixed_lot=False, before_date=None):
     """Score one CONFIRMED/resolved lot (caller already knows its real
     ``wine_id``, see api/catalog_scan.py). Returns a dict: flags (list,
     empty iff scorable), undervalued_score, estimate_high_eur_per_bottle,
@@ -95,11 +105,19 @@ def score_lot(conn, *, wine_id, vintage, estimate_high, quantity,
     comparison baseline" problem, only a backtest replaying a real past
     auction through this code does)."""
     flags = []
+    if mixed_lot:
+        flags.append(FLAG_MIXED_LOT)
     if bottle_size_dl != STANDARD_BOTTLE_DL:
         flags.append(FLAG_SIZE_MISMATCH)
     if not quantity or quantity < 0:
         flags.append(FLAG_QUANTITY_UNKNOWN)
-    if estimate_high is None:
+    # Covers all three ingestion paths (fetch/file/csv) in one place --
+    # a zero or negative estimate would otherwise divide/subtract into a
+    # bogus 100%+ "undervalued" score that ranks first, and a non-finite
+    # one (inf/nan, reachable via the CSV path's float() conversion)
+    # would silently poison every downstream arithmetic op.
+    if (estimate_high is None or not math.isfinite(estimate_high)
+            or estimate_high <= 0):
         flags.append(FLAG_ESTIMATE_UNAVAILABLE)
     fx_rate = get_fx_rate(conn, currency, price_date) if currency else None
     if fx_rate is None:

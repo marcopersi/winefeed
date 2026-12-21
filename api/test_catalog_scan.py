@@ -120,6 +120,20 @@ class TestCatalogScan(unittest.TestCase):
 
     _CSV_HEADER = "lot_no,wine,producer,vintage,quantity,estimate_low,estimate_high,currency\n"
 
+    def _upload_file(self, client, *, data, files, headers=None):
+        # Every real caller (price-service-ui/src/lib/api.js's
+        # uploadCatalogFile) sends this header -- a test exercising a
+        # DIFFERENT 422/413/400/200 case passes its own `data`/`files`
+        # through unchanged and still needs the CSRF header present to
+        # reach that code at all; test_upload_file_missing_csrf_header_
+        # is_400 is the one test that deliberately omits it.
+        merged_headers = {"x-requested-with": "XMLHttpRequest"}
+        if headers:
+            merged_headers.update(headers)
+        return client.post(
+            "/v1/admin/catalog-scans/upload-file", data=data, files=files,
+            headers=merged_headers)
+
     # -- auth gating -----------------------------------------------------
 
     def test_upload_without_cookie_is_401(self):
@@ -179,6 +193,38 @@ class TestCatalogScan(unittest.TestCase):
     def test_csv_upload_header_only_is_422(self):
         admin = self._admin_client()
         resp = self._upload_csv(admin, self._CSV_HEADER)
+        self.assertEqual(resp.status_code, 422)
+
+    def test_csv_upload_negative_estimate_low_is_422(self):
+        admin = self._admin_client()
+        resp = self._upload_csv(
+            admin, self._CSV_HEADER + "1,X,Y,2020,1,-10,20,EUR\n")
+        self.assertEqual(resp.status_code, 422)
+        self.assertIn("row 1", resp.json()["detail"])
+
+    def test_csv_upload_zero_estimate_high_is_422(self):
+        # Would otherwise score as a bogus 100% "undervalued" bargain.
+        admin = self._admin_client()
+        resp = self._upload_csv(
+            admin, self._CSV_HEADER + "1,X,Y,2020,1,0,0,EUR\n")
+        self.assertEqual(resp.status_code, 422)
+
+    def test_csv_upload_estimate_low_above_high_is_422(self):
+        admin = self._admin_client()
+        resp = self._upload_csv(
+            admin, self._CSV_HEADER + "1,X,Y,2020,1,100,50,EUR\n")
+        self.assertEqual(resp.status_code, 422)
+
+    def test_csv_upload_non_finite_estimate_is_422(self):
+        # float("inf")/float("nan") both succeed as plain float() calls
+        # -- must be rejected explicitly, not left to silently poison
+        # the score later.
+        admin = self._admin_client()
+        resp = self._upload_csv(
+            admin, self._CSV_HEADER + "1,X,Y,2020,1,10,inf,EUR\n")
+        self.assertEqual(resp.status_code, 422)
+        resp = self._upload_csv(
+            admin, self._CSV_HEADER + "1,X,Y,2020,1,10,nan,EUR\n")
         self.assertEqual(resp.status_code, 422)
 
     # -- PATCH confirm/reject/rematch -------------------------------------
@@ -333,6 +379,37 @@ class TestCatalogScan(unittest.TestCase):
         self.assertEqual(len(detail["unscored"]), 1)
         self.assertIn("SIZE_MISMATCH", detail["unscored"][0]["flags"])
 
+    def test_confirmed_mixed_lot_is_unscored_not_ranked(self):
+        # A mixed lot (producer_raw=wine_raw=None by catalog_sources'
+        # own contract) has no candidates of its own, but an admin can
+        # still confirm it against ANY stable_key via manual search --
+        # this must never land in ranked, whatever wine it's pinned to.
+        admin = self._admin_client()
+        fake_lots = [{
+            "lot_no": "1", "wine": None, "producer": None, "region": None,
+            "vintage": 2020, "quantity": 3, "estimate_low": 500,
+            "estimate_high": 700, "currency": "CHF", "bottle_size": "750ml",
+            "description": "2x A, 1x B", "mixed_lot": True,
+        }]
+        with patch("catalog_scan.fetch_open_lots", return_value=(fake_lots, 0)):
+            resp = admin.post("/v1/admin/catalog-scans/fetch", json={
+                "house": "steinfels", "auction_url_or_id": "999",
+                "auction_title": "T", "auction_date": "2026-11-01",
+                "premium_rate": 0.1})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        lot_id = resp.json()["lots"][0]["id"]
+        self.assertEqual(resp.json()["lots"][0]["candidates"], [])
+        scan_id = resp.json()["scan"]["id"]
+        confirm = admin.patch(
+            f"/v1/admin/catalog-scans/{scan_id}/lots/{lot_id}",
+            json={"action": "confirm", "stable_key": "sk-montrose"})
+        self.assertEqual(confirm.status_code, 200, confirm.text)
+        detail = admin.get(f"/v1/admin/catalog-scans/{scan_id}").json()
+        self.assertEqual(detail["ranked"], [])
+        self.assertEqual(len(detail["unscored"]), 1)
+        self.assertIn("MIXED_LOT", detail["unscored"][0]["flags"])
+        self.assertIsNone(detail["unscored"][0]["undervalued_score"])
+
     def _upload_lot_with_size(self, client, bottle_size, *, wine="Château Montrose",
                                producer="Château Montrose", vintage=2020,
                                quantity=12, estimate_high=700, currency="CHF"):
@@ -469,6 +546,30 @@ class TestCatalogScan(unittest.TestCase):
             "premium_rate": 0.1})
         self.assertEqual(resp.status_code, 400)
 
+    def test_fetch_non_json_content_type_is_422_before_any_network_call(self):
+        # Unlike upload-file/upload (both needed an explicit server-side
+        # fix, see those tests above), this route needs none: a single
+        # Pydantic model parameter with no Form/Query annotation makes
+        # FastAPI parse the body as JSON only when Content-Type says so
+        # -- a CORS-"simple" Content-Type (here: none at all, and
+        # text/plain) hands Pydantic a raw string instead of a dict,
+        # which 422s before fetch_open_lots is ever called. That 422
+        # (not a silent parse) is what keeps a forged, non-preflighted
+        # request from reaching this endpoint at all.
+        admin = self._admin_client()
+        body = (
+            b'{"house":"steinfels","auction_url_or_id":"123",'
+            b'"auction_title":"T","auction_date":"2026-11-01",'
+            b'"premium_rate":0.1}')
+        with patch("catalog_scan.fetch_open_lots") as mocked:
+            resp_no_ct = admin.post("/v1/admin/catalog-scans/fetch", content=body)
+            resp_text_plain = admin.post(
+                "/v1/admin/catalog-scans/fetch", content=body,
+                headers={"content-type": "text/plain"})
+        self.assertEqual(resp_no_ct.status_code, 422)
+        self.assertEqual(resp_text_plain.status_code, 422)
+        mocked.assert_not_called()
+
     def test_fetch_calls_fetch_open_lots_and_stores_result(self):
         admin = self._admin_client()
         fake_lots = [{
@@ -531,8 +632,8 @@ class TestCatalogScan(unittest.TestCase):
 
     def test_upload_file_malformed_auction_date_is_422_before_reading_file(self):
         admin = self._admin_client()
-        resp = admin.post(
-            "/v1/admin/catalog-scans/upload-file",
+        resp = self._upload_file(
+            admin,
             data={"house": "denzauktionen", "premium_rate": "0.1",
                   "auction_title": "T", "auction_date": "01.11.2026"},
             files={"file": ("x.pdf", b"not a real pdf", "application/pdf")})
@@ -542,8 +643,8 @@ class TestCatalogScan(unittest.TestCase):
         admin = self._admin_client()
         oversized = b"0" * (2 * 1024 * 1024)
         with patch("catalog_scan.MAX_FILE_BYTES", 1024 * 1024):
-            resp = admin.post(
-                "/v1/admin/catalog-scans/upload-file",
+            resp = self._upload_file(
+                admin,
                 data={"house": "denzauktionen", "premium_rate": "0.1",
                       "auction_title": "T", "auction_date": "2026-11-01"},
                 files={"file": ("x.pdf", oversized, "application/pdf")})
@@ -551,8 +652,8 @@ class TestCatalogScan(unittest.TestCase):
 
     def test_upload_file_unregistered_house_is_400_before_reading_file(self):
         admin = self._admin_client()
-        resp = admin.post(
-            "/v1/admin/catalog-scans/upload-file",
+        resp = self._upload_file(
+            admin,
             data={"house": "not-a-real-house", "premium_rate": "0.1",
                   "auction_title": "T", "auction_date": "2026-11-01"},
             files={"file": ("x.pdf", b"not a real pdf", "application/pdf")})
@@ -568,8 +669,8 @@ class TestCatalogScan(unittest.TestCase):
             "description": "d", "mixed_lot": False,
         }]
         with patch("catalog_scan.parse_catalog_file", return_value=(fake_lots, 2)) as mocked:
-            resp = admin.post(
-                "/v1/admin/catalog-scans/upload-file",
+            resp = self._upload_file(
+                admin,
                 data={"house": "denzauktionen", "premium_rate": "0.1",
                       "auction_title": "Denz Test", "auction_date": "2026-11-01"},
                 files={"file": ("x.pdf", b"fake pdf bytes", "application/pdf")})
@@ -577,6 +678,68 @@ class TestCatalogScan(unittest.TestCase):
         mocked.assert_called_once_with("denzauktionen", b"fake pdf bytes")
         body = resp.json()
         self.assertEqual(body["scan"]["skipped_count"], 2)
+
+    def test_upload_file_missing_csrf_header_is_400(self):
+        # The whole point of this header is that a forged request
+        # (built by an attacker's own script, never by our frontend)
+        # has no reason to include it -- this must be rejected before
+        # any of the house/date/size checks even run, exactly like a
+        # real cross-site attempt would be.
+        admin = self._admin_client()
+        resp = self._upload_file(
+            admin,
+            data={"house": "denzauktionen", "premium_rate": "0.1",
+                  "auction_title": "T", "auction_date": "2026-11-01"},
+            files={"file": ("x.pdf", b"not a real pdf", "application/pdf")},
+            headers={"x-requested-with": ""})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_upload_file_without_csrf_header_at_all_is_400(self):
+        admin = self._admin_client()
+        resp = admin.post(
+            "/v1/admin/catalog-scans/upload-file",
+            data={"house": "denzauktionen", "premium_rate": "0.1",
+                  "auction_title": "T", "auction_date": "2026-11-01"},
+            files={"file": ("x.pdf", b"not a real pdf", "application/pdf")})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_upload_file_preflight_allows_the_configured_frontend_origin(self):
+        # The 400 above is what stops a request missing the header; this
+        # covers the OTHER half of the defense -- a request that DOES
+        # send it becomes CORS non-simple, so the browser preflights it
+        # first, and CORSMiddleware (main.py) must actually allow the
+        # real frontend's origin through that preflight, or legitimate
+        # uploads would never get a chance to reach upload_catalog_file
+        # at all.
+        client = TestClient(main.app)
+        resp = client.options(
+            "/v1/admin/catalog-scans/upload-file",
+            headers={
+                "origin": "http://localhost:5173",
+                "access-control-request-method": "POST",
+                "access-control-request-headers": "x-requested-with",
+            })
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            resp.headers.get("access-control-allow-origin"),
+            "http://localhost:5173")
+
+    def test_upload_file_preflight_refuses_a_foreign_origin(self):
+        # Same preflight, from an origin CORS_ORIGINS never listed --
+        # this is the actual CSRF stop for a hostile fetch()/XHR that
+        # deliberately adds the header to try to pass the 400 check
+        # above: the browser never sends the real POST at all once this
+        # preflight comes back without an allow-origin match.
+        client = TestClient(main.app)
+        resp = client.options(
+            "/v1/admin/catalog-scans/upload-file",
+            headers={
+                "origin": "http://evil.example.com",
+                "access-control-request-method": "POST",
+                "access-control-request-headers": "x-requested-with",
+            })
+        self.assertEqual(resp.status_code, 400)
+        self.assertNotIn("access-control-allow-origin", resp.headers)
 
 
 if __name__ == "__main__":

@@ -285,6 +285,7 @@
           "actions": "Actions"
         },
         "mixedLot": "Mixed lot",
+        "partialImportWarning": "{{count}} lot(s) were skipped during import (price unreadable) -- the catalog may be incomplete.",
         "statusLabels": {
           "needs_review": "Needs review",
           "matched": "Matched",
@@ -297,7 +298,8 @@
           "QUANTITY_UNKNOWN": "Quantity unknown",
           "ESTIMATE_UNAVAILABLE": "No estimate",
           "FX_UNAVAILABLE": "No exchange rate available",
-          "INSUFFICIENT_DATA": "Not enough price history ({{n}} observations)"
+          "INSUFFICIENT_DATA": "Not enough price history ({{n}} observations)",
+          "MIXED_LOT": "Mixed lot -- not scorable"
         },
         "candidatesTitle": "Suggested matches",
         "noCandidates": "No suggestions -- search manually below.",

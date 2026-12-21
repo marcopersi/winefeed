@@ -8,11 +8,15 @@ from csv_upload import MAX_BODY_BYTES, MAX_ROWS, read_csv_rows
 
 class _FakeRequest:
     """Duck-types just enough of fastapi.Request for read_csv_rows:
-    ``.stream()`` as an async generator of byte chunks."""
+    ``.stream()`` as an async generator of byte chunks, and ``.headers``
+    (defaulting to the Content-Type every real caller sends -- a test
+    that cares about the Content-Type check itself passes its own)."""
 
-    def __init__(self, body: bytes, chunk_size=64):
+    def __init__(self, body: bytes, chunk_size=64, content_type="text/csv"):
         self._body = body
         self._chunk_size = chunk_size
+        self.headers = {} if content_type is None else {
+            "content-type": content_type}
 
     async def stream(self):
         for i in range(0, len(self._body), self._chunk_size):
@@ -82,6 +86,34 @@ class TestReadCsvRows(unittest.TestCase):
     def test_values_stripped(self):
         body = b"a,b\n  1 , 2  \n"
         rows = _run(read_csv_rows(_FakeRequest(body), ["a", "b"]))
+        self.assertEqual(rows, [{"a": "1", "b": "2"}])
+
+    def test_wrong_content_type_is_415(self):
+        # CSRF guard: this module's own docstring assumes a raw
+        # text/csv body always forces a browser preflight -- a
+        # cross-site <form enctype="text/plain"> bypasses that by
+        # construction, so the server must reject anything that isn't
+        # exactly text/csv, not just parse whatever arrives.
+        body = b"a,b\n1,2\n"
+        with self.assertRaises(HTTPException) as ctx:
+            _run(read_csv_rows(
+                _FakeRequest(body, content_type="text/plain"), ["a", "b"]))
+        self.assertEqual(ctx.exception.status_code, 415)
+
+    def test_missing_content_type_is_415(self):
+        body = b"a,b\n1,2\n"
+        with self.assertRaises(HTTPException) as ctx:
+            _run(read_csv_rows(
+                _FakeRequest(body, content_type=None), ["a", "b"]))
+        self.assertEqual(ctx.exception.status_code, 415)
+
+    def test_content_type_with_charset_param_is_accepted(self):
+        # A charset parameter is routine (axios/browsers add one) and
+        # must not be treated as "wrong type".
+        body = b"a,b\n1,2\n"
+        rows = _run(read_csv_rows(
+            _FakeRequest(body, content_type="text/csv; charset=utf-8"),
+            ["a", "b"]))
         self.assertEqual(rows, [{"a": "1", "b": "2"}])
 
     def test_ragged_row_with_extra_columns_is_a_clean_422(self):

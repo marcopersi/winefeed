@@ -285,6 +285,7 @@
           "actions": "Aktionen"
         },
         "mixedLot": "Mischlos",
+        "partialImportWarning": "{{count}} Lose beim Import übersprungen (Preis nicht lesbar) -- Katalog ggf. unvollständig.",
         "statusLabels": {
           "needs_review": "Zu prüfen",
           "matched": "Bestätigt",
@@ -297,7 +298,8 @@
           "QUANTITY_UNKNOWN": "Menge unbekannt",
           "ESTIMATE_UNAVAILABLE": "Keine Schätzung",
           "FX_UNAVAILABLE": "Kein Wechselkurs verfügbar",
-          "INSUFFICIENT_DATA": "Zu wenig Preishistorie ({{n}} Beobachtungen)"
+          "INSUFFICIENT_DATA": "Zu wenig Preishistorie ({{n}} Beobachtungen)",
+          "MIXED_LOT": "Mischlos -- nicht bewertbar"
         },
         "candidatesTitle": "Vorgeschlagene Treffer",
         "noCandidates": "Keine Vorschläge -- unten manuell suchen.",

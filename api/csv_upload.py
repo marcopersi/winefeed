@@ -30,7 +30,24 @@ async def read_csv_rows(request, required_columns, optional_columns=()):
     HTTPException(413) on a body over MAX_BODY_BYTES, HTTPException(422)
     on an unparseable/empty header, an unknown or duplicate column, a
     missing required column, a cell over MAX_CELL_LENGTH, or more than
-    MAX_ROWS data rows -- never a silent truncation."""
+    MAX_ROWS data rows -- never a silent truncation.
+
+    Also enforces the ``Content-Type: text/csv`` this module's own
+    docstring assumes as its CSRF defense (a cross-site HTML form can
+    only submit one of the three CORS-"simple" content types --
+    ``application/x-www-form-urlencoded``, ``multipart/form-data``, or
+    ``text/plain`` -- never ``text/csv``, so the browser always
+    preflights a genuine ``text/csv`` request). Without this check, a
+    hostile ``<form enctype="text/plain">`` could still reach this far:
+    the browser would send ``Content-Type: text/plain`` (CORS-simple,
+    no preflight, so the CORS allowlist never even gets consulted) and
+    this function would happily parse whatever body that form produced
+    -- silently voiding the exact protection the module docstring
+    describes. HTTPException(415), not 422, since this is about the
+    envelope, not the CSV content itself."""
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type != "text/csv":
+        raise HTTPException(415, "Content-Type must be text/csv")
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)

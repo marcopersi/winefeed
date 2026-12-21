@@ -296,9 +296,27 @@ export function uploadCatalogFile({
   // multipart boundary itself from the FormData instance. Setting
   // "multipart/form-data" manually would omit that boundary and the
   // server could not parse the body at all.
+  //
+  // DELIBERATE CSRF defense, not dead code -- unlike triggerImport's
+  // _FORCE_PREFLIGHT_BODY above, the server (catalog_scan.py's
+  // upload_catalog_file) ACTUALLY CHECKS this header's value, and
+  // rejects its absence with 400. That check -- not this line -- is
+  // what makes the defense real: a forged request is never built with
+  // this file's code, so a header only WE add protects nothing by
+  // itself (a header-less or custom-value request from an attacker's
+  // own script would sail through a check that only lived here). With
+  // the server-side check in place, a request missing the header (a
+  // plain cross-site <form>, which cannot set custom headers at all,
+  // or a hostile fetch()/XHR that doesn't bother) is refused outright;
+  // a request that DOES include it becomes CORS non-simple, so the
+  // browser preflights it, and the CORS origin allowlist (main.py)
+  // then blocks the actual request for any disallowed origin --
+  // including a same-SITE-but-different-origin one that SameSite=Lax
+  // alone would not stop.
   return axios.post(`${API_BASE}/admin/catalog-scans/upload-file`, form, {
     timeout: CATALOG_SCAN_INGEST_TIMEOUT_MS,
     withCredentials: true,
+    headers: { "X-Requested-With": "XMLHttpRequest" },
   });
 }
 

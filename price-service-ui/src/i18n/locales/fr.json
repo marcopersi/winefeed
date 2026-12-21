@@ -285,6 +285,7 @@
           "actions": "Actions"
         },
         "mixedLot": "Lot mixte",
+        "partialImportWarning": "{{count}} lot(s) ignoré(s) lors de l'import (prix illisible) -- le catalogue est peut-être incomplet.",
         "statusLabels": {
           "needs_review": "À vérifier",
           "matched": "Confirmé",
@@ -297,7 +298,8 @@
           "QUANTITY_UNKNOWN": "Quantité inconnue",
           "ESTIMATE_UNAVAILABLE": "Aucune estimation",
           "FX_UNAVAILABLE": "Aucun taux de change disponible",
-          "INSUFFICIENT_DATA": "Historique des prix insuffisant ({{n}} observations)"
+          "INSUFFICIENT_DATA": "Historique des prix insuffisant ({{n}} observations)",
+          "MIXED_LOT": "Lot mixte -- non évaluable"
         },
         "candidatesTitle": "Correspondances suggérées",
         "noCandidates": "Aucune suggestion -- recherchez manuellement ci-dessous.",
