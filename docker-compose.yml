@@ -8,7 +8,11 @@ services:
       DB_PATH: /data/wine_auction_prices.sqlite
       AUTH_DB_PATH: /data/app_auth.sqlite
       CORS_ORIGINS: ${CORS_ORIGINS}
-      JWT_SECRET: ${JWT_SECRET}
+      # Compose's bare `${JWT_SECRET}` form accepts an unset/empty value
+      # with only a warning and passes an empty string through -- and
+      # auth.py then silently falls back to its publicly known dev
+      # signing secret. `:?` makes `docker compose up` fail hard instead.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env -- see .env.example}
       COOKIE_SECURE: "true"
       INGEST_TRIGGER_TOKEN: ${INGEST_TRIGGER_TOKEN}
     volumes:
@@ -16,7 +20,8 @@ services:
       # data/ pipeline source directory (build_db.py, forecast/, ...).
       # DATA_DIR must point outside the repo on the host; see .env.example.
       - ${DATA_DIR:-/opt/winefeed/data}:/data
-    networks: [internal]
+    networks:
+      internal:
 
   web:
     build:
@@ -24,7 +29,12 @@ services:
       dockerfile: deploy/Dockerfile.web
     restart: unless-stopped
     depends_on: [api]
-    networks: [internal]
+    networks:
+      internal:
+        # Pinned so Caddy (deploy/Caddyfile) and Uvicorn (deploy/
+        # Dockerfile.api) can each trust one exact known address for
+        # the client-IP-forwarding hop, instead of the whole subnet.
+        ipv4_address: 172.28.0.11
 
   # Outbound-only connection to Cloudflare -- no inbound port is
   # published on the host by any service in this file. TLS, DNS and
@@ -39,7 +49,17 @@ services:
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on: [web]
-    networks: [internal]
+    networks:
+      internal:
+        # Pinned -- this is the one address deploy/Caddyfile's
+        # trusted_proxies trusts to set CF-Connecting-IP (the tunnel's
+        # only hop into the compose network; no public port is ever
+        # published, so Cloudflare's own public edge IP ranges never
+        # actually connect to anything in this file).
+        ipv4_address: 172.28.0.10
 
 networks:
   internal:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

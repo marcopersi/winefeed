@@ -4,13 +4,40 @@
 # directly, no port published on the host). Running our own ACME/HTTPS
 # here would be redundant and would require a publicly reachable :443,
 # which the tunnel-only setup deliberately avoids.
+{
+	servers {
+		# cloudflared is the ONLY thing that ever connects to this
+		# container (no port is published on the host) -- its pinned
+		# address from docker-compose.yml's `internal` network, not
+		# Cloudflare's public edge IP ranges: the tunnel removes that
+		# direct hop entirely, so Cloudflare's edge never itself
+		# connects here. Trusting this one address is what makes it
+		# safe to read CF-Connecting-IP below instead of a
+		# client-forgeable X-Forwarded-For chain -- Cloudflare's edge
+		# always sets CF-Connecting-IP itself from the real visitor
+		# connection and overwrites any client-supplied copy of that
+		# header, and cloudflared passes it through unchanged.
+		trusted_proxies static 172.28.0.10/32
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
 :80 {
 	encode gzip
 
 	# /v1/* (including /v1/docs, /v1/redoc, /v1/openapi.json) goes to
 	# the API container; everything else is the built SPA.
 	handle /v1/* {
-		reverse_proxy api:8000
+		reverse_proxy api:8000 {
+			# Without this, Caddy would forward the (CF-Connecting-IP
+			# derived) resolved {client_ip} ADDED ON TOP OF whatever
+			# X-Forwarded-For already arrived -- which can itself carry
+			# client-forged entries Cloudflare only appends to, not
+			# replaces. Overriding it to exactly {client_ip} gives
+			# Uvicorn's --forwarded-allow-ips (deploy/Dockerfile.api)
+			# a single trustworthy value to read, not a mixed chain.
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	handle {
