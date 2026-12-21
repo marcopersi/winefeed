@@ -14,6 +14,8 @@ import SearchPanel from "./components/SearchPanel.jsx";
 import Tabs from "./components/Tabs.jsx";
 import TopWinesPanel from "./components/TopWinesPanel.jsx";
 import AdminAuditLog from "./pages/AdminAuditLog.jsx";
+import AdminCatalogScan from "./pages/AdminCatalogScan.jsx";
+import AdminCatalogScanDetail from "./pages/AdminCatalogScanDetail.jsx";
 import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AdminSearchLog from "./pages/AdminSearchLog.jsx";
 import AdminUsers from "./pages/AdminUsers.jsx";
@@ -58,16 +60,19 @@ function AppShell() {
   // management, not a wine-browsing view -- so the search/top tab bar
   // (which has no "active" state that would make sense there) is hidden
   // on those routes instead of misleadingly showing "Search" as active.
-  const isAccountRoute = [
-    "/login",
-    "/register",
-    "/profile",
-    "/tos",
-    "/admin/users",
-    "/admin/search-log",
-    "/admin/audit-log",
-    "/admin/dashboard",
-  ].includes(location.pathname);
+  const isAccountRoute =
+    [
+      "/login",
+      "/register",
+      "/profile",
+      "/tos",
+      "/admin/users",
+      "/admin/search-log",
+      "/admin/audit-log",
+      "/admin/dashboard",
+      "/admin/catalog-scans",
+    ].includes(location.pathname) ||
+    location.pathname.startsWith("/admin/catalog-scans/");
 
   function openWineFromLeaderboard(wine) {
     setSelectedWine(wine);
@@ -134,6 +139,11 @@ function AppShell() {
         <Route path="/admin/search-log" element={<AdminSearchLog />} />
         <Route path="/admin/audit-log" element={<AdminAuditLog />} />
         <Route path="/admin/dashboard" element={<AdminDashboard />} />
+        <Route path="/admin/catalog-scans" element={<AdminCatalogScan />} />
+        <Route
+          path="/admin/catalog-scans/:scanId"
+          element={<AdminCatalogScanDetail />}
+        />
         <Route path="*" element={<Navigate to="/search" replace />} />
       </Routes>
     </div>

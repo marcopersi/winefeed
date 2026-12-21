@@ -202,6 +202,119 @@
         "dispatchFailed": "Le déclenchement du workflow a échoué. Veuillez réessayer plus tard.",
         "generic": "Échec de l'opération. Veuillez réessayer."
       }
+    },
+    "catalogScan": {
+      "navLabel": "Scanner de catalogue",
+      "title": "Scanner de catalogue",
+      "intro": "Analyse le catalogue d'une vente aux enchères à venir à la recherche de lots qui semblent sous-évalués par rapport à leur propre historique de prix. Rien n'est jamais associé automatiquement -- chaque lot nécessite une confirmation humaine avant de compter.",
+      "list": {
+        "title": "Vos scans",
+        "empty": "Aucun scan pour l'instant -- lancez-en un ci-dessous.",
+        "columns": {
+          "label": "Libellé",
+          "house": "Maison",
+          "source": "Source",
+          "auction": "Enchère",
+          "rowCount": "Lots",
+          "matched": "Confirmés",
+          "needsReview": "À vérifier",
+          "uploadedAt": "Importé",
+          "actions": "Actions"
+        },
+        "sourceLabels": {
+          "fetch": "Récupération en direct",
+          "file": "Import de fichier",
+          "csv": "CSV"
+        },
+        "viewButton": "Voir",
+        "deleteButton": "Supprimer",
+        "confirmDelete": "Vraiment supprimer ce scan ? Cette action est irréversible.",
+        "confirmDeleteButton": "Oui, supprimer",
+        "cancelButton": "Annuler"
+      },
+      "forms": {
+        "fetchTitle": "Récupérer depuis un catalogue en direct",
+        "fetchHint": "Steinfels et Weinboerse.ch uniquement -- ces maisons publient des estimations pour une enchère ouverte avant sa clôture.",
+        "fileTitle": "Importer un fichier de catalogue",
+        "fileHint": "Pour l'instant, Denz Weine uniquement -- un PDF de catalogue avant-vente.",
+        "csvTitle": "Importer un CSV",
+        "csvHint": "Solution de repli pour toute maison sans parser dédié ci-dessus. Colonnes obligatoires : lot_no, wine, producer, vintage, quantity, estimate_low, estimate_high, currency. Facultatives : bottle_size, description.",
+        "houseLabel": "Maison",
+        "houseNameLabel": "Nom de la maison",
+        "auctionIdLabel": "URL ou ID de l'enchère",
+        "auctionTitleLabel": "Titre de l'enchère",
+        "auctionDateLabel": "Date de l'enchère",
+        "premiumRateLabel": "Commission acheteur (%)",
+        "premiumRateHint": "Une estimation publiée s'entend généralement hors commission acheteur -- indiquez le taux publié par la maison pour que le score compare des éléments comparables.",
+        "labelLabel": "Libellé (facultatif)",
+        "fileLabel": "Fichier",
+        "submitButton": "Lancer le scan",
+        "submitting": "Scan en cours… cela peut prendre une à deux minutes ({{elapsed}}s)",
+        "timeoutNote": "Toujours aucune réponse -- le scan est peut-être encore en cours côté serveur. Recharger la liste ci-dessous plutôt que de réessayer évite de le lancer deux fois."
+      },
+      "errors": {
+        "loadFailed": "La liste des scans n'a pas pu être chargée pour le moment.",
+        "startFailed": "Échec de l'opération. Vérifiez les champs et réessayez.",
+        "actionFailed": "Échec de l'opération. Veuillez réessayer."
+      },
+      "detail": {
+        "backLink": "Retour aux scans",
+        "deleteScanButton": "Supprimer le scan",
+        "confirmDeleteScan": "Vraiment supprimer ce scan et tous ses lots ? Cette action est irréversible.",
+        "sections": {
+          "ranked": "Classement (confirmés, notés)",
+          "unscored": "Confirmés, non notables",
+          "review": "À vérifier"
+        },
+        "empty": {
+          "ranked": "Aucun lot noté pour l'instant -- confirmez une correspondance ci-dessous pour la voir ici.",
+          "unscored": "Aucun.",
+          "review": "Aucun."
+        },
+        "columns": {
+          "lot": "Lot",
+          "wine": "Vin",
+          "vintage": "Millésime",
+          "quantity": "Qté",
+          "estimate": "Estimation",
+          "bottleSize": "Format",
+          "score": "Score",
+          "median": "Médiane",
+          "nObs": "Obs.",
+          "status": "Statut",
+          "actions": "Actions"
+        },
+        "mixedLot": "Lot mixte",
+        "statusLabels": {
+          "needs_review": "À vérifier",
+          "matched": "Confirmé",
+          "rejected": "Rejeté",
+          "unresolved": "Non résolu (vin modifié)"
+        },
+        "flags": {
+          "SIZE_MISMATCH": "Format de bouteille non standard",
+          "NV_NOT_SCORABLE": "Sans millésime (NV)",
+          "QUANTITY_UNKNOWN": "Quantité inconnue",
+          "ESTIMATE_UNAVAILABLE": "Aucune estimation",
+          "FX_UNAVAILABLE": "Aucun taux de change disponible",
+          "INSUFFICIENT_DATA": "Historique des prix insuffisant ({{n}} observations)"
+        },
+        "candidatesTitle": "Correspondances suggérées",
+        "noCandidates": "Aucune suggestion -- recherchez manuellement ci-dessous.",
+        "confirmButton": "Confirmer",
+        "rejectButton": "Rejeter",
+        "rematchToggle": "Corriger le texte",
+        "rematchSubmit": "Rechercher à nouveau",
+        "rematchCancel": "Annuler",
+        "rematchProducerLabel": "Producteur",
+        "rematchWineLabel": "Vin",
+        "rematchRegionLabel": "Région (facultative)",
+        "searchToggle": "Recherche manuelle",
+        "searchPlaceholder": "Rechercher par producteur ou nom de vin",
+        "searchButton": "Rechercher",
+        "searchNoResults": "Aucune correspondance trouvée.",
+        "useThisButton": "Utiliser celui-ci"
+      }
     }
   },
   "mfa": {

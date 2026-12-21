@@ -51,6 +51,9 @@ export default function AuthHeaderStatus() {
           <Link to="/admin/dashboard" className="app-auth-link">
             {t("admin.dashboard.navLabel")}
           </Link>
+          <Link to="/admin/catalog-scans" className="app-auth-link">
+            {t("admin.catalogScan.navLabel")}
+          </Link>
         </>
       )}
       <Link to="/profile" className="app-auth-link">

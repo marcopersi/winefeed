@@ -223,3 +223,109 @@ export function triggerImport() {
     withCredentials: true,
   });
 }
+
+// ---------------------------------------------------------------------
+// Phase 4a "Katalog-Scanner"
+// ---------------------------------------------------------------------
+
+// A real catalog fetch (api/catalog_scan.py) can take 60-100+ seconds
+// end to end (confirmed against the real Steinfels API: ~85s for a
+// 3045-lot auction, cold) -- every other call in this file talks only
+// to the local auth/price DB and keeps the short module default.
+const CATALOG_SCAN_INGEST_TIMEOUT_MS = 300000;
+
+// Trailing slash matters: FastAPI 307-redirects a GET without it, which
+// the Vite dev-proxy does not reliably follow the same way a browser
+// hitting the real deployed origin would -- always call the exact path
+// the router registers (api/catalog_scan.py: `@router.get("/")`).
+export function fetchCatalogScans() {
+  return axios.get(`${API_BASE}/admin/catalog-scans/`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function fetchCatalogScan(scanId) {
+  return axios.get(`${API_BASE}/admin/catalog-scans/${scanId}`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function deleteCatalogScan(scanId) {
+  return axios.delete(`${API_BASE}/admin/catalog-scans/${scanId}`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function patchCatalogScanLot(scanId, lotId, body) {
+  return axios.patch(
+    `${API_BASE}/admin/catalog-scans/${scanId}/lots/${lotId}`,
+    body,
+    { timeout: TIMEOUT_MS, withCredentials: true },
+  );
+}
+
+// body: { house, auction_url_or_id, auction_title, auction_date,
+// premium_rate, label? } -- field names match CatalogScanFetchRequest
+// (api/schemas.py) verbatim, this is sent as a plain JSON body.
+export function fetchCatalogFromUrl(body) {
+  return axios.post(`${API_BASE}/admin/catalog-scans/fetch`, body, {
+    timeout: CATALOG_SCAN_INGEST_TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+export function uploadCatalogFile({
+  house,
+  premiumRate,
+  auctionTitle,
+  auctionDate,
+  label,
+  file,
+}) {
+  const form = new FormData();
+  form.append("house", house);
+  form.append("premium_rate", premiumRate);
+  form.append("auction_title", auctionTitle);
+  form.append("auction_date", auctionDate);
+  if (label) form.append("label", label);
+  form.append("file", file);
+  // No explicit Content-Type here -- the browser must set the
+  // multipart boundary itself from the FormData instance. Setting
+  // "multipart/form-data" manually would omit that boundary and the
+  // server could not parse the body at all.
+  return axios.post(`${API_BASE}/admin/catalog-scans/upload-file`, form, {
+    timeout: CATALOG_SCAN_INGEST_TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
+// api/catalog_scan.py's CSV fallback takes house/auction_title/
+// auction_date/premium_rate/label as QUERY params (not JSON, not form
+// fields) and the CSV text itself as a raw text/csv body -- matches
+// csv_upload.py's own convention (a raw text/csv body deliberately
+// forces a CORS preflight, the same CSRF defense admin.py's PATCH
+// endpoints rely on, see csv_upload.py's own module docstring).
+export function uploadCatalogCsv({
+  houseName,
+  premiumRate,
+  auctionTitle,
+  auctionDate,
+  label,
+  csvText,
+}) {
+  return axios.post(`${API_BASE}/admin/catalog-scans/upload`, csvText, {
+    params: {
+      house_name: houseName,
+      auction_title: auctionTitle,
+      auction_date: auctionDate,
+      premium_rate: premiumRate,
+      ...(label ? { label } : {}),
+    },
+    headers: { "Content-Type": "text/csv" },
+    timeout: CATALOG_SCAN_INGEST_TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
