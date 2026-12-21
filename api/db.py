@@ -18,6 +18,7 @@ import datetime
 import logging
 import os
 import sqlite3
+import threading
 
 from fastapi import HTTPException
 
@@ -238,3 +239,89 @@ def historical_price_stats(conn, wine_id, vintage, before_date=None):
         "n_obs": len(prices),
         "latest_observation_date": rows[-1]["lot_date"],
     }
+
+
+# GET /v1/stats' plausibility clamp on lot_date, shared by the precompute
+# build step (data/build_stats.py, which MUST mirror this literal -- same
+# decoupling convention as FORECAST_MODEL_VERSION above, data/ never
+# imports api/) and this module's own live-fallback path below. No row
+# actually violates this on the real DB (verified against the local copy,
+# 2026-12-22: zero PRICEABLE rows outside 1998-01-31..2026-12-10) -- this
+# is a defensive backstop against a future mis-parsed date (an
+# accidental "0001-01-01" sentinel, or an impossible future typo), not a
+# fix for an observed problem.
+STATS_MIN_DATE = "1900-01-01"
+
+# Measured on the real local DB (~1.48M PRICEABLE rows, EXPLAIN QUERY
+# PLAN: index on lot_kind only, not a covering index for the rest of
+# PRICEABLE's predicates): COUNT(*) and MIN/MAX(lot_date) each took
+# 2-3.5s warm, 20-27s cold (a concurrent DB rebuild was writing to the
+# same disk at the time, worst case but not implausible on a monthly-
+# rebuild schedule). /v1/stats is meant to back a pre-login hero page
+# every visitor hits, on a 2-vCPU server -- too slow to compute per
+# request. The real path is data/build_stats.py's precompute into
+# stats_summary (same pattern as price_forecasts); this in-process cache
+# below is only a fallback for a DB that hasn't had that step run against
+# it yet (e.g. right after this feature ships, before the next monthly
+# rebuild).
+_stats_cache_lock = threading.Lock()
+_stats_cache = {"identity": None, "value": None}
+
+
+def _db_identity():
+    """(path, mtime, size) for the current ``DB_PATH`` -- cheap proxy for
+    "is this the same DB file as last time", so the live-fallback cache
+    below self-invalidates across a rebuild (new file, different mtime/
+    size) without needing a TTL. ``None`` if the file can't be stat'd
+    (never cache in that case -- next call just tries again)."""
+    try:
+        st = os.stat(DB_PATH)
+    except OSError:
+        return None
+    return (DB_PATH, st.st_mtime_ns, st.st_size)
+
+
+def _compute_stats_live(conn):
+    wine_count = conn.execute("SELECT COUNT(*) FROM wines").fetchone()[0]
+    today = datetime.date.today().isoformat()
+    price_record_count, earliest, latest = conn.execute(
+        f"""
+        SELECT COUNT(*), MIN(l.lot_date), MAX(l.lot_date)
+        FROM lots l
+        WHERE {PRICEABLE} AND l.lot_date >= ? AND l.lot_date <= ?
+        """,
+        (STATS_MIN_DATE, today)).fetchone()
+    return {
+        "wine_count": wine_count,
+        "price_record_count": price_record_count,
+        "earliest_price_date": earliest,
+        "latest_price_date": latest,
+    }
+
+
+def get_stats(conn):
+    """GET /v1/stats' data: prefers the precomputed ``stats_summary``
+    singleton row (data/build_stats.py); falls back to computing it live
+    -- cached per DB file identity, see ``_db_identity`` -- if that table
+    doesn't exist yet on this deployment's DB. Unlike /wines/{id}/forecast's
+    UNAVAILABLE flag, there's no "unavailable" shape in this endpoint's
+    fixed response contract, so a missing table degrades to the slow path
+    instead of an error -- correct, cacheable numbers either way, just not
+    always instant."""
+    try:
+        row = conn.execute(
+            "SELECT wine_count, price_record_count, earliest_price_date,"
+            " latest_price_date FROM stats_summary WHERE id = 1").fetchone()
+        if row is not None:
+            return dict(row)
+    except sqlite3.OperationalError as e:
+        if "no such table: stats_summary" not in str(e):
+            raise
+    identity = _db_identity()
+    with _stats_cache_lock:
+        if identity is not None and _stats_cache["identity"] == identity:
+            return _stats_cache["value"]
+        value = _compute_stats_live(conn)
+        _stats_cache["identity"] = identity
+        _stats_cache["value"] = value
+        return value
