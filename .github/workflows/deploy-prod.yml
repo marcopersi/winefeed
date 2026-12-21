@@ -1,0 +1,72 @@
+# Deploys a tagged release to the netcup VPS (deploy/README.md) by SSHing in
+# and re-running the same `git checkout` + `docker compose up -d --build`
+# steps that README documents as the manual process -- this just automates
+# them on `git push --tags`.
+#
+# Required GitHub secrets:
+#   WINEFEED_DEPLOY_SSH_KEY  -- private half of a winefeed-exclusive ed25519
+#                               deploy key (NOT shared with the unrelated
+#                               anlageheld project on the same server; its
+#                               public half was appended to, never replacing,
+#                               root@<host>'s ~/.ssh/authorized_keys)
+#   WINEFEED_DEPLOY_HOST     -- server IP/hostname
+#   WINEFEED_DEPLOY_USER     -- SSH user (root)
+
+name: Deploy Prod
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy tag to netcup VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate tag format
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo "::error::Unexpected tag format: $TAG"; exit 1; }
+
+      - name: Write SSH deploy key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.WINEFEED_DEPLOY_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/winefeed_deploy
+          chmod 600 ~/.ssh/winefeed_deploy
+
+      - name: Deploy over SSH
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.WINEFEED_DEPLOY_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.WINEFEED_DEPLOY_USER }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ssh -i ~/.ssh/winefeed_deploy -o StrictHostKeyChecking=accept-new \
+              -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+              "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" \
+              "cd /opt/winefeed && git fetch --tags && git checkout '$TAG' && docker compose up -d --build"
+
+      - name: Smoke test (https://finewineprice.com/v1/openapi.json)
+        run: |
+          for i in $(seq 1 15); do
+            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://finewineprice.com/v1/openapi.json || true)
+            if [ "$status" = "200" ]; then
+              echo "OK: got 200 after ${i} attempt(s)"
+              exit 0
+            fi
+            echo "Attempt ${i}: got '${status}', retrying in 10s..."
+            sleep 10
+          done
+          echo "::error::Smoke test failed: https://finewineprice.com/v1/openapi.json never returned 200"
+          exit 1

@@ -9,7 +9,7 @@ inside the compose network.
 
 1. Install Docker + the Compose plugin (netcup's Debian/Ubuntu images:
    `curl -fsSL https://get.docker.com | sh`, Compose v2 ships with it).
-2. `git clone` this repo (or `rsync` it) to the server, e.g. `/opt/winefeed/app`.
+2. `git clone` this repo (or `rsync` it) to the server, e.g. `/opt/winefeed`.
 3. Create the runtime data directory **outside** the repo checkout:
    `mkdir -p /opt/winefeed/data`
 4. Copy the current price DB there:
@@ -40,11 +40,13 @@ needs to propagate the tunnel route).
 ## Redeploying after a new merge
 
 ```
-git pull
+git checkout master && git pull
 docker compose up -d --build
 ```
 
-The `api`/`web` images rebuild; `cloudflared` doesn't need to.
+`git checkout master` matters after a tagged release deploy (see below)
+left the server on a detached `HEAD` -- skip it if you're already on
+`master`. The `api`/`web` images rebuild; `cloudflared` doesn't need to.
 
 ## Updating the price DB (existing Samsung-disk workflow, AGENTS.md)
 
@@ -53,6 +55,30 @@ After the usual `rsync` back to the Samsung disk, also copy the fresh
 `docker compose restart api` (it's opened read-only, `mode=ro`, but a
 new file needs a fresh `sqlite3.connect` to be picked up).
 
+## Releasing (automated prod deploy)
+
+`.github/workflows/deploy-prod.yml` triggers on any pushed tag matching
+`v*` and deploys that tag to the netcup VPS over SSH (`git fetch --tags`
++ `git checkout <tag>` + `docker compose up -d --build` in `/opt/winefeed`),
+then smoke-tests `https://finewineprice.com/v1/openapi.json` (retries for
+up to ~2.5 minutes, since the tunnel + container start can take a moment).
+
+To cut a release:
+
+```
+git tag vX.Y.Z
+git push --tags
+```
+
+Watch it in the Actions tab ("Deploy Prod"). If the smoke test fails, the
+server is left on the new tag's containers (no auto-rollback) -- check
+`docker compose logs -f api web cloudflared` on the server and fix forward,
+or `git checkout <previous-tag> && docker compose up -d --build` to revert.
+
+Required repo secrets: `WINEFEED_DEPLOY_SSH_KEY` (private half of a
+winefeed-exclusive ed25519 key -- deliberately not shared with any other
+project's deploy key), `WINEFEED_DEPLOY_HOST`, `WINEFEED_DEPLOY_USER`.
+
 ## Known gaps, not blocking this first deploy
 
 - `auth_db.py`'s mutable app DB (users/sessions/catalog_scans/...) is
@@ -60,5 +86,3 @@ new file needs a fresh `sqlite3.connect` to be picked up).
   Postgres. Fine for an initial single-admin/small-user launch; a
   Postgres migration is the right next step once there's real
   concurrent write traffic, not a blocker for going live today.
-- No automated CI/CD deploy step yet -- `git pull` + `docker compose up
-  -d --build` is a manual SSH step for now.
