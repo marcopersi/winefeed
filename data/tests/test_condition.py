@@ -89,6 +89,24 @@ class TestStripConditionNotes(unittest.TestCase):
             "Etikett befleckt und leicht geschürft, Kapsel verkrustet,"
             " Zeichen von Ausfluss")
 
+    def test_detached_label_condition_note(self):
+        # "abgelöst" (detached label/capsule) was missing from the
+        # vocabulary until a mixed_lots.py audit found it in real
+        # weinboerse text ("1x leicht abgelöst, 1x angerissen").
+        cleaned, note = strip_condition_notes(
+            "Volnay 1er Clos des Chenes; Etikett leicht abgelöst")
+        self.assertEqual(cleaned, "Volnay 1er Clos des Chenes")
+        self.assertEqual(note, "Etikett leicht abgelöst")
+
+    def test_defective_label_condition_note(self):
+        # "defekt" (defective), same audit as abgelöst above -- confirmed
+        # real: "Etiketten: 1x defekt, 2x geschürft".
+        cleaned, note = strip_condition_notes(
+            "Chambolle-Musigny 1er Les Charmes; Etiketten: 1x defekt,"
+            " 2x geschürft")
+        self.assertEqual(cleaned, "Chambolle-Musigny 1er Les Charmes")
+        self.assertEqual(note, "Etiketten: 1x defekt, 2x geschürft")
+
     def test_appended_with_no_separator(self):
         cleaned, note = strip_condition_notes(
             "Mazis-Chambertin Grand Cru Vieilles Vignes"

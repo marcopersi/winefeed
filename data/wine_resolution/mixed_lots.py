@@ -10,6 +10,8 @@ Classification operates on a *source lot group*: all rows sharing
 """
 import re
 
+from .condition import CONDITION_WORD
+
 KIND_SINGLE = "SINGLE"
 KIND_MIXED = "MIXED"
 KIND_UNKNOWN = "UNKNOWN"
@@ -44,20 +46,26 @@ _ITEM_ENUMERATION = re.compile(r"\b\d+\s*x\b", re.IGNORECASE)
 # level/label condition using the exact same "Nx <token>" shape for bottles
 # that are all the same wine and vintage -- confirmed real, full-DB audit:
 # "Chambertin Clos de Bèze Grand Cru, 1x 2.5cm, 4x 1cm, Etiketten ganz
-# leicht gewellt..." (one Jahrgang 1996 lot, 5 bottles graded individually)
-# and "6x TS, 6x TS/VTS" (one Jahrgang 1986 lot). Counting these as
-# "distinct sub-items" silently lost real price data for thousands of
-# otherwise-clean single-wine lots. A "Nx <token>" occurrence is only real
-# multi-item evidence when the token after it is NOT one of these standard
-# ullage codes (HS/TS/VTS/MS/IN, including their "/"-combinations), a
-# fill-level measurement ("2.5cm", "0.5cm"), or a label/capsule condition
-# word (reusing condition.py's own vocabulary, since it is the same noise
-# class) -- not a year, not a cuvée/wine name, which this must not touch.
+# leicht gewellt..." (one Jahrgang 1996 lot, 5 bottles graded individually),
+# "6x TS, 6x TS/VTS" (one Jahrgang 1986 lot), and "Etiketten: 2x stark
+# befleckt, 2x leicht befleckt" / "1x leicht abgelöst, 1x angerissen" (a
+# severity adverb -- "leicht"/"stark", optionally "ganz"/"sehr" intensified
+# -- can sit between the count and the condition word; a first version of
+# this exclusion missed that and still misclassified these as mixed lots).
+# Counting these as "distinct sub-items" silently lost real price data for
+# thousands of otherwise-clean single-wine lots. A "Nx <token>" occurrence
+# is only real multi-item evidence when the token after it is NOT one of
+# these standard ullage codes (HS/TS/VTS/MS/IN, including their
+# "/"-combinations), a fill-level measurement ("2.5cm", "0.5cm"), or a
+# label/capsule condition word (reusing condition.py's own vocabulary,
+# since it is the same noise class) -- not a year, not a cuvée/wine name,
+# which this must not touch.
+_SEVERITY_ADVERB = r"(?:ganz\s+|sehr\s+)?(?:leicht|stark)\s+"
 _NON_ITEM_FOLLOWER = re.compile(
     r"\b\d+\s*x\s*(?:"
     r"(?:HS|TS|VTS|MS|IN)(?:\s*/\s*(?:HS|TS|VTS|MS|IN))*\b"
     r"|\d+(?:[.,]\d+)?\s*cm\b"
-    r"|etikett\w*|kapsel\w*"
+    rf"|(?:{_SEVERITY_ADVERB})?(?:{CONDITION_WORD})"
     r")",
     re.IGNORECASE)
 
