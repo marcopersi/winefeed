@@ -32,7 +32,8 @@ class TestSearch(unittest.TestCase):
         conn.executescript("""
             CREATE TABLE wines (
                 id INTEGER PRIMARY KEY, stable_key TEXT, canonical_name TEXT,
-                producer TEXT, region TEXT);
+                canonical_name_ci TEXT, producer TEXT, producer_ci TEXT,
+                region TEXT);
             CREATE TABLE providers (id INTEGER PRIMARY KEY, name TEXT);
             CREATE TABLE auctions (
                 id INTEGER PRIMARY KEY, provider_id INTEGER, location TEXT);
@@ -52,16 +53,20 @@ class TestSearch(unittest.TestCase):
                 q975_eur REAL, flags TEXT,
                 created_at TEXT);
             INSERT INTO wines VALUES
-                (1, 'sk-1', 'Château Montrose', 'Château Montrose', 'Saint-Estèphe'),
-                (2, 'sk-2', 'Montrose 2015', NULL, NULL),
-                (3, 'sk-3', 'Domaine Ravaut Corton-Bressandes', 'Domaine Ravaut',
-                 'Corton'),
-                (4, 'sk-4', 'Pinot_Noir Reserve', NULL, NULL),
-                (5, 'sk-5', 'Pinots Noir Reserve', NULL, NULL),
-                (6, 'sk-6', 'A%B Edition', NULL, NULL),
-                (7, 'sk-7', 'AxyzB Edition', NULL, NULL),
-                (8, 'sk-8', 'Graubünden Pinot Noir', 'Weingut Donatsch',
-                 'Graubünden');
+                (1, 'sk-1', 'Château Montrose', 'château montrose',
+                 'Château Montrose', 'château montrose', 'Saint-Estèphe'),
+                (2, 'sk-2', 'Montrose 2015', 'montrose 2015', NULL, NULL, NULL),
+                (3, 'sk-3', 'Domaine Ravaut Corton-Bressandes',
+                 'domaine ravaut corton-bressandes', 'Domaine Ravaut',
+                 'domaine ravaut', 'Corton'),
+                (4, 'sk-4', 'Pinot_Noir Reserve', 'pinot_noir reserve',
+                 NULL, NULL, NULL),
+                (5, 'sk-5', 'Pinots Noir Reserve', 'pinots noir reserve',
+                 NULL, NULL, NULL),
+                (6, 'sk-6', 'A%B Edition', 'a%b edition', NULL, NULL, NULL),
+                (7, 'sk-7', 'AxyzB Edition', 'axyzb edition', NULL, NULL, NULL),
+                (8, 'sk-8', 'Graubünden Pinot Noir', 'graubünden pinot noir',
+                 'Weingut Donatsch', 'weingut donatsch', 'Graubünden');
             INSERT INTO providers VALUES (1, 'koppe');
             INSERT INTO auctions VALUES (1, 1, 'Köln');
             INSERT INTO lots VALUES
@@ -185,9 +190,19 @@ class TestSearch(unittest.TestCase):
     def test_search_case_insensitive_for_accented_letters(self):
         # Senior-review finding: SQLite's LIKE is ASCII-only case folding
         # by default, so a lowercase query would miss an uppercase
-        # accented match ("GRAUBÜNDEN" vs "graubünden") without the
-        # registered ulower() function.
+        # accented match ("GRAUBÜNDEN" vs "graubünden") without matching
+        # against the precomputed Unicode-lowercased canonical_name_ci
+        # column (backlog Ticket 6 -- a registered ulower() UDF used to
+        # do this per-row instead, removed 2026-12-23).
         resp = self.client.get("/v1/search", params={"q": "graubünden"})
+        names = [r["canonical_name"] for r in resp.json()["results"]]
+        self.assertIn("Graubünden Pinot Noir", names)
+
+    def test_search_case_insensitive_for_producer(self):
+        # producer_ci gets the same treatment as canonical_name_ci above --
+        # a mixed-case query must still match wine 8's producer
+        # ("Weingut Donatsch") via producer_ci, not just canonical_name_ci.
+        resp = self.client.get("/v1/search", params={"q": "DONATSCH"})
         names = [r["canonical_name"] for r in resp.json()["results"]]
         self.assertIn("Graubünden Pinot Noir", names)
 
@@ -565,7 +580,8 @@ class TestForecastWithoutForecastsTable(unittest.TestCase):
         conn.executescript("""
             CREATE TABLE wines (
                 id INTEGER PRIMARY KEY, stable_key TEXT, canonical_name TEXT,
-                producer TEXT, region TEXT);
+                canonical_name_ci TEXT, producer TEXT, producer_ci TEXT,
+                region TEXT);
             CREATE TABLE providers (id INTEGER PRIMARY KEY, name TEXT);
             CREATE TABLE auctions (
                 id INTEGER PRIMARY KEY, provider_id INTEGER, location TEXT);
@@ -578,7 +594,8 @@ class TestForecastWithoutForecastsTable(unittest.TestCase):
                 bottle_size_dl REAL, sold INTEGER);
             -- deliberately no `price_forecasts` table here.
             INSERT INTO wines VALUES (1, 'sk-1', 'Château Montrose',
-                'Château Montrose', 'Saint-Estèphe');
+                'château montrose', 'Château Montrose', 'château montrose',
+                'Saint-Estèphe');
             INSERT INTO providers VALUES (1, 'koppe');
             INSERT INTO auctions VALUES (1, 1, 'Köln');
             INSERT INTO lots VALUES

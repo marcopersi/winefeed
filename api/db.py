@@ -89,11 +89,17 @@ def escape_like(value):
 
 def _conn():
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
-    # SQLite's LIKE is case-insensitive only for ASCII letters by default;
-    # register a Unicode-aware lower() (Python's str.lower()) so e.g.
-    # "graubünden" matches "GRAUBÜNDEN".
-    conn.create_function(
-        "ulower", 1, lambda s: s.lower() if s is not None else None)
+    # No longer registers a "ulower" UDF here (removed 2026-12-23,
+    # backlog Ticket 6): SQLite's LIKE is case-insensitive only for
+    # ASCII letters by default, so routes.py's /search used to register
+    # a Unicode-aware lower() (Python's str.lower()) and call it once
+    # per row -- a Python callback invoked ~370k times per request
+    # (once per row in `wines`, twice per row counting both the name
+    # and producer columns) that made concurrent callers contend badly
+    # enough for the GIL to stall the whole process, not just /search
+    # (confirmed via a real concurrent-load repro). /search now matches
+    # against build_db.py's precomputed canonical_name_ci/producer_ci
+    # columns instead -- plain SQL, no UDF, nothing left to register.
     conn.row_factory = sqlite3.Row
     return conn
 

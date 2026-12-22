@@ -86,13 +86,26 @@ CREATE TABLE auctions (
   UNIQUE(provider_id, auction_id)
 );
 
+-- canonical_name_ci/producer_ci: Unicode-lowercased (Python str.lower(),
+-- same semantics as the API's old per-row ulower() SQLite UDF -- see
+-- docs/data-api-security-plan.md backlog Ticket 6) but otherwise
+-- untouched -- no accent-folding, no punctuation stripping, no
+-- abbreviation expansion. Deliberately NOT canonical_key/producer_key
+-- (data/wine_resolution/normalize.py's heavier normalization, built for
+-- alias-key equality matching, not substring search -- its "ch"->
+-- "chateau" word expansion and accent-folding would silently change
+-- /v1/search's results). Lets the API's LIKE-based substring search run
+-- as plain SQL (case-insensitive compare precomputed once at build
+-- time) instead of invoking a Python callback per row per query.
 CREATE TABLE wines (
   id               INTEGER PRIMARY KEY,
   stable_key       TEXT NOT NULL UNIQUE,
   canonical_name   TEXT NOT NULL,
   canonical_key    TEXT NOT NULL,
+  canonical_name_ci TEXT NOT NULL,
   producer         TEXT,
   producer_key     TEXT,
+  producer_ci      TEXT,
   region           TEXT,
   appellation      TEXT,
   classification   TEXT,

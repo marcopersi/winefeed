@@ -741,12 +741,16 @@ def _resolve(conn, observations, overrides, idealwine_ref):
                 if skey not in wine_ids:
                     cur = conn.execute(
                         "INSERT INTO wines(stable_key, canonical_name,"
-                        " canonical_key, producer, producer_key, region,"
-                        " classification, canonical_source, resolver_version,"
-                        " review_status) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                        (skey, canonical_name, canonical_key, res["producer"],
-                         normalize(res["producer"]), res["region"], None,
-                         source, RESOLVER_VERSION, "AUTO_RESOLVED"))
+                        " canonical_key, canonical_name_ci, producer,"
+                        " producer_key, producer_ci, region, classification,"
+                        " canonical_source, resolver_version, review_status)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (skey, canonical_name, canonical_key,
+                         canonical_name.lower(), res["producer"],
+                         normalize(res["producer"]),
+                         res["producer"].lower() if res["producer"] else None,
+                         res["region"], None, source, RESOLVER_VERSION,
+                         "AUTO_RESOLVED"))
                     wine_ids[skey] = cur.lastrowid
                 conn.execute(
                     "INSERT INTO wine_alias_resolutions(scope_key, alias_key,"

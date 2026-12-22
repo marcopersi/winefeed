@@ -159,14 +159,45 @@ nicht nur um CPU, sondern bremsen sich gegenseitig fast vollständig
 aus, sobald mehrere davon gleichzeitig eine Abfrage über die
 ~300k-Zeilen-`wines`-Tabelle laufen lassen.
 
-Noch offen (bewusst nicht Teil der Teergrube-PR, eigener Root-Cause
-ausserhalb ihres Scopes): eine echte Lösung braucht eigene Analyse —
-z. B. Ersatz des Python-UDF durch eine SQLite-native Collation/
-Normalisierung (kein Python-Callback pro Zeile mehr), oder eine
-Begrenzung gleichzeitig laufender schwerer Abfragen (Semaphore/Queue
-vor der DB), oder ein Wechsel auf WAL-Modus + mehrere Worker-Prozesse
-statt eines einzelnen `uvicorn`-Prozesses (aktuell bewusste
-Architekturannahme, s. `tarpit.py`s eigenes Docstring).
+✅ **Hauptursache gefixt (2026-12-23)**: `ulower()` ersetzt durch
+precomputed `wines.canonical_name_ci`/`producer_ci`-Spalten (Unicode-
+lowercase, exakt dieselbe Semantik wie `ulower()`, aber einmalig beim
+DB-Build statt pro Zeile pro Query berechnet) — `/search` läuft jetzt
+komplett in nativem SQL, kein Python-Callback mehr. Verifiziert:
+- **1:1 identische Ergebnisse** für 13 repräsentative Queries (Akzente,
+  Gross-/Kleinschreibung, Sonderzeichen) gegen einen echten DB-Rebuild
+  — keine Verhaltensänderung.
+- **4-19x schneller** pro einzelner Query (z. B. "lafite": 1.05s → 0.057s).
+- **Realer Lasttest gegen das echte `Dockerfile.api`-Image (Python
+  3.12) mit `docker run --cpus=2`** (Produktionsserver hat exakt 2
+  Kerne, `nproc` per SSH verifiziert — nicht gegen die 14-Kern-
+  Dev-Maschine getestet, das hätte das Bild beschönigt): bei den
+  ursprünglich gemeldeten 20 gleichzeitigen Requests blockiert
+  `/v1/stats` jetzt nur noch ~0.35s (vorher 15+ Sekunden Totalausfall);
+  die 20 Suchanfragen sind nach ~3s komplett durch.
+- **Ehrlich eingegrenzt**: bei 70 gleichzeitigen Requests (die andere,
+  höhere Laststufe aus dem ursprünglichen Repro) bleibt auf dem
+  2-Kern-Server eine spürbare Verzögerung (~14s Gesamtzeit) — das ist
+  jetzt aber echte, erwartbare CPU-Sättigung (CPU-Auslastung während
+  des Tests ~12 von 14 Kernen auf der Dev-Maschine, also echte
+  Multi-Core-Parallelität, keine GIL-Pathologie mehr), keine
+  Prozess-weite Blockade mehr wie vorher — `/v1/stats` erholt sich
+  nach der ersten Verzögerung wieder normal, statt dauerhaft zu hängen.
+  Für diese verbleibende Hochlast-Situation ist eine Zugriffsbegrenzung
+  VOR der API (Rate-Limiting/Turnstile, Ticket 2) die passendere
+  Verteidigungslinie als ein weiterer Code-Fix hier — ein Angreifer,
+  der nie 70 gleichzeitige Requests schicken kann, erreicht dieses
+  Limit gar nicht erst.
+
+399 Backend-Tests weiterhin grün (2 neue: `test_search_case_
+insensitive_for_producer`, Produzenten-Pendant zum bestehenden
+Akzent-Test), Pylint weiterhin 10.00/10, Datenpipeline-Tests (807)
+weiterhin grün. **Braucht einen DB-Rebuild** (neue `NOT NULL`-Spalten
+in `wines`) — ein echter `data/build_db.py`-Lauf gegen die lokale
+Archiv-Kopie wurde durchgeführt und liefert identische Lot-Zahlen
+(5.491.466) wie der vorherige Stand; muss vor dem Produktions-Deploy
+dieses Fixes auf den Server kopiert werden (gleicher Ablauf wie
+`deploy/README.md`s "Updating the price DB").
 
 ### 7. Live-Besucherzähler ("wie viele Leute sind gerade auf der Seite")
 **Priorität: mittel.**

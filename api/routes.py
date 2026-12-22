@@ -130,11 +130,23 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
     not a promise about what the chart will show.
 
     The wine-matching filter runs in a CTE, evaluated once per ``wines``
-    row, before the join to ``lots`` -- with a scalar function (ulower)
-    in the filter, letting the planner evaluate it inline on the joined
-    result instead made it run once per *joined* row, i.e. once per lot
-    of every matched wine (confirmed: ~40x slower for a wine with many
-    lots) instead of once per wine.
+    row, before the join to ``lots`` -- letting the planner evaluate it
+    inline on the joined result instead would run it once per *joined*
+    row, i.e. once per lot of every matched wine (confirmed: ~40x
+    slower for a wine with many lots) instead of once per wine.
+
+    Matches against ``canonical_name_ci``/``producer_ci`` (precomputed
+    Unicode-lowercased copies of ``canonical_name``/``producer``, see
+    build_db.py's own comment on those columns), not a SQLite UDF
+    (``ulower()``, removed 2026-12-23, backlog Ticket 6): a Python
+    callback invoked by SQLite once per row -- across all ~370k rows in
+    ``wines``, twice per row (name + producer) -- holds/releases the
+    GIL that many times per request; concurrent callers (even without
+    any tarpit throttling involved) contend for it badly enough to
+    stall the whole process, not just this endpoint (confirmed via a
+    real concurrent-load repro: ~20 simultaneous callers stalled
+    ``/v1/stats`` too, for 15+ seconds). Precomputing the lowercase
+    form at build time makes this a plain-SQL ``LIKE``, no callback.
 
     Phase 3c (docs/data-api-security-plan.md Stufe 5): best-effort logs
     this query to auth_db's search_log (masked IP, truncated query,
@@ -149,15 +161,16 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
     for why it isn't a plain call made from inside the body) -- it
     slows down a non-admin caller, shared with /prices below.
     """
-    escaped = db.escape_like(q)
+    escaped = db.escape_like(q.lower())
     like, prefix = f"%{escaped}%", f"{escaped}%"
     rows = db.query(
         """
         WITH matched AS (
-            SELECT id, stable_key, canonical_name, producer, region
+            SELECT id, stable_key, canonical_name, producer, region,
+                   canonical_name_ci
             FROM wines
-            WHERE ulower(canonical_name) LIKE ulower(?) ESCAPE '\\'
-               OR ulower(producer) LIKE ulower(?) ESCAPE '\\'
+            WHERE canonical_name_ci LIKE ? ESCAPE '\\'
+               OR producer_ci LIKE ? ESCAPE '\\'
         )
         SELECT m.id, m.stable_key, m.canonical_name, m.producer, m.region,
                COUNT(l.id) AS lot_count
@@ -165,8 +178,8 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
         LEFT JOIN lots l ON l.wine_ref_id = m.id
         GROUP BY m.id
         ORDER BY
-          CASE WHEN ulower(m.canonical_name) LIKE ulower(?) ESCAPE '\\' THEN 0
-               WHEN ulower(m.canonical_name) LIKE ulower(?) ESCAPE '\\' THEN 1
+          CASE WHEN m.canonical_name_ci LIKE ? ESCAPE '\\' THEN 0
+               WHEN m.canonical_name_ci LIKE ? ESCAPE '\\' THEN 1
                ELSE 2 END,
           lot_count DESC
         LIMIT ?
