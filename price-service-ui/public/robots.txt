@@ -12,17 +12,31 @@
 # every matching one, so a bot with its own named block ignores a
 # looser "*" rule.
 #
-# Deliberately NOT listed here (2026-12-22 decision): ChatGPT-User,
-# Claude-Web, PerplexityBot, Amazonbot -- these are real-time
-# answer-engine/user-agent-triggered fetches (a person asking their AI
-# assistant to look something up, or an AI answer engine citing a
-# source), not bulk training crawls. Blocking them would make this
-# site invisible to exactly the AI-driven discovery/citation traffic
-# the SEO/LLM-visibility goal wants (see docs/backlog.md's monitoring/
-# SEO tickets) -- Cloudflare's own ai_training-only edge block (see
-# data-api-security-plan.md Stufe 4.3) already separately targets the
-# bulk-training case with real enforcement, this file is only the
-# polite ask layer on top of that.
+# Deliberately NOT listed here (2026-12-22 decision, corrected
+# 2026-12-22 after checking Cloudflare's own bot classification via the
+# Radar API + a live per-UA edge test against the production site):
+# ChatGPT-User, Claude-User, PerplexityBot -- these are genuinely
+# real-time answer-engine/user-agent-triggered fetches (a person asking
+# their AI assistant to look something up, or an AI answer engine
+# citing a source), not bulk training crawls -- confirmed open (HTTP
+# 200) at the Cloudflare edge. Blocking them would make this site
+# invisible to exactly the AI-driven discovery/citation traffic the
+# SEO/LLM-visibility goal wants (see docs/backlog.md's monitoring/SEO
+# tickets).
+#
+# "Claude-User" is Anthropic's CURRENT name for this bot -- "Claude-Web"
+# is a retired/legacy name; Cloudflare's own Radar API no longer lists
+# it as a verified bot at all, yet a live test still gets HTTP 403 for
+# it (Cloudflare's edge still treats the old name as training-category,
+# not as the user-triggered Claude-User). Amazonbot was wrongly assumed
+# here to be in the same "real-time" bucket as the three above --
+# Cloudflare's Radar API classifies it as AI_CRAWLER/contentUse=full
+# (genuinely a bulk/training-style crawler, same bucket as GPTBot/
+# ClaudeBot), and a live test confirms HTTP 403. Both are listed below
+# for honesty in this file, even though Cloudflare's ai_training=block
+# edge setting (data-api-security-plan.md Stufe 4.3) already hard-blocks
+# them regardless of what this file says -- this file is only the
+# polite ask layer on top of that real enforcement.
 User-agent: GPTBot
 User-agent: Google-Extended
 User-agent: CCBot
@@ -31,6 +45,7 @@ User-agent: anthropic-ai
 User-agent: Bytespider
 User-agent: Applebot-Extended
 User-agent: Meta-ExternalAgent
+User-agent: Amazonbot
 Disallow: /
 
 # Everyone else: the data endpoints under /v1 are what a scraper
