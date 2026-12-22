@@ -61,10 +61,13 @@ class TestAdminLogs(unittest.TestCase):
         conn.executescript("""
             CREATE TABLE wines (
                 id INTEGER PRIMARY KEY, stable_key TEXT, canonical_name TEXT,
-                producer TEXT, region TEXT);
+                canonical_name_ci TEXT, producer TEXT, producer_ci TEXT,
+                region TEXT);
             CREATE TABLE lots (
                 id INTEGER PRIMARY KEY, wine_ref_id INTEGER);
-            INSERT INTO wines VALUES (1, 'sk-1', 'Château Montrose', 'Château Montrose', 'Saint-Estèphe');
+            INSERT INTO wines VALUES (1, 'sk-1', 'Château Montrose',
+                'château montrose', 'Château Montrose', 'château montrose',
+                'Saint-Estèphe');
         """)
         conn.commit()
         conn.close()
