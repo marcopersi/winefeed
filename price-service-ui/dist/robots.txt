@@ -1,3 +1,34 @@
 # https://www.robotstxt.org/robotstxt.html
+#
+# Only a well-behaved-crawler honor-system deterrent (see
+# docs/data-api-security-plan.md Stufe 3/backlog "Bots so schwierig wie
+# möglich machen") -- a malicious scraper ignores this file entirely;
+# the real defenses are the API's own auth/aggregation tiering and the
+# edge/WAF layer, not this.
+#
+# Known AI-training/AI-answer crawlers, named explicitly: disallowed
+# everywhere. "User-agent: *" below does not imply these are already
+# covered -- a crawler matches the MOST SPECIFIC applicable block, not
+# every matching one, so a bot with its own named block ignores a
+# looser "*" rule.
+User-agent: GPTBot
+User-agent: ChatGPT-User
+User-agent: Google-Extended
+User-agent: CCBot
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: Claude-Web
+User-agent: Bytespider
+User-agent: Amazonbot
+User-agent: Applebot-Extended
+User-agent: PerplexityBot
+User-agent: Meta-ExternalAgent
+Disallow: /
+
+# Everyone else: the data endpoints under /v1 are what a scraper
+# actually wants, not a page a legitimate crawler should index anyway
+# (this is a price lookup tool, not a content site). The app itself
+# calls /v1/* via in-page JS (XHR/fetch), which robots.txt never
+# applies to -- only to a crawler's own, separate fetch of that path.
 User-agent: *
-Disallow:
+Disallow: /v1/
