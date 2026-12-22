@@ -129,6 +129,36 @@ class TestMultiItemBreakdown(unittest.TestCase):
     def test_none_text(self):
         self.assertFalse(m.has_multi_item_breakdown(None))
 
+    def test_ullage_codes_not_flagged(self):
+        # Confirmed real, weinboerse (full-DB audit): per-bottle ullage
+        # grading on an otherwise single-wine, single-vintage lot must
+        # not be read as a multi-item breakdown.
+        self.assertFalse(m.has_multi_item_breakdown("6x TS, 6x TS/VTS"))
+        self.assertFalse(m.has_multi_item_breakdown(
+            "3x MS, 2x HS, 5x HS/TS, 2x TS, Etiketten befleckt"))
+        self.assertFalse(m.has_multi_item_breakdown(
+            "1x HS, 1x HS/TS, 4x TS, 5x TS/VTS, 1x VTS"))
+        self.assertFalse(m.has_multi_item_breakdown("4x TS/VTS, 4x VTS/IN"))
+
+    def test_fill_level_not_flagged(self):
+        self.assertFalse(m.has_multi_item_breakdown(
+            "Chambertin Clos de Bèze Grand Cru, 1x 2.5cm, 4x 1cm,"
+            " Etiketten ganz leicht gewellt, leicht geschürft und leicht"
+            " befleckt"))
+        self.assertFalse(m.has_multi_item_breakdown("1x 0.5cm, 1x 2cm"))
+
+    def test_label_capsule_words_not_flagged(self):
+        self.assertFalse(m.has_multi_item_breakdown(
+            "2x Etiketten ganz leicht geschürft, 1x Kapsel leicht"
+            " oxidiert"))
+
+    def test_mixed_real_and_ullage_markers_still_flagged(self):
+        # The real vintage markers must still count even when ullage
+        # noise for the same lot is mixed in alongside them.
+        self.assertTrue(m.has_multi_item_breakdown(
+            "6x 1983, OHK, 1x TS/VTS, in 12er OHK, 6x 1986, OHK,"
+            " 1x HS/TS, 2x VTS, 3x IN"))
+
 
 if __name__ == "__main__":
     unittest.main()
