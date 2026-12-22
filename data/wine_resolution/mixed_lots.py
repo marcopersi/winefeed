@@ -40,9 +40,33 @@ def has_repeated_vintage_separator(text):
 # must not be flagged.
 _ITEM_ENUMERATION = re.compile(r"\b\d+\s*x\b", re.IGNORECASE)
 
+# But weinboerse/steinfels/wermuth-sa also report PER-BOTTLE ullage/fill-
+# level/label condition using the exact same "Nx <token>" shape for bottles
+# that are all the same wine and vintage -- confirmed real, full-DB audit:
+# "Chambertin Clos de Bèze Grand Cru, 1x 2.5cm, 4x 1cm, Etiketten ganz
+# leicht gewellt..." (one Jahrgang 1996 lot, 5 bottles graded individually)
+# and "6x TS, 6x TS/VTS" (one Jahrgang 1986 lot). Counting these as
+# "distinct sub-items" silently lost real price data for thousands of
+# otherwise-clean single-wine lots. A "Nx <token>" occurrence is only real
+# multi-item evidence when the token after it is NOT one of these standard
+# ullage codes (HS/TS/VTS/MS/IN, including their "/"-combinations), a
+# fill-level measurement ("2.5cm", "0.5cm"), or a label/capsule condition
+# word (reusing condition.py's own vocabulary, since it is the same noise
+# class) -- not a year, not a cuvée/wine name, which this must not touch.
+_NON_ITEM_FOLLOWER = re.compile(
+    r"\b\d+\s*x\s*(?:"
+    r"(?:HS|TS|VTS|MS|IN)(?:\s*/\s*(?:HS|TS|VTS|MS|IN))*\b"
+    r"|\d+(?:[.,]\d+)?\s*cm\b"
+    r"|etikett\w*|kapsel\w*"
+    r")",
+    re.IGNORECASE)
+
 
 def has_multi_item_breakdown(text):
-    return len(_ITEM_ENUMERATION.findall(text or "")) >= 2
+    text = text or ""
+    total = len(_ITEM_ENUMERATION.findall(text))
+    non_item = len(_NON_ITEM_FOLLOWER.findall(text))
+    return (total - non_item) >= 2
 
 
 def lot_text(wine, description):
