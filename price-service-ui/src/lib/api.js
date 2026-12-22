@@ -226,6 +226,16 @@ export function fetchAuditLog(limit = 50, offset = 0) {
   });
 }
 
+// Stufe 3.5 "Teergrube"/Backlog-Ticket 4 (Monitoring): who got
+// throttled, where, how long.
+export function fetchTarpitLog(limit = 50, offset = 0) {
+  return axios.get(`${API_BASE}/admin/tarpit-log`, {
+    params: { limit, offset },
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
 // Phase 3d "Admin-Dashboard/Import-Trigger": admin-only, same
 // session-cookie auth as the rest of /v1/admin/*.
 export function fetchDashboard() {

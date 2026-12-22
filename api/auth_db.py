@@ -206,6 +206,14 @@ CREATE TABLE IF NOT EXISTS catalog_scan_lots (
     confirmed_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_catalog_scan_lots_scan_id ON catalog_scan_lots(scan_id);
+CREATE TABLE IF NOT EXISTS tarpit_hits (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip_masked     TEXT,
+    endpoint      TEXT NOT NULL,
+    delay_seconds REAL NOT NULL,
+    hit_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tarpit_hits_hit_at ON tarpit_hits(hit_at);
 """
 
 
@@ -901,6 +909,29 @@ def list_search_log(conn, limit, offset):
         " FROM search_log ORDER BY id DESC LIMIT ? OFFSET ?",
         (limit, offset)).fetchall()
     total = conn.execute("SELECT COUNT(*) AS n FROM search_log").fetchone()["n"]
+    return rows, total
+
+
+def record_tarpit_hit(conn, ip, endpoint, delay_seconds):
+    """Best-effort log row for routes.py's apply_tarpit dependency (see
+    tarpit.py Stufe 3.5) -- same convention as record_search above:
+    caller wraps this in try/except, logging must never affect the
+    delay/response it is recording. Only called when delay_seconds > 0
+    (a caller still under the free threshold never shows up here)."""
+    conn.execute(
+        "INSERT INTO tarpit_hits (ip_masked, endpoint, delay_seconds, hit_at)"
+        " VALUES (?, ?, ?, ?)",
+        (mask_ip(ip), endpoint, delay_seconds, _now()))
+
+
+def list_tarpit_hits(conn, limit, offset):
+    """Newest first. Returns (rows, total), same pagination convention
+    as list_search_log above."""
+    rows = conn.execute(
+        "SELECT id, ip_masked, endpoint, delay_seconds, hit_at"
+        " FROM tarpit_hits ORDER BY id DESC LIMIT ? OFFSET ?",
+        (limit, offset)).fetchall()
+    total = conn.execute("SELECT COUNT(*) AS n FROM tarpit_hits").fetchone()["n"]
     return rows, total
 
 

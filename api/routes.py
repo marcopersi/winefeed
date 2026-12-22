@@ -5,6 +5,7 @@ connections/queries, schemas.py owns response shapes, this module just wires
 the two together per endpoint. Docstrings carried over verbatim from the
 pre-split main.py.
 """
+import asyncio
 import datetime
 import statistics
 import sqlite3
@@ -14,6 +15,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 import auth_db
 import db
+import tarpit
 from auth import client_ip, get_current_user_optional
 from schemas import (
     AggregatedPricePoint,
@@ -34,6 +36,58 @@ from schemas import (
 )
 
 router = APIRouter(prefix="/v1")
+
+
+def _is_admin(current_user) -> bool:
+    return bool(current_user and current_user["role"] == "admin")
+
+
+async def apply_tarpit(request: Request,
+                        current_user=Depends(get_current_user_optional)) -> None:
+    """FastAPI dependency: slow down a non-admin caller once their
+    request count (shared across /search and /prices, see tarpit.py)
+    crosses the free threshold -- never blocks, see tarpit.py's own
+    docstring. Admin is exempt: the site owner's own testing/bulk use
+    shouldn't trip this.
+
+    Deliberately an async dependency awaiting asyncio.sleep, NOT a
+    time.sleep() call inside the (sync def) route body: both /search
+    and /prices are sync handlers, which FastAPI runs in Starlette's
+    threadpool (a fixed-size pool, default capacity 40) -- a
+    synchronous time.sleep() there holds one of those threads for up
+    to _MAX_DELAY_SECONDS. Enough concurrent over-threshold requests
+    from ONE client would exhaust that pool and stall every other sync
+    route (login, admin, ...) too, which is a self-inflicted DoS this
+    throttle exists to prevent, not cause (found in review before this
+    shipped, confirmed via a parallel-load repro, not assumed). An
+    `async def` dependency's `await asyncio.sleep` suspends only the
+    one coroutine handling this request, on the event loop -- it holds
+    no worker thread at all, so concurrent callers (this one's own
+    parallel requests included) are unaffected."""
+    if _is_admin(current_user):
+        return
+    ip = client_ip(request)
+    delay = tarpit.delay_for(ip)
+    if delay:
+        await asyncio.sleep(delay)
+        try:
+            # Monitoring (Stufe 5/Backlog-Ticket 4): record who got
+            # throttled, where, how long -- best-effort, same
+            # try/except convention as search()'s own record_search
+            # call below. auth_db.with_conn is a blocking sqlite3 call
+            # -- unlike search()/prices() (sync routes already running
+            # in Starlette's threadpool), THIS function runs directly
+            # on the event loop (see this function's own docstring), so
+            # a bare call here would block every other coroutine the
+            # same way a bare time.sleep() would have -- asyncio.
+            # to_thread offloads it, same fix as main.py's lifespan
+            # prune_old_logs call.
+            await asyncio.to_thread(
+                auth_db.with_conn,
+                lambda conn: auth_db.record_tarpit_hit(
+                    conn, ip, request.url.path, delay))
+        except Exception:  # pylint: disable=broad-except
+            pass
 
 
 def _empty_forecast():
@@ -63,7 +117,8 @@ def _unavailable_forecast():
 
 @router.get("/search", response_model=SearchResponse)
 def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
-           n: int = Query(20, ge=1, le=100)):
+           n: int = Query(20, ge=1, le=100),
+           _tarpit=Depends(apply_tarpit)):
     """Return up to ``n`` wines matching ``q`` in name or producer.
 
     Ordering: prefix match on name first, then substring, then lot count
@@ -83,9 +138,16 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
 
     Phase 3c (docs/data-api-security-plan.md Stufe 5): best-effort logs
     this query to auth_db's search_log (masked IP, truncated query,
-    user_id always NULL today -- this endpoint has no auth dependency)
-    -- logging failure must never break a search, same convention as
-    api/auth.py's touch_last_seen call.
+    user_id always NULL today -- this endpoint has no auth dependency
+    of its own, see ``apply_tarpit``'s below for the one that exempts
+    an admin from the Stufe-3.5 tarpit) -- logging failure must never
+    break a search, same convention as api/auth.py's touch_last_seen
+    call.
+
+    Stufe 3.5 "Teergrube" (2026-12-22): ``apply_tarpit`` is a FastAPI
+    dependency, resolved before this body runs (see its own docstring
+    for why it isn't a plain call made from inside the body) -- it
+    slows down a non-admin caller, shared with /prices below.
     """
     escaped = db.escape_like(q)
     like, prefix = f"%{escaped}%", f"{escaped}%"
@@ -387,7 +449,7 @@ def _price_tier(current_user) -> Literal["lot", "week", "quarter"]:
     decision, see AGENTS.md) -- every non-admin registered user gets
     the same weekly tier for now; narrowing this further by plan/role
     is a later, additive change, not a breaking one."""
-    if current_user and current_user["role"] == "admin":
+    if _is_admin(current_user):
         return "lot"
     if current_user:
         return "week"
@@ -437,7 +499,8 @@ def _aggregate_prices(rows, granularity: Literal["week", "quarter"]):
 
 @router.get("/wines/{wine_id}/prices", response_model=PricesResponse)
 def prices(wine_id: int, vintage: int | None = Query(None),
-           current_user=Depends(get_current_user_optional)):
+           current_user=Depends(get_current_user_optional),
+           _tarpit=Depends(apply_tarpit)):
     """Return the EUR/per-bottle price series for one (wine, vintage).
 
     ``price_per_bottle_eur`` already normalizes currency, but a vintage is
@@ -455,6 +518,11 @@ def prices(wine_id: int, vintage: int | None = Query(None),
     _price_tier/Stufe 4.3. The DB query itself is unchanged (always
     fetches the full raw series on one connection, admin or not): it's
     the response that's tiered, not the data this function reads.
+
+    Stufe 3.5 "Teergrube" (2026-12-22): ``apply_tarpit`` is a FastAPI
+    dependency, resolved before this body runs (see its own docstring),
+    shared with /search above -- this is the endpoint the 2026-12-22
+    external report actually harvested raw points from.
     """
     def run(conn):
         nonlocal vintage
@@ -480,15 +548,17 @@ def prices(wine_id: int, vintage: int | None = Query(None),
     rows = db.with_conn(run)
     tier = _price_tier(current_user)
     if rows is None:
-        return PricesResponse(wine_id=wine_id, vintage=None,
-                               granularity=tier)
-    if tier == "lot":
-        return PricesResponse(wine_id=wine_id, vintage=vintage,
-                               granularity="lot", prices=[
+        result = PricesResponse(wine_id=wine_id, vintage=None,
+                                 granularity=tier)
+    elif tier == "lot":
+        result = PricesResponse(wine_id=wine_id, vintage=vintage,
+                                 granularity="lot", prices=[
             PriceObservation(lot_date=r["lot_date"], price=r["price"],
                               currency="EUR", provider=r["provider"],
                               location=r["location"])
             for r in rows])
-    return PricesResponse(
-        wine_id=wine_id, vintage=vintage, granularity=tier,
-        aggregated_prices=_aggregate_prices(rows, tier))
+    else:
+        result = PricesResponse(
+            wine_id=wine_id, vintage=vintage, granularity=tier,
+            aggregated_prices=_aggregate_prices(rows, tier))
+    return result

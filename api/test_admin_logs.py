@@ -20,6 +20,7 @@ import auth
 import auth_db
 import db
 import main
+import tarpit
 
 
 class TestMaskIp(unittest.TestCase):
@@ -48,6 +49,10 @@ class TestMaskIp(unittest.TestCase):
 # for the same pattern.
 class TestAdminLogs(unittest.TestCase):
     def setUp(self):
+        # See api/test_main.py's TestSearch.setUp for why this is needed:
+        # tarpit.py's counter is process-global and keyed by TestClient's
+        # fixed pseudo-host, so it would otherwise carry over between tests.
+        tarpit._reset_for_tests()  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.auth_tmp_path = tmp.name
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
@@ -225,6 +230,36 @@ class TestAdminLogs(unittest.TestCase):
 
         resp2 = admin_client.get("/v1/admin/search-log", params={"limit": 2, "offset": 2})
         self.assertEqual([r["query"] for r in resp2.json()["results"]], ["first"])
+
+    # -- GET /v1/admin/tarpit-log (Stufe 3.5/Backlog-Ticket 4) --------------
+
+    def test_tarpit_log_endpoint_requires_admin(self):
+        resp = self.client.get("/v1/admin/tarpit-log")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_tarpit_log_endpoint_rejects_a_logged_in_non_admin(self):
+        plain_client = self._plain_client()
+        resp = plain_client.get("/v1/admin/tarpit-log")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_tarpit_log_endpoint_paginates_newest_first(self):
+        for endpoint, delay in (
+                ("/v1/search", 0.5), ("/v1/wines/1/prices", 1.0),
+                ("/v1/wines/1/prices", 1.5)):
+            auth_db.with_conn(
+                lambda conn, e=endpoint, d=delay: auth_db.record_tarpit_hit(
+                    conn, "203.0.113.42", e, d))
+
+        admin_client = self._admin_client()
+        resp = admin_client.get("/v1/admin/tarpit-log", params={"limit": 2, "offset": 0})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["total"], 3)
+        self.assertEqual([r["delay_seconds"] for r in body["results"]], [1.5, 1.0])
+        self.assertEqual(body["results"][0]["ip_masked"], "203.0.113.0")
+
+        resp2 = admin_client.get("/v1/admin/tarpit-log", params={"limit": 2, "offset": 2})
+        self.assertEqual([r["delay_seconds"] for r in resp2.json()["results"]], [0.5])
 
     # -- session_activity / GET /v1/admin/users/{id}/sessions --------------
 

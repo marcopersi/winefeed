@@ -174,6 +174,16 @@
         "ip": "IP (masquée)"
       }
     },
+    "tarpitLog": {
+      "title": "Journal de ralentissement",
+      "navLabel": "Journal de ralentissement",
+      "columns": {
+        "hitAt": "Date",
+        "endpoint": "Endpoint",
+        "delaySeconds": "Délai (s)",
+        "ip": "IP (masquée)"
+      }
+    },
     "auditLog": {
       "title": "Journal des actions admin",
       "navLabel": "Journal d'audit",

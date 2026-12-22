@@ -20,6 +20,7 @@ import AdminCatalogScan from "./pages/AdminCatalogScan.jsx";
 import AdminCatalogScanDetail from "./pages/AdminCatalogScanDetail.jsx";
 import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AdminSearchLog from "./pages/AdminSearchLog.jsx";
+import AdminTarpitLog from "./pages/AdminTarpitLog.jsx";
 import AdminUsers from "./pages/AdminUsers.jsx";
 import Hero from "./pages/Hero.jsx";
 import Login from "./pages/Login.jsx";
@@ -71,6 +72,7 @@ function AppShell() {
       "/tos",
       "/admin/users",
       "/admin/search-log",
+      "/admin/tarpit-log",
       "/admin/audit-log",
       "/admin/dashboard",
       "/admin/catalog-scans",
@@ -153,6 +155,7 @@ function AppShell() {
         <Route path="/tos" element={<TermsOfService />} />
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/search-log" element={<AdminSearchLog />} />
+        <Route path="/admin/tarpit-log" element={<AdminTarpitLog />} />
         <Route path="/admin/audit-log" element={<AdminAuditLog />} />
         <Route path="/admin/dashboard" element={<AdminDashboard />} />
         <Route path="/admin/catalog-scans" element={<AdminCatalogScan />} />
