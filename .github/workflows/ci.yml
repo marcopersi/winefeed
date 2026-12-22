@@ -128,7 +128,15 @@ jobs:
       - name: Dependency vulnerability scan (pip-audit)
         run: |
           pip install pip-audit
-          pip-audit -r api/requirements.txt
+          # CVE-2026-137940 (pillow, transitive via pdfplumber): ImageMath
+          # divide/modulo overflow on a crafted TIFF, DoS (SIGFPE) only if an
+          # app calls PIL.ImageMath with a -1 operand. No fix release exists
+          # yet (latest 13.0.0 still carries it; verified manually
+          # 2026-12-22). We never import PIL/ImageMath ourselves, and
+          # pdfplumber's own PIL usage (display.py) is unused here, so this
+          # is unreachable in our code paths. Ignored until a patched pillow
+          # ships -- remove this line then, don't just re-add it blindly.
+          pip-audit -r api/requirements.txt --ignore-vuln CVE-2026-137940
 
   test-ui:
     name: Test + lint + audit price-service-ui
