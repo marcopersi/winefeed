@@ -8,12 +8,22 @@ export default function Hero() {
 
   return (
     <div className="hero">
-      <h1 className="hero-claim">{t("hero.claim")}</h1>
-      <p className="hero-subline">{t("hero.subline")}</p>
-      <Link to="/search" className="hero-cta">
-        {t("hero.cta")}
-      </Link>
-      <StatsChips />
+      <div className="hero-banner">
+        <div className="hero-banner-inner">
+          <h1 className="hero-claim">{t("hero.claim")}</h1>
+          <p className="hero-subline">{t("hero.subline")}</p>
+          <Link to="/search" className="hero-cta">
+            {t("hero.cta")}
+          </Link>
+          {/* Fixed-height slot: StatsChips renders null until /v1/stats
+              resolves (or forever, if it fails) -- without a reserved
+              height the banner would visibly resize once the chips pop
+              in. */}
+          <div className="stats-chips-slot">
+            <StatsChips />
+          </div>
+        </div>
+      </div>
       {/* TODO(analytics): once per-wine performance/volatility is computed
           (separate data feature, tracked elsewhere), replace this
           placeholder with the actual "best historical performance" card

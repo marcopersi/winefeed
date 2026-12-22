@@ -10,6 +10,7 @@ import {
 } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext.jsx";
 import AuthHeaderStatus from "./components/AuthHeaderStatus.jsx";
+import BrandMark from "./components/BrandMark.jsx";
 import LanguageSwitcher from "./components/LanguageSwitcher.jsx";
 import SearchPanel from "./components/SearchPanel.jsx";
 import Tabs from "./components/Tabs.jsx";
@@ -96,7 +97,8 @@ function AppShell() {
               isHeroRoute ? "app-eyebrow app-eyebrow--hero" : "app-eyebrow"
             }
           >
-            FineWinePrice
+            <BrandMark size={isHeroRoute ? 26 : 22} />
+            <span>FineWinePrice</span>
           </Link>
           {!isHeroRoute && <h1 className="app-title">{t("app.title")}</h1>}
         </div>
