@@ -174,6 +174,16 @@
         "ip": "IP (maskiert)"
       }
     },
+    "tarpitLog": {
+      "title": "Teergrube-Log",
+      "navLabel": "Teergrube-Log",
+      "columns": {
+        "hitAt": "Zeitpunkt",
+        "endpoint": "Endpoint",
+        "delaySeconds": "Verzögerung (s)",
+        "ip": "IP (maskiert)"
+      }
+    },
     "auditLog": {
       "title": "Admin-Aktions-Log",
       "navLabel": "Audit-Log",

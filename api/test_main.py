@@ -3,12 +3,14 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
 import auth_db
 import db
 import main
+import tarpit
 from auth import get_current_user_optional
 
 
@@ -17,6 +19,13 @@ from auth import get_current_user_optional
 # test_loader_roundtrip.py's own note for the same pattern.
 class TestSearch(unittest.TestCase):
     def setUp(self):
+        # tarpit.py's counter is process-global, keyed by request.client.host
+        # -- Starlette's TestClient gives every request the same fixed
+        # pseudo-host regardless of which test/file it's in, so without this
+        # reset an earlier test's anonymous /search or /prices calls would
+        # silently carry over and could eventually trip a real time.sleep()
+        # here.
+        tarpit._reset_for_tests()  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)
@@ -310,6 +319,55 @@ class TestSearch(unittest.TestCase):
         self.assertNotIn("Köln", serialized)
         self.assertNotIn("koppe", serialized)
 
+    def test_prices_tarpit_delays_a_non_admin_caller(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        with mock.patch("routes.tarpit.delay_for", return_value=2.5) as mock_delay, \
+             mock.patch("routes.asyncio.sleep") as mock_sleep:
+            resp = self.client.get("/v1/wines/1/prices")
+        self.assertEqual(resp.status_code, 200)
+        mock_delay.assert_called_once()
+        # assert_any_call, not assert_called_once_with: routes.asyncio
+        # IS the asyncio module (patching one attribute on it patches
+        # asyncio.sleep process-wide for the duration of this `with`),
+        # so anyio's own asyncio-backend checkpoints (also implemented
+        # as `await asyncio.sleep(0)`, crossed whenever this request's
+        # handling moves between the event loop and a worker thread --
+        # this dependency's own asyncio.to_thread call among them) get
+        # counted by the same mock. Only the actual delay call is ours
+        # to assert on.
+        mock_sleep.assert_any_call(2.5)
+        rows, total = auth_db.with_conn(
+            lambda conn: auth_db.list_tarpit_hits(conn, limit=10, offset=0))
+        self.assertEqual(total, 1)
+        self.assertEqual(rows[0]["endpoint"], "/v1/wines/1/prices")
+        self.assertEqual(rows[0]["delay_seconds"], 2.5)
+
+    def test_prices_tarpit_never_delays_admin(self):
+        # setUp's own admin override already applies here -- no need to
+        # set it again.
+        with mock.patch("routes.tarpit.delay_for") as mock_delay, \
+             mock.patch("routes.asyncio.sleep") as mock_sleep:
+            resp = self.client.get("/v1/wines/1/prices")
+        self.assertEqual(resp.status_code, 200)
+        mock_delay.assert_not_called()
+        mock_sleep.assert_not_called()
+        _, total = auth_db.with_conn(
+            lambda conn: auth_db.list_tarpit_hits(conn, limit=10, offset=0))
+        self.assertEqual(total, 0)
+
+    def test_search_tarpit_delays_a_non_admin_caller(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        with mock.patch("routes.tarpit.delay_for", return_value=1.0) as mock_delay, \
+             mock.patch("routes.asyncio.sleep") as mock_sleep:
+            resp = self.client.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 200)
+        mock_delay.assert_called_once()
+        # assert_any_call -- see test_prices_tarpit_delays_a_non_admin_
+        # caller's own comment for why not assert_called_once_with.
+        mock_sleep.assert_any_call(1.0)
+
     def test_vintages_lists_by_lot_count_desc(self):
         resp = self.client.get("/v1/wines/1/vintages")
         self.assertEqual(resp.status_code, 200)
@@ -464,6 +522,8 @@ class TestSearch(unittest.TestCase):
             # Phase 3c "Search-Log/Aktivitätshistorie/Admin-Aktions-Log":
             "/v1/admin/users/{user_id}/sessions", "/v1/admin/search-log",
             "/v1/admin/audit-log",
+            # Stufe 3.5 "Teergrube"/Backlog-Ticket 4 (Monitoring):
+            "/v1/admin/tarpit-log",
             # Phase 3d "Admin-Dashboard/Import-Trigger":
             "/v1/admin/dashboard", "/v1/admin/import/trigger",
             # Phase 4a "Katalog-Scanner":
@@ -498,6 +558,7 @@ class TestSearch(unittest.TestCase):
 # plain `data/build_db.py` output, which never writes that table).
 class TestForecastWithoutForecastsTable(unittest.TestCase):
     def setUp(self):
+        tarpit._reset_for_tests()  # see TestSearch.setUp's own comment  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)

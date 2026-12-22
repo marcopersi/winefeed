@@ -6,6 +6,7 @@ import {
   LogOut,
   ScanLine,
   ShieldCheck,
+  Timer,
   User,
   Users,
 } from "lucide-react";
@@ -95,6 +96,17 @@ export default function AuthHeaderStatus() {
                 >
                   <FileSearch size={15} aria-hidden="true" />
                   {t("admin.searchLog.navLabel")}
+                </Link>
+              </li>
+              <li role="presentation">
+                <Link
+                  to="/admin/tarpit-log"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <Timer size={15} aria-hidden="true" />
+                  {t("admin.tarpitLog.navLabel")}
                 </Link>
               </li>
               <li role="presentation">

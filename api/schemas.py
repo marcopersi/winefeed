@@ -371,6 +371,22 @@ class SearchLogResponse(BaseModel):
     results: list[SearchLogEntry]
 
 
+class TarpitHitEntry(BaseModel):
+    """One throttled request (Stufe 3.5 "Teergrube"/Backlog-Ticket 4
+    monitoring) -- only ever a caller who actually crossed the free
+    threshold, never every request."""
+    id: int
+    ip_masked: str | None
+    endpoint: str
+    delay_seconds: float
+    hit_at: str
+
+
+class TarpitHitLogResponse(BaseModel):
+    total: int
+    results: list[TarpitHitEntry]
+
+
 class SessionEntry(BaseModel):
     """One session row plus its recorded session_activity timestamps --
     together these are the real multi-point "who was online when"

@@ -22,7 +22,8 @@ from schemas import (
     AdminActionLogEntry, AdminActionLogResponse, AdminUserResponse,
     BuildInfo, DashboardCounts, DashboardResponse, ImportTriggerResponse,
     LastImportTrigger, SearchLogEntry, SearchLogResponse, SessionEntry,
-    UpdateUserLockRequest, UserSessionsResponse,
+    TarpitHitEntry, TarpitHitLogResponse, UpdateUserLockRequest,
+    UserSessionsResponse,
 )
 
 # Phase 3d: fine-grained PAT scoped to just this one repo, `Actions:
@@ -122,6 +123,20 @@ def get_search_log(limit: int = _LOG_LIMIT, offset: int = _LOG_OFFSET):
             id=r["id"], user_id=r["user_id"], query=r["query"],
             result_count=r["result_count"], searched_at=r["searched_at"],
             ip_masked=r["ip_masked"])
+        for r in rows])
+
+
+@router.get("/tarpit-log", response_model=TarpitHitLogResponse)
+def get_tarpit_log(limit: int = _LOG_LIMIT, offset: int = _LOG_OFFSET):
+    """Stufe 3.5/Backlog-Ticket 4 monitoring slice: who got throttled by
+    the Teergrube, where, how long -- same read/pagination shape as
+    get_search_log above."""
+    rows, total = auth_db.with_conn(
+        lambda conn: auth_db.list_tarpit_hits(conn, limit, offset))
+    return TarpitHitLogResponse(total=total, results=[
+        TarpitHitEntry(
+            id=r["id"], ip_masked=r["ip_masked"], endpoint=r["endpoint"],
+            delay_seconds=r["delay_seconds"], hit_at=r["hit_at"])
         for r in rows])
 
 
