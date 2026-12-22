@@ -62,12 +62,19 @@ async def lifespan(_app):
     yield
 
 
+# Fail-closed, like JWT_SECRET below: a public Swagger UI/OpenAPI
+# schema hands a scraper the complete endpoint/parameter map for free
+# (confirmed live before this fix -- both were reachable with no auth
+# at all). Off unless explicitly opted into (local dev), never the
+# other way around.
+API_DOCS_ENABLED = os.environ.get("API_DOCS_ENABLED", "false").lower() == "true"
+
 app = FastAPI(
     title="winefeed price API",
     version="1.0.0",
-    docs_url="/v1/docs",
-    redoc_url="/v1/redoc",
-    openapi_url="/v1/openapi.json",
+    docs_url="/v1/docs" if API_DOCS_ENABLED else None,
+    redoc_url="/v1/redoc" if API_DOCS_ENABLED else None,
+    openapi_url="/v1/openapi.json" if API_DOCS_ENABLED else None,
     lifespan=lifespan,
 )
 

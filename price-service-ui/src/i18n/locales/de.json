@@ -31,7 +31,11 @@
   },
   "prices": {
     "loading": "Preisverlauf wird geladen…",
-    "error": "Der Preisverlauf konnte gerade nicht geladen werden."
+    "error": "Der Preisverlauf konnte gerade nicht geladen werden.",
+    "granularityNote": {
+      "week": "Wochenmedian-Preise, keine Einzellose.",
+      "quarter": "Quartalsmedian-Preise, keine Einzellose. Mit Login gibt es wöchentliche Auflösung."
+    }
   },
   "common": {
     "lots_one": "{{count}} Los",
@@ -45,7 +49,8 @@
     "empty": "Noch keine Preisdaten vorhanden."
   },
   "chart": {
-    "priceEmpty": "Für diesen Wein liegt noch kein Preisverlauf vor."
+    "priceEmpty": "Für diesen Wein liegt noch kein Preisverlauf vor.",
+    "aggregatedRange": "Spanne {{low}}–{{high}} {{currency}} ({{lots}})"
   },
   "forecast": {
     "error": "Die Preisschätzung konnte gerade nicht geladen werden.",

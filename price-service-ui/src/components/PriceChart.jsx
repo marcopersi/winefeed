@@ -33,11 +33,19 @@ export function formatDate(isoDate, locale = "en") {
 // real auction point's tooltip looking identical in both charts instead
 // of two markups that can quietly drift apart.
 export function HistoryTooltipBody({ point }) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
+  // Stufe 4.3: an aggregated point (anonymous/registered tier, see
+  // lib/api.js's normalizePricePoints) carries period_label/low/high/
+  // n_obs instead of an exact lot_date/provider/location -- shown as
+  // "median (range), period, n lots" instead of silently rendering the
+  // bucket's median as if it were one real sale.
+  const isAggregated = point.period_label != null;
   return (
     <>
       <p className="chart-tooltip-date">
-        {formatDate(point.lot_date, i18n.language)}
+        {isAggregated
+          ? point.period_label
+          : formatDate(point.lot_date, i18n.language)}
       </p>
       <p className="chart-tooltip-value">
         <span className="chart-tooltip-swatch" aria-hidden="true" />
@@ -46,9 +54,27 @@ export function HistoryTooltipBody({ point }) {
         })}{" "}
         {point.currency}
       </p>
-      <p className="chart-tooltip-provider">
-        {[point.provider, point.location].filter(Boolean).join(" · ")}
-      </p>
+      {isAggregated ? (
+        <p className="chart-tooltip-provider">
+          {t("chart.aggregatedRange", {
+            low: point.low.toLocaleString(i18n.language, {
+              maximumFractionDigits: 0,
+            }),
+            high: point.high.toLocaleString(i18n.language, {
+              maximumFractionDigits: 0,
+            }),
+            currency: point.currency,
+            // Composed via common.lots (own plural rules), not a bare
+            // {{n}} -- "1 Lose" would be grammatically wrong (see its
+            // existing _one/_other usage in SearchPanel.jsx).
+            lots: t("common.lots", { count: point.n_obs }),
+          })}
+        </p>
+      ) : (
+        <p className="chart-tooltip-provider">
+          {[point.provider, point.location].filter(Boolean).join(" · ")}
+        </p>
+      )}
     </>
   );
 }
@@ -135,10 +161,16 @@ function MultiVintageTooltip({ active = false, payload = [], vintages }) {
   // (they can share a sale date) -- list every vintage that actually has
   // one here, not just whichever line Recharts put first in `payload`.
   const row = payload[0].payload;
+  // Stufe 4.3: every vintage's point at this merged row shares the same
+  // bucket (period_start is the merge key itself, see
+  // mergeSeriesByDate), so any one of them has the right period_label.
+  const periodLabel = vintages
+    .map((v) => row[`point_${v}`]?.period_label)
+    .find(Boolean);
   return (
     <div className="chart-tooltip">
       <p className="chart-tooltip-date">
-        {formatDate(row.lot_date, i18n.language)}
+        {periodLabel ?? formatDate(row.lot_date, i18n.language)}
       </p>
       {vintages.map((vintage, i) => {
         const point = row[`point_${vintage}`];

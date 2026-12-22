@@ -28,6 +28,7 @@ function mockAxios() {
         data: {
           wine_id: 1,
           vintage: 2015,
+          granularity: "lot",
           prices: [
             {
               lot_date: "2020-01-01",

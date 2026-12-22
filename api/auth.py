@@ -185,6 +185,24 @@ def get_current_user(request: Request):
     return result
 
 
+def get_current_user_optional(request: Request):
+    """Like get_current_user, but an anonymous caller (no cookie, or
+    one that no longer verifies) gets ``None`` back instead of a 401 --
+    for an endpoint that serves anonymous callers on purpose, at a
+    deliberately lower tier (data-api-security-plan.md Stufe 4.3's
+    anonymous/registered/admin price-aggregation split), not merely one
+    that tolerates a missing cookie as an oversight. Must not be used to
+    quietly make an otherwise-required login optional elsewhere -- an
+    endpoint that actually needs to know who's asking still wants
+    get_current_user's 401."""
+    if not request.cookies.get(COOKIE_NAME):
+        return None
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        return None
+
+
 def require_admin(current_user=Depends(get_current_user)):
     """FastAPI dependency for the /v1/admin/* router. Only checks
     current_user["role"] -- no separate is_deleted check here: a

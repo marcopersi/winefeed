@@ -788,6 +788,14 @@ code {
   text-align: center;
 }
 
+.prices-granularity-note {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-style: italic;
+  margin: 4px 4px 0;
+  text-align: right;
+}
+
 .chart-tooltip {
   background: var(--surface-1);
   border: 1px solid var(--border);

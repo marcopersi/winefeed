@@ -4,6 +4,7 @@ import {
   fetchForecast,
   fetchPrices,
   fetchVintages,
+  normalizePricePoints,
   searchWines,
 } from "../lib/api.js";
 import ForecastChart from "./ForecastChart.jsx";
@@ -101,6 +102,11 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   // product), so overlaying more than one chip's worth of history means
   // fetching and keeping each vintage's own array, never merging them.
   const [pricesByVintage, setPricesByVintage] = useState({});
+  // Stufe 4.3: same for every vintage in one fetch cycle (it depends on
+  // who's asking, not on which vintage) -- kept so the UI can show an
+  // honest "this chart is aggregated, not your exact lot" note instead
+  // of silently serving coarser data with no explanation.
+  const [pricesGranularity, setPricesGranularity] = useState("lot");
   const [pricesError, setPricesError] = useState(false);
   // Review finding: clearing prices for an in-flight request (wine
   // switch or vintage switch) left PriceChart's own "No price history
@@ -279,8 +285,11 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           // finding, carried over from the single-select dropdown).
           const vintage = resp.data.vintage ?? null;
           setPricesByVintage(
-            vintage == null ? {} : { [vintage]: resp.data.prices ?? [] },
+            vintage == null
+              ? {}
+              : { [vintage]: normalizePricePoints(resp.data) },
           );
+          setPricesGranularity(resp.data.granularity);
           setResolvedVintage(vintage);
         } else {
           // Additive/multi-select: one request per chip, each kept as
@@ -290,14 +299,20 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
             selectedVintages.map((vintage) =>
               fetchPrices(selectedWine.wine_id, vintage).then((resp) => [
                 vintage,
-                resp.data.prices ?? [],
+                normalizePricePoints(resp.data),
+                resp.data.granularity,
               ]),
             ),
           );
           if (cancelled) {
             return;
           }
-          setPricesByVintage(Object.fromEntries(entries));
+          setPricesByVintage(
+            Object.fromEntries(entries.map(([v, points]) => [v, points])),
+          );
+          if (entries.length > 0) {
+            setPricesGranularity(entries[0][2]);
+          }
         }
         setPricesError(false);
       } catch (error) {
@@ -527,7 +542,14 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           ) : pricesError ? (
             <p className="empty-note">{t("prices.error")}</p>
           ) : (
-            <PriceChart series={priceSeries} />
+            <>
+              <PriceChart series={priceSeries} />
+              {totalPrices > 0 && pricesGranularity !== "lot" && (
+                <p className="prices-granularity-note">
+                  {t(`prices.granularityNote.${pricesGranularity}`)}
+                </p>
+              )}
+            </>
           )}
 
           <div className="forecast-toggle">
