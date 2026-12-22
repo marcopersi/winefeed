@@ -85,11 +85,34 @@ class ForecastResponse(BaseModel):
 
 
 class PriceObservation(BaseModel):
+    """Full-fidelity single-lot point -- admin tier only, see
+    PricesResponse.granularity."""
     lot_date: str
     price: float
     currency: str
     provider: str | None
     location: str | None
+
+
+class AggregatedPricePoint(BaseModel):
+    """One coarse-grained period bucket (a calendar quarter for an
+    anonymous caller, an ISO week for a registered non-admin one -- see
+    routes.py's prices()) -- never an exact lot_date, exact price, or a
+    provider/location (data-api-security-plan.md D1/Stufe 4.3). ``low``/
+    ``high`` are the bucket's own min/max, not a confidence interval.
+
+    ``period_start`` is an ISO date (the bucket's first day) so the
+    existing date-axis/date-formatting UI code needs no new code path;
+    ``period_label`` is the human-readable form ("2015 Q2"/"2015-W23")
+    the UI should actually display instead of formatting period_start
+    as if it were a real sale date."""
+    period_start: str
+    period_label: str
+    median_price: float
+    low: float
+    high: float
+    currency: str
+    n_obs: int
 
 
 class StatsResponse(BaseModel):
@@ -165,15 +188,20 @@ class CountryAnalyticsResponse(BaseModel):
 
 
 class PricesResponse(BaseModel):
-    """Interim shape, not yet the fix for the exposure docs/data-api-
-    security-plan.md's D1/Stufe 4 flags: this is the raw, unaggregated
-    per-lot price series the UI happens to render today. Phase 1 only
-    formalizes this existing shape with a schema; it does not add
-    tiering/aggregation/redaction (that's Stufe 4, a later phase). Do not
-    extend this model with more raw fields."""
+    """Stufe 4.3's tiering fix: exactly one of ``prices``/
+    ``aggregated_prices`` is ever non-empty, selected by
+    ``granularity`` (never both -- a client must branch on
+    ``granularity``, not on which list happens to be non-empty, since
+    an empty result for an unknown wine is legitimately `granularity=
+    "lot"`, `prices=[]`). ``"lot"`` (admin only) is the original raw,
+    unaggregated per-lot series -- do not extend PriceObservation with
+    more raw fields, and do not widen which role gets "lot" without a
+    plan-doc update (D1)."""
     wine_id: int
     vintage: int | None
-    prices: list[PriceObservation]
+    granularity: str
+    prices: list[PriceObservation] = []
+    aggregated_prices: list[AggregatedPricePoint] = []
 
 
 # -- Phase 2 "Auth-Fundament" ------------------------------------------------

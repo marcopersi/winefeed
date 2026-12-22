@@ -27,6 +27,34 @@ export function fetchPrices(wineId, vintage) {
   });
 }
 
+// Stufe 4.3 (docs/data-api-security-plan.md): the backend tiers this
+// response by who's asking -- "lot" (admin) returns raw `prices`,
+// anything else ("week"/"quarter") returns `aggregated_prices`, never
+// both. Normalizing both shapes into one point shape here, instead of
+// branching in every chart component, means PriceChart.jsx/
+// ForecastChart.jsx need almost no changes: they already treat a point
+// as `{lot_date, price, currency, provider, location}` today, and an
+// aggregated point just adds `low`/`high`/`n_obs`/`period_label` (used
+// by the tooltip, see PriceChart.jsx's HistoryTooltipBody) while
+// leaving provider/location `null` -- already handled today, since a
+// real lot can have a null provider/location too.
+export function normalizePricePoints(data) {
+  if (data.granularity === "lot") {
+    return data.prices;
+  }
+  return data.aggregated_prices.map((a) => ({
+    lot_date: a.period_start,
+    period_label: a.period_label,
+    price: a.median_price,
+    currency: a.currency,
+    provider: null,
+    location: null,
+    low: a.low,
+    high: a.high,
+    n_obs: a.n_obs,
+  }));
+}
+
 export function fetchVintages(wineId) {
   return axios.get(`${API_BASE}/wines/${wineId}/vintages`, {
     timeout: TIMEOUT_MS,

@@ -31,7 +31,11 @@
   },
   "prices": {
     "loading": "Caricamento dello storico prezzi…",
-    "error": "Impossibile caricare lo storico prezzi al momento."
+    "error": "Impossibile caricare lo storico prezzi al momento.",
+    "granularityNote": {
+      "week": "Prezzi mediani settimanali, non singoli lotti.",
+      "quarter": "Prezzi mediani trimestrali, non singoli lotti. Accedi per il dettaglio settimanale."
+    }
   },
   "common": {
     "lots_one": "{{count}} lotto",
@@ -45,7 +49,8 @@
     "empty": "Ancora nessun dato di prezzo."
   },
   "chart": {
-    "priceEmpty": "Nessuno storico prezzi ancora disponibile per questo vino."
+    "priceEmpty": "Nessuno storico prezzi ancora disponibile per questo vino.",
+    "aggregatedRange": "Intervallo {{low}}–{{high}} {{currency}}, basato su {{lots}}"
   },
   "forecast": {
     "error": "Impossibile caricare la stima di prezzo al momento.",

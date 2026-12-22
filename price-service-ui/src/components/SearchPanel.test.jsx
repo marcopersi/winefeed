@@ -64,7 +64,7 @@ describe("SearchPanel wine switching", () => {
     pendingPricesA.resolve({
       data: {
         vintage: 2015,
-        prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+        granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
       },
     });
     await waitFor(() =>
@@ -83,7 +83,7 @@ describe("SearchPanel wine switching", () => {
     pendingPricesB.resolve({
       data: {
         vintage: 2018,
-        prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }],
+        granularity: "lot", prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }],
       },
     });
     await waitFor(() =>
@@ -137,10 +137,10 @@ describe("SearchPanel wine switching", () => {
       }
       if (url === "/v1/wines/1/prices") {
         const vintage = config.params.vintage ?? 2015;
-        return Promise.resolve({ data: { vintage, prices: [] } });
+        return Promise.resolve({ data: { vintage, granularity: "lot", prices: [] } });
       }
       if (url === "/v1/wines/2/prices") {
-        return Promise.resolve({ data: { vintage: 2018, prices: [] } });
+        return Promise.resolve({ data: { vintage: 2018, granularity: "lot", prices: [] } });
       }
       return Promise.resolve({ data: { results: [] } });
     });
@@ -261,7 +261,7 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            prices: [
+            granularity: "lot", prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -312,7 +312,7 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            prices: [
+            granularity: "lot", prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -359,7 +359,7 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            prices: [
+            granularity: "lot", prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -423,7 +423,7 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            prices: [
+            granularity: "lot", prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -458,7 +458,7 @@ describe("SearchPanel vintage picker", () => {
         });
       }
       if (url === "/v1/wines/1/prices") {
-        return Promise.resolve({ data: { vintage: 2015, prices: [] } });
+        return Promise.resolve({ data: { vintage: 2015, granularity: "lot", prices: [] } });
       }
       return Promise.resolve({ data: { results: [] } });
     });
@@ -483,7 +483,7 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -509,7 +509,7 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -541,7 +541,7 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -589,7 +589,7 @@ describe("SearchPanel forecast toggle", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }

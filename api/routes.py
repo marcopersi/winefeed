@@ -5,15 +5,18 @@ connections/queries, schemas.py owns response shapes, this module just wires
 the two together per endpoint. Docstrings carried over verbatim from the
 pre-split main.py.
 """
+import datetime
+import statistics
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 import auth_db
 import db
-from auth import client_ip
+from auth import client_ip, get_current_user_optional
 from schemas import (
+    AggregatedPricePoint,
     CountryAnalyticsEntry,
     CountryAnalyticsResponse,
     ForecastQuantiles,
@@ -369,8 +372,72 @@ def forecast(wine_id: int, vintage: int | None = Query(None)):
                              forecasts=by_horizon)
 
 
+def _price_tier(current_user) -> Literal["lot", "week", "quarter"]:
+    """Stufe 4.3 of docs/data-api-security-plan.md -- D1's "no raw
+    single-lot price data for anyone but admin" made real. Supersedes
+    that plan's own earlier "anonymous=monthly/registered=weekly"
+    sketch: a named external report (2026-12-22) demonstrated the
+    live, pre-fix hole concretely -- 1,573 raw unaggregated points for
+    one single (wine, vintage) with zero auth, the full Lafite
+    Rothschild series (51,216 lots) harvestable in ~150 queries via
+    /search's lot_count -- so anonymous now gets the coarser quarterly
+    bucket the report asked for, not the finer monthly one the plan
+    had guessed at before anyone had actually measured the exposure.
+    "Paid" tier is not implemented (billing is a deferred business
+    decision, see AGENTS.md) -- every non-admin registered user gets
+    the same weekly tier for now; narrowing this further by plan/role
+    is a later, additive change, not a breaking one."""
+    if current_user and current_user["role"] == "admin":
+        return "lot"
+    if current_user:
+        return "week"
+    return "quarter"
+
+
+def _quarter_bucket(lot_date: str) -> tuple[str, str]:
+    year, month = int(lot_date[:4]), int(lot_date[5:7])
+    q = (month - 1) // 3 + 1
+    period_start = f"{year:04d}-{(q - 1) * 3 + 1:02d}-01"
+    return period_start, f"{year} Q{q}"
+
+
+def _week_bucket(lot_date: str) -> tuple[str, str]:
+    d = datetime.date.fromisoformat(lot_date[:10])
+    monday = d - datetime.timedelta(days=d.weekday())
+    iso_year, iso_week, _ = d.isocalendar()
+    return monday.isoformat(), f"{iso_year}-W{iso_week:02d}"
+
+
+def _aggregate_prices(rows, granularity: Literal["week", "quarter"]):
+    """Collapse raw (lot_date, price, currency) rows into one
+    AggregatedPricePoint per period bucket -- median/low/high/n_obs
+    only, never an individual row's own date/provider/location (that
+    is the entire point of this function existing, see PricesResponse's
+    own docstring). Pure/stateless: the caller already fetched the raw
+    rows inside its own db.with_conn; no row here is ever serialized
+    into a response on its own."""
+    bucket_fn = _quarter_bucket if granularity == "quarter" else _week_bucket
+    buckets: dict[str, dict] = {}
+    for r in rows:
+        period_start, period_label = bucket_fn(r["lot_date"])
+        b = buckets.setdefault(period_start, {
+            "period_label": period_label, "prices": [],
+        })
+        b["prices"].append(r["price"])
+    return [
+        AggregatedPricePoint(
+            period_start=period_start, period_label=b["period_label"],
+            median_price=statistics.median(b["prices"]),
+            low=min(b["prices"]), high=max(b["prices"]),
+            currency="EUR", n_obs=len(b["prices"]),
+        )
+        for period_start, b in sorted(buckets.items())
+    ]
+
+
 @router.get("/wines/{wine_id}/prices", response_model=PricesResponse)
-def prices(wine_id: int, vintage: int | None = Query(None)):
+def prices(wine_id: int, vintage: int | None = Query(None),
+           current_user=Depends(get_current_user_optional)):
     """Return the EUR/per-bottle price series for one (wine, vintage).
 
     ``price_per_bottle_eur`` already normalizes currency, but a vintage is
@@ -383,6 +450,11 @@ def prices(wine_id: int, vintage: int | None = Query(None)):
     large-format lot's real price premium survives the currency/divide-
     by-size conversion, so it isn't a comparable point on this line
     either.
+
+    The response's granularity depends on who's asking -- see
+    _price_tier/Stufe 4.3. The DB query itself is unchanged (always
+    fetches the full raw series on one connection, admin or not): it's
+    the response that's tiered, not the data this function reads.
     """
     def run(conn):
         nonlocal vintage
@@ -406,10 +478,17 @@ def prices(wine_id: int, vintage: int | None = Query(None)):
     # run on one connection via with_conn -- using query() twice here
     # would open two separate connections for one logical request.
     rows = db.with_conn(run)
+    tier = _price_tier(current_user)
     if rows is None:
-        return PricesResponse(wine_id=wine_id, vintage=None, prices=[])
-    return PricesResponse(wine_id=wine_id, vintage=vintage, prices=[
-        PriceObservation(lot_date=r["lot_date"], price=r["price"],
-                          currency="EUR", provider=r["provider"],
-                          location=r["location"])
-        for r in rows])
+        return PricesResponse(wine_id=wine_id, vintage=None,
+                               granularity=tier)
+    if tier == "lot":
+        return PricesResponse(wine_id=wine_id, vintage=vintage,
+                               granularity="lot", prices=[
+            PriceObservation(lot_date=r["lot_date"], price=r["price"],
+                              currency="EUR", provider=r["provider"],
+                              location=r["location"])
+            for r in rows])
+    return PricesResponse(
+        wine_id=wine_id, vintage=vintage, granularity=tier,
+        aggregated_prices=_aggregate_prices(rows, tier))

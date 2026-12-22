@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import auth_db
 import db
 import main
+from auth import get_current_user_optional
 
 
 # pylint: disable=too-many-public-methods
@@ -125,8 +126,18 @@ class TestSearch(unittest.TestCase):
         self.original_auth_db_path = auth_db.AUTH_DB_PATH
         auth_db.AUTH_DB_PATH = self.auth_tmp_path
         self.client = TestClient(main.app)
+        # Every test below except the dedicated tiering ones (see
+        # test_prices_tier_*) is about the underlying SQL filter logic
+        # (cote exclusion, bottle size, vintage narrowing, ...), not
+        # about who's allowed to see a raw lot -- forcing admin here
+        # keeps them exercising that logic at full fidelity, same as
+        # before Stufe 4.3 (see routes.py's _price_tier) added tiering
+        # on top of it.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"role": "admin"}
 
     def tearDown(self):
+        main.app.dependency_overrides.pop(get_current_user_optional, None)
         os.unlink(self.tmp_path)
         auth_db.AUTH_DB_PATH = self.original_auth_db_path
         os.unlink(self.auth_tmp_path)
@@ -253,8 +264,51 @@ class TestSearch(unittest.TestCase):
     def test_prices_unknown_wine_empty(self):
         resp = self.client.get("/v1/wines/9999/prices")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["prices"], [])
-        self.assertIsNone(resp.json()["vintage"])
+        body = resp.json()
+        self.assertEqual(body["prices"], [])
+        self.assertIsNone(body["vintage"])
+        self.assertEqual(body["granularity"], "lot")
+
+    def test_prices_tier_admin_gets_raw_lot_data(self):
+        # setUp's dependency_overrides forces admin for every test in
+        # this class except the two below, which override it again
+        # themselves -- this test only makes that existing behavior
+        # explicit by name.
+        resp = self.client.get("/v1/wines/1/prices")
+        body = resp.json()
+        self.assertEqual(body["granularity"], "lot")
+        self.assertEqual(len(body["prices"]), 2)
+        self.assertEqual(body["aggregated_prices"], [])
+
+    def test_prices_tier_registered_non_admin_gets_weekly_aggregate(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"role": "user"}
+        resp = self.client.get("/v1/wines/1/prices")
+        body = resp.json()
+        self.assertEqual(body["granularity"], "week")
+        self.assertEqual(body["prices"], [])
+        self.assertEqual(len(body["aggregated_prices"]), 2)
+        for point in body["aggregated_prices"]:
+            self.assertRegex(point["period_label"], r"^\d{4}-W\d{2}$")
+            self.assertEqual(point["n_obs"], 1)
+
+    def test_prices_tier_anonymous_gets_quarterly_aggregate_no_raw_fields(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        resp = self.client.get("/v1/wines/1/prices")
+        body = resp.json()
+        self.assertEqual(body["granularity"], "quarter")
+        self.assertEqual(body["prices"], [])
+        points = body["aggregated_prices"]
+        # 2020-01-01 and 2020-06-01 (see test_prices_default_vintage_is_
+        # most_traded) fall in different quarters -- one bucket each,
+        # never a raw lot_date/provider/location anywhere in the body.
+        self.assertEqual([p["period_label"] for p in points],
+                         ["2020 Q1", "2020 Q2"])
+        serialized = resp.text
+        self.assertNotIn("lot_date", serialized)
+        self.assertNotIn("Köln", serialized)
+        self.assertNotIn("koppe", serialized)
 
     def test_vintages_lists_by_lot_count_desc(self):
         resp = self.client.get("/v1/wines/1/vintages")
@@ -349,10 +403,50 @@ class TestSearch(unittest.TestCase):
         resp = self.client.get("/v1/search", params={"q": "montrose"})
         self.assertEqual(resp.status_code, 503)
 
-    def test_openapi_lists_all_endpoints(self):
-        resp = self.client.get("/v1/openapi.json")
-        self.assertEqual(resp.status_code, 200)
-        paths = set(resp.json()["paths"].keys())
+    def test_docs_disabled_by_default(self):
+        # The hardening fix this test is next to: Swagger UI/OpenAPI/
+        # ReDoc handed a scraper the full endpoint/parameter map for
+        # free with zero auth (confirmed live against finewineprice.com
+        # before this fix). main.app is built once at import time from
+        # os.environ at THAT moment -- whatever it was when the test
+        # process started (unset in CI, so disabled) is what self.client
+        # exercises here; the two tests below force the opposite state
+        # via importlib.reload, see their own comment.
+        for path in ("/v1/openapi.json", "/v1/docs", "/v1/redoc"):
+            resp = self.client.get(path)
+            self.assertEqual(resp.status_code, 404, path)
+
+    def _with_docs_enabled(self):
+        """Context manager: reload main.py with API_DOCS_ENABLED=true,
+        yield a TestClient against that instance, then reload it back
+        to whatever main.API_DOCS_ENABLED was before -- so a docs-on
+        test can't leak its state into any test that runs after it
+        (import caching means main.app is otherwise a process-wide
+        singleton, see test_docs_disabled_by_default above)."""
+        import contextlib
+        import importlib
+
+        @contextlib.contextmanager
+        def _ctx():
+            had_var = "API_DOCS_ENABLED" in os.environ
+            old_value = os.environ.get("API_DOCS_ENABLED")
+            os.environ["API_DOCS_ENABLED"] = "true"
+            try:
+                importlib.reload(main)
+                yield TestClient(main.app)
+            finally:
+                if had_var:
+                    os.environ["API_DOCS_ENABLED"] = old_value
+                else:
+                    del os.environ["API_DOCS_ENABLED"]
+                importlib.reload(main)
+        return _ctx()
+
+    def test_openapi_lists_all_endpoints_when_docs_enabled(self):
+        with self._with_docs_enabled() as client:
+            resp = client.get("/v1/openapi.json")
+            self.assertEqual(resp.status_code, 200)
+            paths = set(resp.json()["paths"].keys())
         self.assertEqual(paths, {
             "/v1/search", "/v1/stats", "/v1/analytics/wines/top",
             "/v1/analytics/countries", "/v1/wines/top",
@@ -380,10 +474,11 @@ class TestSearch(unittest.TestCase):
             "/v1/admin/catalog-scans/{scan_id}/lots/{lot_id}",
         })
 
-    def test_docs_ui_is_served(self):
-        resp = self.client.get("/v1/docs")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("text/html", resp.headers["content-type"])
+    def test_docs_ui_is_served_when_docs_enabled(self):
+        with self._with_docs_enabled() as client:
+            resp = client.get("/v1/docs")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("text/html", resp.headers["content-type"])
 
     def test_search_response_matches_its_declared_schema(self):
         # Catches a future accidental field addition/removal on
