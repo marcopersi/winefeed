@@ -44,18 +44,26 @@ _FOTO = re.compile(
 
 # Condition/label-damage vocabulary, confirmed real (steinfels/weinboerse):
 # label state (Etikett*), capsule state (Kapsel*), seepage (Ausfluss),
-# crusted/stained/torn/damaged capsule or label, a signed vintage label,
-# and the houses' own short codes ("glv", "glz", "lstl") -- the codes are
-# frequently glued directly to a leading bottle count ("1glv", "2glv")
-# with no space, so the digits are matched as part of the same token
-# rather than required to be a separate word.
-_CONDITION_WORD = (
+# crusted/stained/torn/damaged/detached capsule or label, a signed vintage
+# label, and the houses' own short codes ("glv", "glz", "lstl") -- the
+# codes are frequently glued directly to a leading bottle count ("1glv",
+# "2glv") with no space, so the digits are matched as part of the same
+# token rather than required to be a separate word.
+#
+# Exported (not module-private) because mixed_lots.py's per-bottle
+# breakdown exclusion ("2x stark befleckt, 2x leicht befleckt") needs the
+# identical vocabulary -- it is the same noise class, just encountered
+# after a "Nx" bottle-count marker instead of directly in a wine name.
+# Keeping one shared list avoids the two modules' vocabularies drifting
+# apart (a real past bug: mixed_lots.py's own copy was missing several of
+# these words).
+CONDITION_WORD = (
     r"etikett\w*|kapsel\w*|ausfluss\w*|verkrustet\w*|befleckt\w*|"
     r"gesch[üu]rft\w*|gerissen\w*|besch[äa]digt\w*|angerissen\w*|"
-    r"signierte?|jahrgangsetikette\w*"
+    r"abgel[öo]st\w*|defekt\w*|signierte?|jahrgangsetikette\w*"
 )
 _CONDITION_KEYWORD = re.compile(
-    rf"\b(?:\d*(?:glv|glz|lstl)|{_CONDITION_WORD})\b", re.IGNORECASE)
+    rf"\b(?:\d*(?:glv|glz|lstl)|{CONDITION_WORD})\b", re.IGNORECASE)
 
 # A separator (";", ",", ".") or a leading quantity marker ("1x ")
 # immediately preceding the condition text belongs to it, not to the wine

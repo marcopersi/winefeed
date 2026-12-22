@@ -152,6 +152,23 @@ class TestMultiItemBreakdown(unittest.TestCase):
             "2x Etiketten ganz leicht geschürft, 1x Kapsel leicht"
             " oxidiert"))
 
+    def test_severity_adverb_before_condition_word_not_flagged(self):
+        # Confirmed real, weinboerse (follow-up audit after the first
+        # ullage-code fix still left ~500 lots misclassified): a severity
+        # adverb ("leicht"/"stark") can sit between the count and the
+        # condition word, which the first version of this exclusion
+        # didn't skip over.
+        self.assertFalse(m.has_multi_item_breakdown(
+            "Etiketten: 2x stark befleckt, 2x leicht befleckt"))
+        self.assertFalse(m.has_multi_item_breakdown(
+            "1x leicht abgelöst, 1x angerissen"))
+        self.assertFalse(m.has_multi_item_breakdown(
+            "1x ganz leicht gewellt, 1x sehr stark beschädigt"))
+
+    def test_defekt_condition_word_not_flagged(self):
+        self.assertFalse(m.has_multi_item_breakdown(
+            "Etiketten: 1x defekt, 2x geschürft"))
+
     def test_mixed_real_and_ullage_markers_still_flagged(self):
         # The real vintage markers must still count even when ullage
         # noise for the same lot is mixed in alongside them.
