@@ -168,6 +168,66 @@ vor der DB), oder ein Wechsel auf WAL-Modus + mehrere Worker-Prozesse
 statt eines einzelnen `uvicorn`-Prozesses (aktuell bewusste
 Architekturannahme, s. `tarpit.py`s eigenes Docstring).
 
+### 7. Live-Besucherzähler ("wie viele Leute sind gerade auf der Seite")
+**Priorität: mittel.**
+
+Nutzerwunsch 2026-12-22: sichtbar machen, wie viele Besucher:innen
+aktuell auf der Seite sind — ausdrücklich auch nicht eingeloggte
+(anonyme) Besucher:innen, nicht nur angemeldete Nutzer:innen. Aktuell
+gibt es dafür keine Lösung: `search_log`/`session_activity` (Phase 3c)
+und das neue `tarpit_hits`-Log (Ticket 3/4) sind beide auf konkrete
+Requests/Vorfälle ausgelegt, nicht auf eine laufende "wie viele sind
+gerade aktiv"-Kennzahl.
+
+Mögliche Ansätze (noch keine Entscheidung, bei Umsetzung zu klären):
+- Einfacher In-Memory-Zähler im API-Prozess: pro Request (eingeloggt
+  oder anonym) `client_ip()` + Zeitstempel in einem kurzlebigen
+  Sliding-Window puffern (ähnliche Mechanik wie `tarpit.py`s
+  Token-Bucket), "aktive Besucher" = distincte IPs der letzten N
+  Minuten. Einfach, aber lebt nur im Prozessspeicher (geht bei jedem
+  Neustart/Deploy auf 0, kein Problem bei einem einzelnen `uvicorn`-
+  Prozess, würde aber bei einer künftigen Multi-Worker-Architektur,
+  s. Ticket 6, eine gemeinsame Ablage brauchen).
+- Alternative: Cloudflare liefert "Unique Visitors"/Traffic-Analytics
+  pro Zeitfenster bereits im Dashboard mit (Analytics-Tab) — vor
+  eigenem Code prüfen, ob das über die Cloudflare-API abrufbar und für
+  eine Admin-Dashboard-Kachel ausreichend ist (kein eigener Tracking-
+  Code nötig, kein zusätzliches Datenschutz-Risiko durch eigene
+  IP-Speicherung).
+- Anzeige: neue Kachel im bestehenden Admin-Dashboard (`AdminDashboard.
+  jsx`, Phase 3d) oder, falls gewünscht, eine einfache öffentliche
+  Anzeige auf der Seite selbst ("X Besucher gerade online") — letzteres
+  wäre eine Produktentscheidung, nicht nur ein Admin-Tool.
+
+### 8. Google/Bing Search Console einrichten + SEO-Feinschliff
+**Priorität: mittel, ergänzt Ticket 5.**
+
+Nutzerwunsch 2026-12-22: Google Search Console und Bing Webmaster
+Tools für `finewineprice.com` einrichten (Property verifizieren,
+Sitemap einreichen) und die Applikation selbst weiter SEO-seitig
+optimieren. Ergänzt, dupliziert nicht, Ticket 5's bereits umgesetzte
+Heute-Scheibe (robots.txt-Fix, `llms.txt`, OG-/Twitter-Tags) und dessen
+bewusst offen gelassenen Rest (strukturierte Daten/Schema.org,
+Sitemap, Content-Erweiterung):
+
+- **Search-Console-Verifizierung**: entweder DNS-TXT-Eintrag (Cloudflare
+  DNS, kein Code) oder HTML-Meta-Tag/Datei-Upload (`index.html`/
+  `public/`) — DNS-Variante vorzuziehen, da sie keinen Deploy braucht
+  und nicht an einen bestimmten Build gebunden ist.
+- **Sitemap**: `public/sitemap.xml` existiert noch nicht — setzt
+  sinnvollerweise voraus, dass es überhaupt indexierbare, stabile URLs
+  gibt (aktuell ist die Wein-Detailansicht clientseitig geroutet, keine
+  eigene URL pro Wein, siehe Ticket 5's "Content-Erweiterung" Punkt);
+  ggf. zusammen mit Ticket 5's Schema.org-Arbeit sinnvoll zu bündeln,
+  statt getrennt zu bearbeiten.
+- **Bing Webmaster Tools**: kann die Google-Search-Console-Property
+  meist direkt importieren (kein komplett separater Verifizierungs-
+  schritt nötig) — bei Umsetzung prüfen.
+- **Laufende Optimierung**: nach Einrichtung liefern beide Tools reale
+  Daten (welche Suchanfragen/Crawling-Fehler/Indexierungsstatus) —
+  das ist auch die Grundlage, um Ticket 5's "weitere SEO-Optimierung"
+  zielgerichtet statt blind zu priorisieren.
+
 ## Erledigt
 
 ### Cloudflare-Basiskonfiguration (Ticket 1, Teilscope)
