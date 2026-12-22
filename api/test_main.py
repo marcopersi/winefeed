@@ -354,7 +354,8 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         paths = set(resp.json()["paths"].keys())
         self.assertEqual(paths, {
-            "/v1/search", "/v1/stats", "/v1/wines/top",
+            "/v1/search", "/v1/stats", "/v1/analytics/wines/top",
+            "/v1/analytics/countries", "/v1/wines/top",
             "/v1/wines/{wine_id}/vintages",
             "/v1/wines/{wine_id}/forecast", "/v1/wines/{wine_id}/prices",
             # Phase 2 "Auth-Fundament":

@@ -90,6 +90,19 @@ class TestMatchProducerAndWine(unittest.TestCase):
             self.producer_overrides)
         self.assertEqual(producer, "Jacques Prieur")
 
+    def test_comando_g_is_not_reattributed_to_roumier(self):
+        """Confirmed real collision, same failure mode as "Jacques" above:
+        "Comando G" (a real Sierra-de-Gredos producer) shares the single
+        token "G" with producers.csv's own "G. Roumier" abbreviation
+        alias for Domaine Georges Roumier -- ProducerMatcher's general
+        coverage match silently reattributed every one of 1290 real lots
+        (84 distinct wine groups, e.g. "Vinos de Madrid") to Roumier
+        before producer_alias_overrides.csv curated this exact string."""
+        _, producer = self.build_wines._match_producer_and_wine(
+            self.matcher, "Vinos de Madrid", "Comando G",
+            self.producer_overrides)
+        self.assertEqual(producer, "Comando G")
+
 
 if __name__ == "__main__":
     unittest.main()

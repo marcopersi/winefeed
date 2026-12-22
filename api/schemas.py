@@ -104,6 +104,66 @@ class StatsResponse(BaseModel):
     latest_price_date: str | None
 
 
+class WineAnalyticsEntry(BaseModel):
+    """One (wine_ref_id, vintage) row of GET /v1/analytics/wines/top --
+    see data/analytics/build_analytics.py and docs/analytics-
+    methodology.md for exactly how each field is computed/what makes a
+    series eligible. ``peak_period``/``first_median_eur``/
+    ``max_median_eur``/``performance_cagr`` are only non-null when the
+    series is eligible for *performance*; ``volatility_log_return_stdev``
+    only when eligible for *volatility* -- a series can be eligible for
+    one and not the other."""
+    wine_id: int
+    stable_key: str
+    canonical_name: str
+    producer: str | None
+    region: str | None
+    vintage: int
+    n_periods: int
+    n_lots: int
+    first_period: int
+    last_period: int
+    peak_period: int | None
+    first_median_eur: float | None
+    max_median_eur: float | None
+    performance_cagr: float | None
+    n_returns: int
+    # Deliberately NOT "annualized_volatility" -- it's the raw std-dev of
+    # year-over-year log-returns, not a classical annualized figure (see
+    # docs/analytics-methodology.md point 5). Named to match the DB
+    # column exactly so this honesty survives the API boundary.
+    volatility_log_return_stdev: float | None
+
+
+class TopWineAnalyticsResponse(BaseModel):
+    metric: str
+    # False only when wine_analytics hasn't been built yet on this
+    # deployment's DB (precompute step never ran against it) -- same
+    # "missing table is deployment state, not an empty result" distinction
+    # as /wines/{id}/forecast's UNAVAILABLE flag.
+    available: bool
+    results: list[WineAnalyticsEntry]
+
+
+class CountryAnalyticsEntry(BaseModel):
+    """See docs/analytics-methodology.md's "Länder-Rollup" section for the
+    join path and the known ~70% origin-resolution coverage gap this is
+    honest about: country_analytics only covers lots with a resolved
+    origin_id, not the whole priceable dataset."""
+    country_code: str
+    country_name: str | None
+    wine_record_count: int
+    eligible_series_count: int
+    # Null below MIN_COUNTRY_SERIES eligible series -- eligible_series_
+    # count stays visible either way so the UI can explain why.
+    median_performance_cagr: float | None
+
+
+class CountryAnalyticsResponse(BaseModel):
+    available: bool
+    results: list[CountryAnalyticsEntry]
+
+
 class PricesResponse(BaseModel):
     """Interim shape, not yet the fix for the exposure docs/data-api-
     security-plan.md's D1/Stufe 4 flags: this is the raw, unaggregated
