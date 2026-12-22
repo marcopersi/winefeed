@@ -23,11 +23,23 @@ import re
 # Some providers' raw source text is truncated right after the FOTO
 # marker (confirmed real, weinboerse: "... (FOTO" / "FOTO: Katalog" with
 # no closing paren at all) -- the balanced-parens form is tried first,
-# falling back to consuming an unclosed "(FOTO"/bare "FOTO:" to the end
-# of the string, since in every confirmed case it is trailing noise.
+# falling back to an unclosed "(FOTO"/bare "FOTO:" fragment.
+#
+# The fallback is deliberately narrow, not a greedy "foto to end of
+# string": a full-DB audit (post-merge) found other providers using
+# "Foto"/"(Foto)" mid-sentence with real information afterwards --
+# e.g. "Grands-Echézeaux 1959, DRC, Foto (Niv. 6 cm)", where "(Niv. 6
+# cm)" is a fill-level note that must survive. A prior version of this
+# fallback matched "foto" anywhere (no word boundary, no bound on what
+# follows) and would have both destroyed that note and mis-fired on
+# unrelated words like "Fotorahmen"/"Fotoalbum" (non-wine lots that
+# happen to share the `lots` table). So it only fires when nothing but
+# an optional ":"/"Katalog" follows "foto" to the end of the string --
+# exactly the two confirmed truncated forms -- and requires a word
+# boundary so "Fotorahmen" etc. never matches at all.
 _FOTO = re.compile(
     r"\(\s*foto\s*:?[^)]*\)"
-    r"|\(?\s*foto\s*:?.*$",
+    r"|\(?\s*\bfoto\b\s*:?\s*(?:katalog)?\s*$",
     re.IGNORECASE)
 
 # Condition/label-damage vocabulary, confirmed real (steinfels/weinboerse):

@@ -38,6 +38,34 @@ class TestStripConditionNotes(unittest.TestCase):
             strip_condition_notes("Bonnes Mares gr.c. (FOTO"),
             ("Bonnes Mares gr.c", None))
 
+    def test_mid_sentence_foto_with_real_content_after_preserved(self):
+        # Confirmed real (a different provider, full-DB audit post-merge):
+        # "Foto" appears mid-sentence with a real fill-level note after
+        # it ("Niv. 6 cm") that must NOT be eaten along with the marker.
+        self.assertEqual(
+            strip_condition_notes(
+                "Grands-Echézeaux 1959, DRC, Foto (Niv. 6 cm)"),
+            ("Grands-Echézeaux 1959, DRC, Foto (Niv. 6 cm)", None))
+
+    def test_foto_as_word_fragment_not_matched(self):
+        # Confirmed real: non-wine lots sharing the `lots` table use
+        # "foto" as part of an unrelated word -- must never match, with
+        # or without a word boundary trick, since there is no boundary
+        # between "foto" and "rahmen"/"album" at all.
+        self.assertEqual(
+            strip_condition_notes(
+                "Fotostehrahmen mit Dekor im Stil der Wiener Moderne,"
+                " um 1900/15"),
+            ("Fotostehrahmen mit Dekor im Stil der Wiener Moderne,"
+             " um 1900/15", None))
+
+    def test_foto_as_standalone_word_with_trailing_text_preserved(self):
+        # "Foto" as its own word but with unrelated content following it
+        # (not just an optional "Katalog"/colon) must not be swallowed.
+        self.assertEqual(
+            strip_condition_notes("Manassé Foto-Salon *"),
+            ("Manassé Foto-Salon *", None))
+
     def test_unclosed_foto_paren_with_colon_dropped(self):
         self.assertEqual(
             strip_condition_notes("Clos de Vougeot gr.c. (FOTO:"),
