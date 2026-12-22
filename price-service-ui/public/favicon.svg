@@ -1,0 +1,11 @@
+<!-- Kept in sync by hand with src/components/BrandMark.jsx (the header logo) --
+     logo192.png/logo512.png/favicon.ico are rasterized from this same mark. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">
+  <circle cx="14" cy="14" r="14" fill="#15396b"/>
+  <g transform="translate(2,2)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 22h8"/>
+    <path d="M7 10h10"/>
+    <path d="M12 15v7"/>
+    <path d="M12 15a5 5 0 0 0 5-5c0-2-.5-4-2-8H9c-1.5 4-2 6-2 8a5 5 0 0 0 5 5"/>
+  </g>
+</svg>

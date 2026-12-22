@@ -23,7 +23,7 @@ describe("Hero", () => {
     expect(
       screen.getByText(/historical fine wine auction prices/i),
     ).toBeInTheDocument();
-    const cta = screen.getByRole("link", { name: /search wine prices/i });
+    const cta = screen.getByRole("link", { name: /let.s go/i });
     expect(cta).toHaveAttribute("href", "/search");
   });
 
