@@ -57,9 +57,47 @@ MIXED_LOTS = [
 ]
 
 # Same winemaker (Jacques Tatasciore), different real producer -- must not
-# be swept into Domaine de la Rochette by the producer override.
+# be swept into Domaine de la Rochette by the producer override. Also
+# doubles as a packaging-noise regression case: the leading "OC." must be
+# stripped same as everywhere else, without disturbing producer matching.
 RUEDIN = ("r1", "OC. NEUCHÂTEL Dom. de la Ruedin, Jacques Tatasciore,"
                 " Pinot Noir Les Haux, 2020.", "Domaine Ruedin", 2020, "2020")
+
+# steinfels' own four real raw spellings for this exact wine (confirmed
+# live, auction "api-*"): a bare copy (63 lots in the real archive), an
+# "in 6er OC." case-marker prefix, an "OC." prefix, and an embedded
+# "Schätzpreis: 900 - 1'800 CHF" estimate suffix -- each used to fragment
+# into its own ``wines`` row.
+STEINFELS_MARGILES_VARIANTS = [
+    ("sf1", "in 6er OC. NEUCHÂTEL Dom. de la Rochette, Jacques Tatasciore,"
+            " Pinot Noir Les Margiles", ""),
+    ("sf2", "NEUCHÂTEL Dom. de la Rochette, Jacques Tatasciore,"
+            " Pinot Noir Les Margiles", ""),
+    ("sf3", "NEUCHÂTEL Dom. de la Rochette, Jacques Tatasciore,"
+            " Pinot Noir Les Margiles Schätzpreis: 900 - 1'800 CHF", ""),
+    ("sf4", "OC. NEUCHÂTEL Dom. de la Rochette, Jacques Tatasciore,"
+            " Pinot Noir Les Margiles", ""),
+]
+
+# A combined OC marker + embedded estimate in one raw string (confirmed
+# real, steinfels' own "... 1er OC Schätzpreis: 640 - 880 CHF" shape) --
+# both noise shapes must be caught even though they now run at two
+# different points in the pipeline (see build_wines._extract_embedded_
+# estimates' docstring for why).
+SF_COMBINED = ("sf5", "NEUCHÂTEL Dom. de la Rochette, Jacques Tatasciore,"
+                      " Pinot Noir Les Margiles 6er OC"
+                      " Schätzpreis: 720 - 960 CHF", "")
+
+# A condition remark immediately followed by an embedded estimate in one
+# raw string -- real steinfels raw_wine text, confirmed real collision
+# (1,233 steinfels lots have this shape): condition.py's own regex runs
+# right-to-left from the first condition keyword to the end of the
+# string, so without extracting the estimate FIRST it would silently
+# swallow "Schätzpreis: 1'300 - 1'800 CHF" into condition_text along with
+# the real condition note ("in, glv").
+SF_CONDITION_AND_ESTIMATE = (
+    "sf6", "Château Ausone  1er Cru A Saint-Emilion 1999 in, glv"
+           "  2 Magnum    Schätzpreis:  1'300 - 1'800 CHF", "")
 
 # Blank-producer "sentence" style (steinfels/weinboerse): the whole lot
 # description, not just the wine name, sits in raw_wine with no separate
@@ -105,6 +143,10 @@ def build_fixture():
     insert(*RUEDIN)
     for lot_no, raw_wine, producer, vintage, raw_vintage in SENTENCE_CLUSTER:
         insert(lot_no, raw_wine, producer, vintage, raw_vintage)
+    for lot_no, raw_wine, producer in STEINFELS_MARGILES_VARIANTS:
+        insert(lot_no, raw_wine, producer)
+    insert(*SF_COMBINED)
+    insert(*SF_CONDITION_AND_ESTIMATE)
 
     conn.commit()
     resolve_wines(conn)
@@ -178,6 +220,74 @@ class TestRochetteFixture(unittest.TestCase):
         self.assertNotIn(None, refs)
         self.assertEqual(len(refs), 1)
         self.assertNotEqual(refs, {wine_ref(self.conn, "m1")})
+
+    def test_steinfels_packaging_and_price_noise_variants_collapse(self):
+        # The actual bug this fixture was extended for: steinfels' own
+        # "OC."/"in 6er OC."/embedded "Schätzpreis: ... CHF" noise must
+        # no longer fragment this wine into four separate rows (confirmed
+        # real on the live archive: 63+1+1+1 = 66 lots before this fix).
+        refs = {wine_ref(self.conn, lot_no)
+                for lot_no, *_ in STEINFELS_MARGILES_VARIANTS}
+        self.assertNotIn(None, refs,
+                         "every steinfels variant must resolve to a wine")
+        self.assertEqual(len(refs), 1,
+                         f"expected one wine, got wine_ref_ids {refs}")
+
+    def test_steinfels_cluster_name_is_noise_free(self):
+        wid = wine_ref(self.conn, "sf1")
+        name = self.conn.execute(
+            "SELECT canonical_name FROM wines WHERE id=?", (wid,)).fetchone()[0]
+        self.assertEqual(
+            name, "NEUCHÂTEL Dom. de la Rochette, Jacques Tatasciore,"
+                  " Pinot Noir Les Margiles")
+
+    def test_steinfels_cluster_estimate_high_backfilled_from_text(self):
+        # sf3's embedded "Schätzpreis: 900 - 1'800 CHF" is the only place
+        # the upper bound exists (no structured estimate_high column was
+        # ever given here) -- it must be backfilled, not just discarded.
+        row = self.conn.execute(
+            "SELECT estimate_low, estimate_high FROM lots"
+            " WHERE lot_no='sf3'").fetchone()
+        self.assertEqual(row, (900, 1800))
+
+    def test_steinfels_cluster_is_ohk_flagged(self):
+        # sf1/sf4 carry an OC-case marker; sf2 (the bare copy) does not.
+        rows = dict(self.conn.execute(
+            "SELECT lot_no, is_ohk FROM lots WHERE lot_no IN"
+            " ('sf1','sf2','sf4')"))
+        self.assertEqual(rows["sf1"], 1)
+        self.assertEqual(rows["sf4"], 1)
+        self.assertIsNone(rows["sf2"])
+
+    def test_combined_oc_and_estimate_both_caught(self):
+        # sf5: an OC marker and an embedded estimate in the SAME raw
+        # string -- both noise shapes run at different pipeline points
+        # (see SF_COMBINED's comment) but must both still be caught.
+        self.assertEqual(wine_ref(self.conn, "sf5"), wine_ref(self.conn, "sf1"))
+        row = self.conn.execute(
+            "SELECT is_ohk, estimate_low, estimate_high FROM lots"
+            " WHERE lot_no='sf5'").fetchone()
+        self.assertEqual(row, (1, 720, 960))
+
+    def test_condition_note_does_not_swallow_trailing_estimate(self):
+        # sf6: a real condition remark ("in, glv") immediately followed
+        # by an embedded estimate in the SAME raw string -- the estimate
+        # must be extracted BEFORE condition.py's own right-to-left regex
+        # would otherwise swallow it into condition_text along with the
+        # real condition note (see SF_CONDITION_AND_ESTIMATE's comment).
+        row = self.conn.execute(
+            "SELECT condition_text, estimate_low, estimate_high FROM lots"
+            " WHERE lot_no='sf6'").fetchone()
+        self.assertEqual(row, ("glv", 1300, 1800))
+
+    def test_steinfels_cluster_not_yet_merged_with_producer_field_cluster(self):
+        # Documented, deliberate limitation (same as
+        # test_sentence_cluster_collapses_within_itself above): merging
+        # this sentence-style, blank-producer cluster with the
+        # wermuth-sa/weinboerse/winebarrel producer-field cluster would
+        # need free-text producer extraction, which this fix does not
+        # attempt. A real follow-up, not a regression of this fix.
+        self.assertNotEqual(wine_ref(self.conn, "sf1"), wine_ref(self.conn, "m1"))
 
 
 if __name__ == "__main__":

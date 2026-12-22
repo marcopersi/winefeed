@@ -55,7 +55,9 @@ def run(conn):
     _set_source_lot_key(conn)
     _separate_vintage(conn)
     _strip_bottle_format_from_wine(conn)
+    _extract_embedded_estimates(conn)
     _clean_wine_text(conn)
+    _strip_oc_marker(conn)
     _classify_lots(conn)
     _parse_bottle_formats(conn)
     _assume_default_bottle_size(conn)
@@ -182,6 +184,50 @@ def _strip_bottle_format_from_wine(conn):
         "UPDATE lots SET wine=? WHERE id=?", wine_updates)
 
 
+def _extract_embedded_estimates(conn):
+    """Strip an embedded Schätzpreis estimate out of ``lots.wine`` (see
+    ``wine_resolution.packaging``), backfilling ``estimate_low``/
+    ``estimate_high`` when still NULL so stripping it loses nothing a
+    loader's own, already-structured value hadn't already captured
+    (confirmed real case: steinfels' "... Pinot Noir Les Margiles
+    Schätzpreis: 900 - 1'800 CHF" -- the ONLY place that lot's upper
+    estimate exists at all, its own ``upperBasePrice`` column NULL).
+
+    Runs BEFORE ``_clean_wine_text`` -- confirmed real collision
+    otherwise (1,233 steinfels lots): a condition remark immediately
+    followed by a Schätzpreis note in the same raw text (e.g. "Château
+    Ausone 1er Cru A Saint-Emilion 1999 in, glv 2 Magnum Schätzpreis:
+    1'300 - 1'800 CHF") would have the estimate silently swallowed into
+    ``condition_text`` along with the condition note by
+    ``strip_condition_notes``'s own right-to-left regex, before this
+    function ever saw it. Also runs before
+    ``_classify_lots`` for the same reason as ``_strip_bottle_format_
+    from_wine``: that group classification groups by ``wine_key =
+    normalize(wine)``, which must already be noise-free."""
+    from wine_resolution.packaging import extract_embedded_estimate
+    updates = []
+    rows = conn.execute(
+        "SELECT id, wine, estimate_low, estimate_high FROM lots"
+        " WHERE wine IS NOT NULL")
+    for lot_id, wine, estimate_low, estimate_high in rows:
+        cleaned, new_low, new_high = extract_embedded_estimate(wine)
+        if cleaned != wine:
+            # Never fill a high estimate that would be at or below the
+            # lot's own existing low estimate -- a genuinely unrelated
+            # or malformed number is more useful left NULL than wrong.
+            if (estimate_high is None and new_high is not None
+                    and estimate_low is not None and new_high <= estimate_low):
+                new_high = None
+            updates.append((
+                cleaned,
+                estimate_low if estimate_low is not None else new_low,
+                estimate_high if estimate_high is not None else new_high,
+                lot_id))
+    conn.executemany(
+        "UPDATE lots SET wine=?, estimate_low=?, estimate_high=?"
+        " WHERE id=?", updates)
+
+
 def _clean_wine_text(conn):
     """Strip catalog-photo pointers and condition/label-damage remarks out
     of ``lots.wine`` into ``condition_text`` (see
@@ -206,6 +252,33 @@ def _clean_wine_text(conn):
             updates.append((cleaned, new_condition, lot_id))
     conn.executemany(
         "UPDATE lots SET wine=?, condition_text=? WHERE id=?", updates)
+
+
+def _strip_oc_marker(conn):
+    """Strip a bare OC-case marker out of ``lots.wine`` (see
+    ``wine_resolution.packaging``) so it never pollutes ``alias_key``
+    (confirmed real case: steinfels' "NEUCHÂTEL Dom. de la Rochette, ...
+    Pinot Noir Les Margiles" fragmented into separate ``wines`` rows for
+    a bare copy, an "in 6er OC." prefix and an "OC." prefix of the exact
+    same wine before this fix).
+
+    Runs after ``_clean_wine_text`` -- no vocabulary overlap with it (an
+    OC marker is never also a condition keyword), so the ordering
+    constraint that forces ``_extract_embedded_estimates`` to run BEFORE
+    it does not apply here. An explicit marker found here overwrites an
+    existing ``is_ohk`` of ``0`` just as readily as a NULL one: several
+    loaders write ``0`` whenever THEIR OWN, differently-shaped OC/OHK
+    detection found nothing, which does not mean this marker is
+    confirmed absent."""
+    from wine_resolution.packaging import strip_oc_marker
+    updates = []
+    for lot_id, wine, is_ohk in conn.execute(
+            "SELECT id, wine, is_ohk FROM lots WHERE wine IS NOT NULL"):
+        cleaned, new_ohk = strip_oc_marker(wine)
+        if cleaned != wine:
+            updates.append((cleaned, 1 if new_ohk else is_ohk, lot_id))
+    conn.executemany(
+        "UPDATE lots SET wine=?, is_ohk=? WHERE id=?", updates)
 
 
 def _parse_bottle_formats(conn):
