@@ -20,6 +20,29 @@ class TestStripConditionNotes(unittest.TestCase):
             strip_condition_notes("Pinot Noir Les Margiles (FOTO: Katalog)"),
             ("Pinot Noir Les Margiles", None))
 
+    def test_bare_foto_with_no_parens_dropped(self):
+        # weinboerse: raw text is sometimes exactly this, no parens at all.
+        self.assertEqual(
+            strip_condition_notes("FOTO: Katalog"),
+            ("", None))
+
+    def test_trailing_foto_with_no_parens_dropped(self):
+        self.assertEqual(
+            strip_condition_notes("Against the Wall (Syrah) FOTO: Katalog"),
+            ("Against the Wall (Syrah)", None))
+
+    def test_unclosed_foto_paren_dropped(self):
+        # weinboerse: raw text is truncated right after "(FOTO", no
+        # closing paren ever appears in the source at all.
+        self.assertEqual(
+            strip_condition_notes("Bonnes Mares gr.c. (FOTO"),
+            ("Bonnes Mares gr.c", None))
+
+    def test_unclosed_foto_paren_with_colon_dropped(self):
+        self.assertEqual(
+            strip_condition_notes("Clos de Vougeot gr.c. (FOTO:"),
+            ("Clos de Vougeot gr.c", None))
+
     def test_semicolon_separated_condition_note(self):
         cleaned, note = strip_condition_notes(
             "Gevrey-Chambertin 1er Les Corbeaux Vieilles Vignes;"

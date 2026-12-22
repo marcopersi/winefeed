@@ -20,7 +20,15 @@ condition column.
 """
 import re
 
-_FOTO = re.compile(r"\(\s*foto\s*:?[^)]*\)", re.IGNORECASE)
+# Some providers' raw source text is truncated right after the FOTO
+# marker (confirmed real, weinboerse: "... (FOTO" / "FOTO: Katalog" with
+# no closing paren at all) -- the balanced-parens form is tried first,
+# falling back to consuming an unclosed "(FOTO"/bare "FOTO:" to the end
+# of the string, since in every confirmed case it is trailing noise.
+_FOTO = re.compile(
+    r"\(\s*foto\s*:?[^)]*\)"
+    r"|\(?\s*foto\s*:?.*$",
+    re.IGNORECASE)
 
 # Condition/label-damage vocabulary, confirmed real (steinfels/weinboerse):
 # label state (Etikett*), capsule state (Kapsel*), seepage (Ausfluss),
