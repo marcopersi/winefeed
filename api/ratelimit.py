@@ -18,19 +18,28 @@ value before forwarding to the api container; deploy/Dockerfile.api's
 A client-supplied X-Forwarded-For is discarded at the first hop, never
 reaches here -- confirmed by reading that chain, not assumed.
 
-Capacities (burst) and refill rates (sustained) are deliberately picked so
-this NEVER fires before tarpit.py's own soft delay would already have
-started slowing the same caller down (hard-before-soft would defeat the
-point of having a soft stage at all): tarpit's blended free rate is 60
-requests/60s across /search+/prices COMBINED -- both groups below refill
-at or above that per-GROUP rate on their own, so a caller who is still
-within tarpit's "free" zone (the common case) never sees a 429 from this
-module either. The burst ceilings are instead sized against Ticket 6's
-own real measurements: SEARCH+PRICES combined (worst case, one IP
-flooding both at once) tops out at a number this project has ACTUALLY
-load-tested as fine post-GIL-fix (20 concurrent -> /v1/stats ~0.35s, no
-stall) rather than a guessed number -- see the real --cpus=2 Docker
-repro in docs/data-api-security-plan.md's review log for this slice.
+Capacities (burst) and refill rates (sustained) are deliberately picked,
+not guessed -- but the "soft before hard" guarantee below only holds for
+SUSTAINED rate, not for a true concurrent burst, and that split is
+intentional, not an oversight (a reviewer flagged the module docstring
+for overclaiming this before 2026-12-23's fix -- it used to read as an
+unqualified "never fires first"):
+- Sustained: tarpit's blended free rate is 60 requests/60s across
+  /search+/prices COMBINED -- both groups here refill at or above that
+  per-GROUP rate on their own, so a caller who is paced like a real
+  browsing session (the common case) never sees a 429 from THIS module
+  before tarpit's own soft delay would already apply.
+- Burst: SEARCH's capacity (10) and PRICES' (15) are each far BELOW
+  tarpit's own 60-request burst allowance, on purpose -- a true
+  concurrent flood (Ticket 6's 20/70-concurrent repro: many requests
+  arriving at once, not paced) is exactly what this module exists to
+  refuse outright before tarpit's sliding window even has a chance to
+  start delaying it. The burst ceilings are sized against Ticket 6's own
+  real measurements: SEARCH+PRICES combined (worst case, one IP
+  flooding both at once) tops out at a number this project has ACTUALLY
+  load-tested as fine post-GIL-fix (20 concurrent -> /v1/stats ~0.35s, no
+  stall) rather than a guessed number -- see the real --cpus=2 Docker
+  repro in docs/data-api-security-plan.md's review log for this slice.
 
 Deliberately per-exact-IP, not per-/64-subnet for IPv6 or per-/24 for
 IPv4 -- that coarser aggregation is its own, separate backlog item

@@ -54,9 +54,15 @@ Dependency-Reihenfolge, damit ein abgelehnter Request nie zusätzlich
 noch die Verzögerung bezahlt. `/search` enger limitiert als `/prices`
 (3.2s eigenes AC: Name→ID-Oracle vs. braucht schon eine `wine_id`).
 Admin ausgenommen, gleiche Begründung wie beim Teergrube-Exempt.
-Zahlen bewusst so kalibriert, dass ein Caller innerhalb der Teergrube's
-eigener "kostenlos"-Zone (60 Requests/60s kombiniert) nie hart
-abgelehnt wird — soft-vor-hart bleibt die Reihenfolge, nicht umgekehrt.
+Zahlen bewusst so kalibriert, dass ein REALISTISCH GETAKTETER Caller
+innerhalb der Teergrube's eigener "kostenlos"-Zone (60 Requests/60s
+kombiniert, als Dauerrate) nie hart abgelehnt wird — gilt NUR für die
+Dauerrate, nicht für die Burst-Kapazität: die ist absichtlich klein
+(10/15) und deutlich unter der Teergrube's eigenen 60er-Burst-Grenze,
+damit genau ein echter gleichzeitiger Burst (Ticket 6s 20/70er-Repro)
+VOR der Teergrube abgefangen wird, statt erst durch sie durch zu
+müssen (Review-Fund 2026-12-23, Docstring in `ratelimit.py` entsprechend
+präzisiert, nicht nur "kommt nie vor Teergrube" pauschal behauptet).
 **Live gegen das echte `Dockerfile.api`-Image mit `docker run
 --cpus=2`** (identische Methodik wie Ticket 6) verifiziert: 20
 gleichzeitige `/search`-Requests derselben IP → exakt 10 durch
@@ -73,10 +79,16 @@ Requests) hält `/v1/stats` bei 0.09s. 415 Backend-Tests grün (16 neu:
 `test_main.py`, inkl. eines Tests, der beweist, dass ein abgelehnter
 Request nie mehr die Teergrube erreicht). **Bewusst nicht Teil dieses
 Fixes**: Mehr-IP-Bursts (rotierende Residential-Proxies, s. "Fuzzy-
-IP/Subnetz-Tracking" unten) und Brute-Force-Rate-Limiting für
+IP/Subnetz-Tracking" unten), Brute-Force-Rate-Limiting für
 `/auth/login`/`register` (andere Identitäts-Granularität — E-Mail
 statt eingeloggter User-ID — verdient einen eigenen Review/AC, nicht
-in diesen Slice mit hineingezogen).
+in diesen Slice mit hineingezogen), und ein eigener Audit-Log-Eintrag
+für einen 429 selbst (Code-Review-Fund, Nit): anders als die
+Teergrube (`record_tarpit_hit`, sichtbar im Admin-Dashboard) wird ein
+hart abgelehnter Request heute nirgends protokolliert — die Zahlen in
+diesem Eintrag stammen aus einem manuellen Lasttest, nicht aus echtem
+Produktions-Monitoring. Gehört eher zu Ticket 4 (Monitoring) als zu
+diesem Slice, bewusst zurückgestellt statt hier mit hineingezogen.
 
 **Neu, noch nicht im Plan (aus dem Nutzerwunsch + eigenen Ideen,
 2026-12-22) — bei Gelegenheit in Stufe 3 nachtragen:**

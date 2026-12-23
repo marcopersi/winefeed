@@ -398,7 +398,13 @@ class TestSearch(unittest.TestCase):
             lambda: None
         # Frozen `now` -- every call sees the same instant, so the
         # bucket never refills mid-loop and the capacity-th/+1-th
-        # boundary is exact, not timing-sensitive.
+        # boundary is exact, not timing-sensitive. Review note: this
+        # patches the real stdlib `time` module (ratelimit.py's plain
+        # `import time`), process-wide for the `with` block -- it would
+        # ALSO freeze tarpit.py's own `time.monotonic()` calls if one
+        # were made inside this block, not just ratelimit's. Harmless
+        # here (no test below asserts on tarpit's own timing inside one
+        # of these blocks), but worth knowing before adding one that does.
         with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
             for _ in range(int(ratelimit.SEARCH.capacity)):
                 resp = self.client.get("/v1/search", params={"q": "Montrose"})

@@ -61,9 +61,13 @@ def apply_rate_limit(group: ratelimit.RateLimitGroup):
     (non-nested) dependencies in declaration order and stops at the
     first one that raises, so a request this rejects never also pays
     apply_tarpit's `asyncio.sleep` -- rejecting fast is the whole point
-    of a HARD cutoff existing beside tarpit.py's soft one (see
-    ratelimit.py's module docstring for why the two don't overlap in
-    practice for a caller who stays within tarpit's own free zone)."""
+    of a HARD cutoff existing beside tarpit.py's soft one. This DOES
+    fire before tarpit's own delay for a true concurrent burst (its
+    burst capacity is deliberately far below tarpit's 60-request burst
+    allowance -- see ratelimit.py's module docstring for why that's
+    intentional, not an inversion of "soft before hard"); it only stays
+    out of a caller's way below that, at tarpit's own sustained free
+    rate."""
     async def _dependency(request: Request,
                            current_user=Depends(get_current_user_optional)
                            ) -> None:
