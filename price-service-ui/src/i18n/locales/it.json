@@ -7,7 +7,13 @@
     "subline": "Oltre un milione di prezzi registrati da aste in tutto il mondo — ricercabili, tracciabili, senza fronzoli di marketing.",
     "cta": "Si parte",
     "comingSoon": "Prossimamente",
-    "performancePlaceholder": "L'analisi della miglior performance storica arriverà presto."
+    "performancePlaceholder": "L'analisi della miglior performance storica arriverà presto.",
+    "about": {
+      "title": "Cosa fa FineWinePrice",
+      "p1": "FineWinePrice mostra quanto un vino è stato effettivamente venduto all'asta, non prezzi di listino o stime — un prezzo mediano e un intervallo minimo-massimo per periodo, costruiti da risultati d'asta di molte case in tutto il mondo.",
+      "p2": "La ricerca è gratuita e non richiede un account; la ricerca anonima mostra aggregati trimestrali, un account gratuito sblocca la granularità settimanale, ed è disponibile una semplice previsione statistica del prezzo per i vini con vendite registrate sufficienti.",
+      "p3": "Questo è uno strumento di consultazione prezzi per acquirenti e collezionisti, non un sito editoriale o di recensioni — ogni numero proviene da un risultato d'asta registrato, non da una stima o una promessa di marketing."
+    }
   },
   "stats": {
     "wineCount": "Vini censiti",

@@ -7,7 +7,13 @@
     "subline": "Over a million recorded price points from auctions worldwide — searchable, traceable, no marketing fluff.",
     "cta": "Let's go",
     "comingSoon": "Coming soon",
-    "performancePlaceholder": "Best historical performance analysis is coming soon."
+    "performancePlaceholder": "Best historical performance analysis is coming soon.",
+    "about": {
+      "title": "What FineWinePrice does",
+      "p1": "FineWinePrice tracks what a wine actually sold for at auction over time, not list prices or guesses — a median price and a low-high range per period, built from auction results across many houses worldwide.",
+      "p2": "Search is free and does not require an account; anonymous search shows quarterly aggregates, a free account unlocks weekly granularity, and a simple statistical price forecast is available for wines with enough recorded sales.",
+      "p3": "This is a price-lookup tool for buyers and collectors, not an editorial or review site — every number comes from a recorded auction result, not an estimate or a marketing claim."
+    }
   },
   "stats": {
     "wineCount": "Wines tracked",

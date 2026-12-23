@@ -7,7 +7,13 @@
     "subline": "Plus d'un million de prix enregistrés lors de ventes aux enchères dans le monde entier — consultables, traçables, sans discours marketing.",
     "cta": "C'est parti",
     "comingSoon": "Bientôt disponible",
-    "performancePlaceholder": "L'analyse de la meilleure performance historique arrive bientôt."
+    "performancePlaceholder": "L'analyse de la meilleure performance historique arrive bientôt.",
+    "about": {
+      "title": "Ce que fait FineWinePrice",
+      "p1": "FineWinePrice indique ce qu'un vin a réellement coûté aux enchères, pas des prix de catalogue ou des estimations — un prix médian et une fourchette basse-haute par période, construits à partir de résultats de ventes aux enchères de nombreuses maisons dans le monde.",
+      "p2": "La recherche est gratuite et ne nécessite aucun compte ; la recherche anonyme affiche des agrégats trimestriels, un compte gratuit débloque une granularité hebdomadaire, et une prévision de prix statistique simple est disponible pour les vins disposant de suffisamment de ventes enregistrées.",
+      "p3": "C'est un outil de consultation des prix pour les acheteurs et les collectionneurs, pas un site éditorial ou de critique — chaque chiffre provient d'un résultat de vente aux enchères enregistré, pas d'une estimation ni d'une promesse marketing."
+    }
   },
   "stats": {
     "wineCount": "Vins recensés",

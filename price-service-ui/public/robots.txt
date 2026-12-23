@@ -55,3 +55,7 @@ Disallow: /
 # applies to -- only to a crawler's own, separate fetch of that path.
 User-agent: *
 Disallow: /v1/
+
+# Backlog Ticket 5: only "/" itself, see sitemap.xml's own comment for
+# why -- every other app route shares that same page's HTML today.
+Sitemap: https://finewineprice.com/sitemap.xml
