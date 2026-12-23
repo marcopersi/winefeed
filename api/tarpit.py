@@ -28,11 +28,25 @@ Single uvicorn process in production (deploy/Dockerfile.api has no
 shared store needed. If that ever changes (multiple workers/replicas),
 this needs a shared backend (Redis, or auth_db) instead -- each
 process would otherwise track its own, smaller count.
+
+Keyed on net_identity.device_key, not the raw address (Backlog Ticket 2
+"Fuzzy-IP/Subnetz-Tracking", 2026-12-23, same change as ratelimit.py's
+own device dimension) -- IPv4 unchanged, IPv6 collapsed to its /64 so a
+caller rotating addresses within their own /64 can't spend many
+independent soft-delay windows for free. Deliberately NOT extended with
+a subnet-level dimension the way ratelimit.py was: a rotator spread
+across many distinct device_keys in one subnet still never accumulates
+a shared delay count here, only ratelimit.py's hard subnet bucket
+actually sees that aggregate. Recorded as a known, accepted gap (see
+ratelimit.py's own module docstring) rather than folded into this
+module to keep that change reviewable on its own.
 """
 
 import threading
 import time
 from collections import deque
+
+import net_identity
 
 _WINDOW_SECONDS = 60.0
 # A real browsing session can legitimately burst well past a small
@@ -85,9 +99,10 @@ def delay_for(client_ip: str | None, now: float | None = None) -> float:
         return 0.0
     if now is None:
         now = time.monotonic()
+    device = net_identity.device_key(client_ip)
     with _lock:
         _sweep_stale_locked(now)
-        timestamps = _requests.setdefault(client_ip, deque())
+        timestamps = _requests.setdefault(device, deque())
         _prune(timestamps, now)
         timestamps.append(now)
         count = len(timestamps)

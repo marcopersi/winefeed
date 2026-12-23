@@ -463,6 +463,27 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(resp.status_code, 429)
         mock_delay.assert_not_called()
 
+    def test_search_rate_limit_subnet_dimension_blocks_distinct_ips_in_one_slash_24(self):
+        # Backlog Ticket 2 "Fuzzy-IP/Subnetz-Tracking": many DISTINCT
+        # source IPs in the same /24, each making only ONE request (well
+        # under its own fresh device budget) -- only the shared subnet
+        # bucket can explain a 429 here. Exercises the real dependency
+        # chain (routes.apply_rate_limit -> auth.client_ip -> real
+        # TestClient `client=` source address), not ratelimit.allow()
+        # directly (see test_ratelimit.py for that).
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        subnet_capacity = int(
+            ratelimit.SEARCH.capacity * ratelimit.SEARCH.subnet_capacity_multiplier)
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for i in range(subnet_capacity):
+                client = TestClient(main.app, client=(f"203.0.113.{i + 1}", 50000))
+                resp = client.get("/v1/search", params={"q": "Montrose"})
+                self.assertEqual(resp.status_code, 200)
+            last_client = TestClient(main.app, client=("203.0.113.250", 50000))
+            resp = last_client.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 429)
+
     def test_vintages_lists_by_lot_count_desc(self):
         resp = self.client.get("/v1/wines/1/vintages")
         self.assertEqual(resp.status_code, 200)
