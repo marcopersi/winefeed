@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import auth_db
 import db
 import main
+import ratelimit
 import tarpit
 from auth import get_current_user_optional
 
@@ -26,6 +27,7 @@ class TestSearch(unittest.TestCase):
         # silently carry over and could eventually trip a real time.sleep()
         # here.
         tarpit._reset_for_tests()  # pylint: disable=protected-access
+        ratelimit._reset_for_tests()  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)
@@ -383,6 +385,84 @@ class TestSearch(unittest.TestCase):
         # caller's own comment for why not assert_called_once_with.
         mock_sleep.assert_any_call(1.0)
 
+    # -- Stufe 3.1/3.2 "Rate-Limiting" (2026-12-23, Backlog Ticket 2) ------
+
+    def test_search_blocks_at_a_lower_count_than_prices(self):
+        # Direct regression guard for 3.2's own AC -- /search (the
+        # name->id oracle) must stay the tighter bucket of the two, even
+        # if someone retunes the constants later without re-reading why.
+        self.assertLess(ratelimit.SEARCH.capacity, ratelimit.PRICES.capacity)
+
+    def test_search_rate_limit_rejects_after_capacity_same_ip(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        # Frozen `now` -- every call sees the same instant, so the
+        # bucket never refills mid-loop and the capacity-th/+1-th
+        # boundary is exact, not timing-sensitive. Review note: this
+        # patches the real stdlib `time` module (ratelimit.py's plain
+        # `import time`), process-wide for the `with` block -- it would
+        # ALSO freeze tarpit.py's own `time.monotonic()` calls if one
+        # were made inside this block, not just ratelimit's. Harmless
+        # here (no test below asserts on tarpit's own timing inside one
+        # of these blocks), but worth knowing before adding one that does.
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(ratelimit.SEARCH.capacity)):
+                resp = self.client.get("/v1/search", params={"q": "Montrose"})
+                self.assertEqual(resp.status_code, 200)
+            resp = self.client.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 429)
+        self.assertIn("Retry-After", resp.headers)
+
+    def test_prices_rate_limit_rejects_after_capacity_same_ip(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(ratelimit.PRICES.capacity)):
+                resp = self.client.get("/v1/wines/1/prices")
+                self.assertEqual(resp.status_code, 200)
+            resp = self.client.get("/v1/wines/1/prices")
+        self.assertEqual(resp.status_code, 429)
+        self.assertIn("Retry-After", resp.headers)
+
+    def test_search_rate_limit_never_limits_admin(self):
+        # setUp's own admin override already applies here -- well past
+        # SEARCH's capacity, every call must still succeed.
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(ratelimit.SEARCH.capacity) + 5):
+                resp = self.client.get("/v1/search", params={"q": "Montrose"})
+                self.assertEqual(resp.status_code, 200)
+
+    def test_search_rate_limit_applies_to_a_logged_in_non_admin_user(self):
+        # Exercises the Key (user_id) dimension through the REAL
+        # dependency chain, not just ratelimit.allow() directly (see
+        # test_ratelimit.py for that) -- proves current_user.get("id")
+        # actually wires through routes.apply_rate_limit without a
+        # KeyError/500 for a non-admin role dict that carries an id.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"role": "registered", "id": 7}
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(ratelimit.SEARCH.capacity)):
+                resp = self.client.get("/v1/search", params={"q": "Montrose"})
+                self.assertEqual(resp.status_code, 200)
+            resp = self.client.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 429)
+
+    def test_rate_limit_rejection_never_reaches_the_tarpit(self):
+        # Proves apply_rate_limit is declared (and resolved) BEFORE
+        # apply_tarpit in search()'s own signature: a request refused by
+        # the rate limit must never also pay tarpit's asyncio.sleep --
+        # rejecting fast is the entire point of a hard cutoff existing
+        # beside the soft one (see ratelimit.py's module docstring).
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(ratelimit.SEARCH.capacity)):
+                self.client.get("/v1/search", params={"q": "Montrose"})
+            with mock.patch("routes.tarpit.delay_for") as mock_delay:
+                resp = self.client.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 429)
+        mock_delay.assert_not_called()
+
     def test_vintages_lists_by_lot_count_desc(self):
         resp = self.client.get("/v1/wines/1/vintages")
         self.assertEqual(resp.status_code, 200)
@@ -574,6 +654,7 @@ class TestSearch(unittest.TestCase):
 class TestForecastWithoutForecastsTable(unittest.TestCase):
     def setUp(self):
         tarpit._reset_for_tests()  # see TestSearch.setUp's own comment  # pylint: disable=protected-access
+        ratelimit._reset_for_tests()  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)
