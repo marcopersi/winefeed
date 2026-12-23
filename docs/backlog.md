@@ -90,15 +90,75 @@ diesem Eintrag stammen aus einem manuellen Lasttest, nicht aus echtem
 Produktions-Monitoring. Gehört eher zu Ticket 4 (Monitoring) als zu
 diesem Slice, bewusst zurückgestellt statt hier mit hineingezogen.
 
-**Neu, noch nicht im Plan (aus dem Nutzerwunsch + eigenen Ideen,
-2026-12-22) — bei Gelegenheit in Stufe 3 nachtragen:**
+✅ **Fuzzy-IP/Subnetz-Tracking umgesetzt (2026-12-23)**: `api/
+net_identity.py` (neu) liefert `device_key`/`subnet_key` rein über
+Stdlib `ipaddress` — bewusst NICHT `auth_db.mask_ip` wiederverwendet
+(das ist ein reiner Logging-/Anzeige-Helfer für Stufe 4/`activity_by_
+subnet`; eine künftige Logging-Änderung dort soll nie versehentlich
+das Enforcement mit-ändern). `ratelimit.py`'s Pro-IP-Dimension (oben,
+Stufe 3.1) heisst jetzt "Device"-Dimension und ist für IPv6 auf ein
+eigenes `/64` kollabiert (ein einzelnes reales Gerät besitzt
+typischerweise sein ganzes `/64` — sonst hätte ein Rotator innerhalb
+des eigenen `/64` nie auch nur die Pro-IP-Limite selbst gesehen,
+geschweige denn die neue Subnetz-Limite); `tarpit.py` bekam denselben
+`/64`-Fix für seinen Schlüssel. ZUSÄTZLICH (nicht ersetzend) spendet
+jeder Request aus einer dritten, gröberen SUBNETZ-Bucket (`/24` IPv4,
+`/48` IPv6) — das ist, was einen über viele *verschiedene* Device-Keys
+verteilten Rotations-Pool innerhalb eines Subnetzes tatsächlich
+stoppt, den die Device-Dimension allein nicht sieht.
 
-- **Fuzzy-IP/Subnetz-Tracking**: Stufe 3.1 limitiert bisher strikt pro
-  Einzel-IP. Rotierende Residential-Proxy-Pools umgehen das leicht,
-  indem sie innerhalb desselben /24 (IPv4) bzw. /48 (IPv6) wechseln.
-  Zusätzliche Aggregation auf Subnetz-Ebene (Anomalie-Schwelle für
-  "viele verschiedene IPs im selben Subnetz in kurzer Zeit"), nicht als
-  Ersatz für die Pro-IP-Limite, sondern zusätzlich.
+Kapazität/Refill der Subnetz-Dimension: **1x** die Device-Dimension
+(`subnet_capacity_multiplier`, ein einzeln benannter, später
+anhebbarer Konstanten-Wert) — bedeutet: ein ganzes Subnetz teilt sich
+GENAU EIN Device-Budget, nicht mehr; ein einzelner Caller kann das
+gesamte Subnetz-Budget allein aufbrauchen und lässt dann bis zum
+nächsten Refill-Tick buchstäblich nichts für andere echte Nutzer:innen
+hinter demselben NAT übrig. Nicht geraten: ein zuerst probierter
+2x-Multiplikator (SEARCH-Subnetz-Kapazität 20, PRICES 30, kombiniert
+50 gleichzeitig angenommen) wurde per echtem `--cpus=2`-Docker-Lasttest
+gegen den echten `Dockerfile.api`-Code verworfen — 100 gleichzeitige
+Requests von 100 verschiedenen Fake-IPs in einem `/24` (40 `/search` +
+60 `/prices`, bewusst über beiden Subnetz-Grenzen) liessen `/v1/stats`
+(ein von der Flut völlig unbeteiligter Endpunkt), DURCHGEHEND per
+0,5s-Polling während des gesamten Bursts gemessen (nicht nur einmal
+davor, was das Problem beim ersten Versuch verdeckt hatte), zweimal
+hintereinander auf 4,2–4,5s einbrechen — weit über das von Ticket 6
+bereits als unbedenklich erwiesene ~0,3s. Ursache: 20+30=50 gleichzeitig
+angenommene synchrone Handler übersteigen anyios Standard-Thread-Pool
+(40) — auch `/v1/stats` (`def`, kein `async def`) läuft über denselben
+gemeinsamen Pool und muss hinter der Flut auf einen freien Thread
+warten. Reduktion auf 1x (10+15=25 kombiniert — exakt die Zahl, die
+Stufe 3.1's eigener kombinierter Worst-Case oben bereits als sicher
+erwiesen hatte) brachte denselben Test (identischer Code, dasselbe
+`/24`, skaliert auf 30 `/search` + 45 `/prices`) über drei Wiederholungen
+auf 0,09–0,26s zurück, inkl. der neuen gedrosselten Subnetz-Refusal-
+Log-Zeile (unten) sichtbar in `docker logs`. Mit praktisch null
+Produktions-Traffic zum Zeitpunkt dieser Entscheidung (33
+`search_log`-Zeilen seit Launch insgesamt, per einer echten Such-
+Anfrage gegen Produktion verifiziert, dass der Logger selbst nicht
+kaputt ist) gab es keine reale Peak-Last zum Kalibrieren — die Zahl ist
+ein Server-Kapazitäts-Argument, kein gemessener Legitim-Traffic-Wert,
+und als einzelne Konstante gedacht, später anzuheben, SAMT frischem
+Lasttest bei der dann neuen kombinierten Obergrenze.
+
+Neue gedrosselte Log-Zeile (`logging.warning`, höchstens eine pro
+Subnetz pro 60s) ausschliesslich für eine Subnetz-Ablehnung (nicht für
+jeden 429 generell — das bleibt bewusst Ticket 4) gibt in `docker
+compose logs api` sichtbar, ob diese Dimension in Produktion überhaupt
+feuert. **Bewusst offen gelassen**: `tarpit.py` bekam zwar den
+`/64`-Fix für die Device-Dimension, aber KEINE eigene Subnetz-
+Dimension — ein über viele verschiedene Device-Keys verteilter
+Rotator akkumuliert dort weiterhin keinen gemeinsamen Soft-Delay-Zähler;
+nur `ratelimit.py`'s harte Subnetz-Bucket sieht dieses Aggregat
+überhaupt, nie als Verzögerung, nur als 429. Kandidat für einen
+Folge-Slice, bewusst nicht mit hineingezogen. 464 Backend-Tests grün
+(50 neu: 12 in `test_net_identity.py`, 20 in `test_ratelimit.py`
+[davon 9 reine Subnetz-Fälle inkl. Red/Green-Beweis bei entfernter
+Subnetz-Dimension bzw. entferntem `/64`-Kollaps], 2 in `test_tarpit.py`,
+1 HTTP-Integrations-Test in `test_main.py`, der über `TestClient(...,
+client=(ip, port))` echte, verschiedene Quell-IPs in einem `/24`
+gegen die reale FastAPI-Dependency-Kette schickt, nicht nur gegen
+`ratelimit.allow()` direkt).
 - **Kurzlebige Single-Request-Tokens für anonymen Traffic**: Stufe 2
   beschreibt "Key" als Identitäts-/Tarif-Konzept (angemeldete
   Nutzer:innen). Der Nutzerwunsch zielt auf etwas davor: ein serverseitig
