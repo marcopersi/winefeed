@@ -210,6 +210,11 @@
         "auctions": "Auctions",
         "providers": "Houses"
       },
+      "activeVisitors": {
+        "title": "Visitors online now",
+        "loading": "Loading…",
+        "windowNote": "Distinct IP addresses seen in the last {{minutes}} minutes."
+      },
       "lastBuild": {
         "title": "Last DB build",
         "hint": "This is the last database build, not the last ingest run -- ingest.yml only commits the raw manifest/archive, it never writes here.",

@@ -621,6 +621,8 @@ class TestSearch(unittest.TestCase):
             "/v1/admin/tarpit-log",
             # Phase 3d "Admin-Dashboard/Import-Trigger":
             "/v1/admin/dashboard", "/v1/admin/import/trigger",
+            # Backlog Ticket 7 "Live-Besucherzähler" (2026-12-23):
+            "/v1/admin/active-visitors",
             # Phase 4a "Katalog-Scanner":
             "/v1/admin/catalog-scans/fetch",
             "/v1/admin/catalog-scans/upload-file",

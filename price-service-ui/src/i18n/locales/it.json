@@ -210,6 +210,11 @@
         "auctions": "Aste",
         "providers": "Case d'asta"
       },
+      "activeVisitors": {
+        "title": "Visitatori attualmente online",
+        "loading": "Caricamento…",
+        "windowNote": "Indirizzi IP distinti rilevati negli ultimi {{minutes}} minuti."
+      },
       "lastBuild": {
         "title": "Ultima build del DB",
         "hint": "Questa è l'ultima build del database, non l'ultima esecuzione di import -- ingest.yml si limita a registrare il manifest/archivio grezzo, non scrive mai qui.",

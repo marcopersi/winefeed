@@ -3,8 +3,19 @@ import { useTranslation } from "react-i18next";
 import { AdminGate } from "../auth/AdminGate.jsx";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { useForceLogout } from "../auth/useForceLogout.js";
-import { fetchDashboard, triggerImport } from "../lib/api.js";
+import {
+  fetchActiveVisitors,
+  fetchDashboard,
+  triggerImport,
+} from "../lib/api.js";
 import { formatTimestamp } from "../lib/adminFormat.js";
+
+// Backlog Ticket 7 "Live-Besucherzähler" (2026-12-23): polled far more
+// often than the rest of this page (which only loads once on mount) --
+// deliberately a plain number of ms, not derived from the backend's
+// window_seconds, since polling cadence and the counting window are
+// two independent choices.
+const ACTIVE_VISITORS_POLL_MS = 20000;
 
 // Maps the trigger endpoint's distinct failure status codes (api/admin.py's
 // trigger_import) to a specific, actionable message each -- a single
@@ -27,6 +38,8 @@ export default function AdminDashboard() {
   const [triggering, setTriggering] = useState(false);
   const [triggerMessage, setTriggerMessage] = useState(null);
   const [triggerError, setTriggerError] = useState(null);
+  const [activeVisitors, setActiveVisitors] = useState(null);
+  const [visitorsWindowSeconds, setVisitorsWindowSeconds] = useState(null);
   const handleSessionDead = useForceLogout();
 
   const load = useCallback(async () => {
@@ -43,6 +56,31 @@ export default function AdminDashboard() {
       }
     }
   }, [handleSessionDead]);
+
+  // Deliberately its own try/catch, separate from load() above: a
+  // transient failure of this one small, frequently-polled tile must
+  // never blank/error out the rest of the (much less often reloaded)
+  // dashboard -- on anything but 401/403 it just leaves the last known
+  // value showing instead of setting a loadError-style flag.
+  const loadActiveVisitors = useCallback(async () => {
+    try {
+      const resp = await fetchActiveVisitors();
+      setActiveVisitors(resp.data.count);
+      setVisitorsWindowSeconds(resp.data.window_seconds);
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 401 || status === 403) {
+        await handleSessionDead();
+      }
+    }
+  }, [handleSessionDead]);
+
+  useEffect(() => {
+    if (user?.role !== "admin") return undefined;
+    loadActiveVisitors();
+    const intervalId = setInterval(loadActiveVisitors, ACTIVE_VISITORS_POLL_MS);
+    return () => clearInterval(intervalId);
+  }, [user, loadActiveVisitors]);
 
   useEffect(() => {
     if (user?.role === "admin") load();
@@ -75,6 +113,28 @@ export default function AdminDashboard() {
         {loadError && (
           <p className="auth-error">{t("admin.errors.loadFailed")}</p>
         )}
+
+        {/* Its own section, independent of `dashboard` above (different
+            endpoint, different poll cadence, own failure handling) -- a
+            failed dashboard load must not hide this, and vice versa. */}
+        <section className="admin-dashboard-section">
+          <h3>{t("admin.dashboard.activeVisitors.title")}</h3>
+          {activeVisitors === null ? (
+            <p className="profile-meta">
+              {t("admin.dashboard.activeVisitors.loading")}
+            </p>
+          ) : (
+            <span className="admin-dashboard-stat-value">{activeVisitors}</span>
+          )}
+          {visitorsWindowSeconds !== null && (
+            <p className="profile-meta">
+              {t("admin.dashboard.activeVisitors.windowNote", {
+                minutes: Math.round(visitorsWindowSeconds / 60),
+              })}
+            </p>
+          )}
+        </section>
+
         {dashboard && (
           <>
             <div className="admin-dashboard-counts">

@@ -300,6 +300,56 @@ Mögliche Ansätze (noch keine Entscheidung, bei Umsetzung zu klären):
   Anzeige auf der Seite selbst ("X Besucher gerade online") — letzteres
   wäre eine Produktentscheidung, nicht nur ein Admin-Tool.
 
+✅ **umgesetzt 2026-12-22/23** (Nutzerentscheidung 2026-12-23: nur die
+Admin-Dashboard-Kachel, keine öffentliche Anzeige in diesem Slice —
+beide offenen Fragen oben damit beantwortet):
+- **Cloudflare-Variante geprüft und verworfen**: ein Free-Plan-Zone hat
+  laut Cloudflares eigener FAQ (developers.cloudflare.com, geprüft
+  2026-12-23) einen dokumentierten 24h-Daten-Lag für die
+  Standard-Zone-Analytics — "gerade jetzt" ist darüber gar nicht
+  abbildbar. Die separate GraphQL Analytics API wurde nicht
+  abschliessend geprüft (kein dokumentierter Freshness-Wert für eine
+  Free-Zone gefunden) — bräuchte ohnehin einen neuen, Analytics-
+  skopierten API-Token (der bestehende Token aus Ticket 1 hat kein
+  Analytics-Read-Scope), daher nicht weiter verfolgt für diesen Slice.
+- **In-Memory-Zähler umgesetzt** (`api/visitor_tracker.py`): genau der
+  oben skizzierte Ansatz — pro-Request `client_ip()` in ein
+  lock-geschütztes, prozessglobales Sliding-Window (5 Minuten,
+  `WINDOW_SECONDS`), distincte IPs = "aktiv". Verdrahtet als reines
+  ASGI-Middleware (`VisitorTrackingMiddleware`, `main.py`, VOR
+  `CORSMiddleware` registriert) über ALLE `/v1/*`-Routen inkl.
+  `/v1/admin/*` — die naheliegende "Pfad `/v1/admin` ausschliessen"-
+  Idee wurde verworfen, weil das die Admin-eigenen `/v1/stats`-,
+  `/v1/search`- etc.-Aufrufe trotzdem mitgezählt hätte; stattdessen
+  schliesst `GET /v1/admin/active-visitors` (neuer, bewusst von
+  `/dashboard` getrennter Endpoint — letzterer macht echte `COUNT(*)`-
+  Queries, soll aber alle paar Sekunden pollbar bleiben) die eigene
+  IP des aufrufenden Admins zur Lesezeit aus (`exclude_ip`-Parameter).
+- **Metrik-Definition bewusst dokumentiert, nicht stillschweigend
+  verschärft**: "distincte IPs mit einem Request in den letzten 5
+  Minuten" ist NICHT dasselbe wie "Personen, die gerade eine Seite
+  anschauen" — ein stiller Leser zwischen zwei Requests fällt aus dem
+  Fenster, eine Bot-Flut zählt genauso mit wie ein echter Besuch. Für
+  anonyme Besucher reicht das: `Hero.jsx`/`StatsChips.jsx` ruft `GET
+  /v1/stats` beim Seitenaufruf auch für ausgeloggte Besucher ab, und
+  diese Route wird nie aus Cloudflares Edge-Cache bedient
+  (`cf-cache-status: DYNAMIC`, live verifiziert 2026-12-23) — erreicht
+  also garantiert diesen Prozess.
+- **Live verifiziert** (nicht nur Unit-Tests): echter `uvicorn`-Prozess,
+  ein anonymer Aufruf über die tatsächliche LAN-Adresse der Maschine
+  UND Admin-Aufrufe über `127.0.0.1` (zwei GENUINE unterschiedliche
+  Quell-IPs, nicht simuliert) → `GET /v1/admin/active-visitors` liefert
+  korrekt `count: 1` (LAN-Aufrufer gezählt, der über Loopback
+  aufrufende Admin sich selbst ausgeschlossen). Ein Browser-Live-Check
+  der neuen Kachel selbst (`npm run dev` + Login) konnte in dieser
+  Session nicht durchgeführt werden (keine Chrome-Extension-Verbindung
+  verfügbar) — bewusst hier vermerkt, nicht verschwiegen.
+- **Bewusst nicht Teil dieses Fixes**: Multi-Worker-/Multi-Prozess-
+  Deployment (der Zähler ist pro-Prozess, geht bei jedem Deploy/Restart
+  auf 0 — identische, bereits akzeptierte Einschränkung wie bei
+  `tarpit.py`/`ratelimit.py`); kein Kill-Switch/Alarm (das ist Ticket 4,
+  nicht Ticket 7); keine öffentliche Anzeige (Nutzerentscheidung oben).
+
 ### 8. Google/Bing Search Console einrichten + SEO-Feinschliff
 **Priorität: mittel, ergänzt Ticket 5.**
 

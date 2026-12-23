@@ -39,10 +39,18 @@ const DASHBOARD = {
   last_manual_trigger: null,
 };
 
-function mockGet({ me, dashboard }) {
+// count: 5 -- deliberately not 10/20/3/2 (DASHBOARD's own counts
+// above), so a test asserting on one of those exact numbers can't
+// collide with this tile's own rendered value.
+const DEFAULT_VISITORS = { count: 5, window_seconds: 300 };
+
+function mockGet({ me, dashboard, visitors = DEFAULT_VISITORS }) {
   axios.get.mockImplementation((url) => {
     if (url.includes("/admin/dashboard")) {
       return Promise.resolve({ data: dashboard });
+    }
+    if (url.includes("/admin/active-visitors")) {
+      return Promise.resolve({ data: visitors });
     }
     return me
       ? Promise.resolve({ data: me })
@@ -94,6 +102,17 @@ describe("AdminDashboard", () => {
     // as browser-local and relabel it "UTC") must fail this exact match.
     expect(screen.getByText(/2026-11-01T03:09:44\.118873/)).toBeInTheDocument();
     expect(screen.getByText(/2026-11-01T03:12:30\.004511/)).toBeInTheDocument();
+  });
+
+  it("shows the live visitor count and its window", async () => {
+    mockGet({
+      me: ADMIN_ME,
+      dashboard: DASHBOARD,
+      visitors: { count: 7, window_seconds: 300 },
+    });
+    renderPage();
+    await screen.findByText("7");
+    expect(screen.getByText(/last 5 minutes/i)).toBeInTheDocument();
   });
 
   it("shows 'no build recorded yet' when last_build is null", async () => {

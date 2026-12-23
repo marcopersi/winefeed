@@ -475,6 +475,15 @@ class DashboardResponse(BaseModel):
     last_manual_trigger: LastImportTrigger | None
 
 
+class ActiveVisitorsResponse(BaseModel):
+    """Backlog Ticket 7 -- visitor_tracker.py's live, in-process count.
+    `window_seconds` is returned (not hardcoded in the UI) so the admin
+    tile's own label always matches the actual window, even if
+    visitor_tracker.WINDOW_SECONDS is ever retuned."""
+    count: int
+    window_seconds: int
+
+
 class ImportTriggerResponse(BaseModel):
     triggered_at: str
 
