@@ -24,6 +24,7 @@ import admin
 import auth_db
 import db
 import main
+import visitor_tracker
 
 
 class TestNextScheduledRun(unittest.TestCase):
@@ -83,6 +84,12 @@ class TestAdminDashboardAndImportTrigger(unittest.TestCase):
         auth_db.AUTH_DB_PATH = self.auth_tmp_path
         db.DB_PATH = self.price_tmp_path
         self.client = TestClient(main.app)
+        # visitor_tracker's VisitorTrackingMiddleware runs on EVERY
+        # TestClient(main.app) request across the whole test suite (it's
+        # global middleware, not a per-route dependency) -- reset here so
+        # leftover state from other test files' requests can't affect
+        # this class's own exact-count assertions below.
+        visitor_tracker._reset_for_tests()  # pylint: disable=protected-access
 
     def tearDown(self):
         auth_db.AUTH_DB_PATH = self.original_auth_db_path
@@ -332,6 +339,52 @@ class TestAdminDashboardAndImportTrigger(unittest.TestCase):
                 patch("admin.auth_db.with_conn", side_effect=flaky_with_conn):
             resp = client.post("/v1/admin/import/trigger")
         self.assertEqual(resp.status_code, 502)
+
+    # -- GET /active-visitors (Backlog Ticket 7, 2026-12-23) ---------------
+
+    def test_active_visitors_without_cookie_is_401(self):
+        resp = self.client.get("/v1/admin/active-visitors")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_active_visitors_as_non_admin_is_403(self):
+        self._register("admin@b.com")
+        self._register("plain@b.com")
+        plain_client = TestClient(main.app)
+        self._login(plain_client, "plain@b.com")
+        resp = plain_client.get("/v1/admin/active-visitors")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_active_visitors_excludes_the_callers_own_ip(self):
+        # The admin client's own IP was already recorded by
+        # VisitorTrackingMiddleware on EVERY prior request this test
+        # made (register/login) -- assert that DIRECTLY first, so this
+        # test would fail if the middleware were ever removed from
+        # main.py, not just pass vacuously because nothing was ever
+        # recorded in the first place.
+        client = self._admin_client()
+        self.assertGreaterEqual(visitor_tracker.count_active(), 1)
+        resp = client.get("/v1/admin/active-visitors")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["count"], 0)
+
+    def test_active_visitors_counts_a_genuinely_different_caller(self):
+        # A SEPARATE TestClient instance with its own simulated source
+        # IP (Starlette's own `client=(host, port)` kwarg) -- not a
+        # direct visitor_tracker.record() call -- so this exercises
+        # VisitorTrackingMiddleware end to end, not just admin.py's own
+        # exclude_ip filtering in isolation.
+        other = TestClient(main.app, client=("203.0.113.9", 12345))
+        other.get("/v1/stats")
+        admin_client = self._admin_client()
+        resp = admin_client.get("/v1/admin/active-visitors")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["count"], 1)
+
+    def test_active_visitors_reports_the_real_window(self):
+        client = self._admin_client()
+        resp = client.get("/v1/admin/active-visitors")
+        self.assertEqual(
+            resp.json()["window_seconds"], int(visitor_tracker.WINDOW_SECONDS))
 
 
 if __name__ == "__main__":

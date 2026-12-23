@@ -245,6 +245,16 @@ export function fetchDashboard() {
   });
 }
 
+// Backlog Ticket 7 "Live-Besucherzähler" (2026-12-23): separate, cheap
+// endpoint from fetchDashboard above -- meant to be polled every few
+// seconds for a "live" feel, unlike the dashboard's own real DB counts.
+export function fetchActiveVisitors() {
+  return axios.get(`${API_BASE}/admin/active-visitors`, {
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
 // DELIBERATE CSRF defense, not dead code -- do not "simplify" this away.
 // The server decides what it dispatches (always ingest.yml@master), so
 // this body carries no information the backend reads; it exists purely

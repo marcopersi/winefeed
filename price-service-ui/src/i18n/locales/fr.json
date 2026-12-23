@@ -210,6 +210,12 @@
         "auctions": "Enchères",
         "providers": "Maisons"
       },
+      "activeVisitors": {
+        "title": "Visiteurs actuellement en ligne",
+        "loading": "Chargement…",
+        "windowNote_one": "Adresses IP distinctes vues au cours de la dernière minute.",
+        "windowNote_other": "Adresses IP distinctes vues au cours des {{count}} dernières minutes."
+      },
       "lastBuild": {
         "title": "Dernière build de la base",
         "hint": "Il s'agit de la dernière build de la base de données, pas de la dernière exécution d'import -- ingest.yml ne fait que valider le manifeste/l'archive brute, il n'écrit jamais ici.",

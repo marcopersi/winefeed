@@ -13,17 +13,18 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
 import auth_db
 import db
+import visitor_tracker
 # _pwd_context: reusing auth.py's own bcrypt CryptContext rather than
 # creating a second one -- hashing happens in this API layer, same
 # convention as auth.py's own register()/update_me(), never in auth_db.py
 # (the data layer).
 from auth import _pwd_context, client_ip, require_admin  # pylint: disable=protected-access
 from schemas import (
-    AdminActionLogEntry, AdminActionLogResponse, AdminUserResponse,
-    BuildInfo, DashboardCounts, DashboardResponse, ImportTriggerResponse,
-    LastImportTrigger, SearchLogEntry, SearchLogResponse, SessionEntry,
-    TarpitHitEntry, TarpitHitLogResponse, UpdateUserLockRequest,
-    UserSessionsResponse,
+    ActiveVisitorsResponse, AdminActionLogEntry, AdminActionLogResponse,
+    AdminUserResponse, BuildInfo, DashboardCounts, DashboardResponse,
+    ImportTriggerResponse, LastImportTrigger, SearchLogEntry,
+    SearchLogResponse, SessionEntry, TarpitHitEntry, TarpitHitLogResponse,
+    UpdateUserLockRequest, UserSessionsResponse,
 )
 
 # Phase 3d: fine-grained PAT scoped to just this one repo, `Actions:
@@ -232,6 +233,23 @@ def get_dashboard():
         counts=counts, last_build=last_build,
         next_scheduled_run=_next_scheduled_run_iso(),
         last_manual_trigger=last_manual_trigger)
+
+
+@router.get("/active-visitors", response_model=ActiveVisitorsResponse)
+def get_active_visitors(request: Request):
+    # A SEPARATE, cheap endpoint from /dashboard above on purpose: this
+    # one is meant to be polled every few seconds for a "live" feel,
+    # while /dashboard runs real COUNT(*) queries against the price DB
+    # -- bundling them would mean paying that cost on every poll tick.
+    # exclude_ip=client_ip(request): this very request's own IP was
+    # already recorded by visitor_tracker.VisitorTrackingMiddleware
+    # before this handler ever ran -- without excluding it, an admin
+    # watching this exact tile would always see themselves counted.
+    # Per-IP, not per-identity (see visitor_tracker.py's own docstring
+    # for why, and for the accepted limitation that follows from it).
+    return ActiveVisitorsResponse(
+        count=visitor_tracker.count_active(exclude_ip=client_ip(request)),
+        window_seconds=int(visitor_tracker.WINDOW_SECONDS))
 
 
 def _finalize_trigger_best_effort(trigger_id, outcome):

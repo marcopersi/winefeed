@@ -210,6 +210,12 @@
         "auctions": "Auktionen",
         "providers": "Häuser"
       },
+      "activeVisitors": {
+        "title": "Besucher gerade online",
+        "loading": "Lädt…",
+        "windowNote_one": "Unterschiedliche IP-Adressen der letzten Minute.",
+        "windowNote_other": "Unterschiedliche IP-Adressen der letzten {{count}} Minuten."
+      },
       "lastBuild": {
         "title": "Letzter DB-Build",
         "hint": "Dies ist der letzte Datenbank-Build, nicht der letzte Ingest-Lauf -- ingest.yml committet nur das Rohmanifest/Archiv und schreibt nie hierher.",

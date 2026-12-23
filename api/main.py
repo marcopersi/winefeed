@@ -18,6 +18,7 @@ from auth import router as auth_router
 from catalog_scan import router as catalog_scan_router
 from mfa import router as mfa_router
 from routes import router
+from visitor_tracker import VisitorTrackingMiddleware
 
 # Generous headroom over catalog_scan.MAX_FILE_BYTES (25 MiB, the
 # largest legitimate body on any route today) for multipart boundaries/
@@ -123,6 +124,15 @@ CORS_ORIGINS = [
 # as a timeout/network error rather than the clean 413 it actually is.
 app.add_middleware(
     RequestBodyLimitMiddleware, max_body_size=MAX_REQUEST_BODY_BYTES)
+
+# Backlog Ticket 7 "Live-Besucherzähler" (2026-12-23): pure observe-and-
+# pass-through, never produces an early response -- unlike the
+# RequestBodyLimitMiddleware/CORSMiddleware pair above, its own
+# position relative to them doesn't matter for correctness. Still
+# placed BEFORE CORSMiddleware's own add_middleware call below, not
+# after, so CORSMiddleware's "last registered = outermost" requirement
+# (see its own comment) keeps holding regardless.
+app.add_middleware(VisitorTrackingMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
