@@ -188,6 +188,91 @@ offen): Auswertung über die reine Hit-Liste hinaus (IP/Subnetz-
 Aggregation, Mustererkennung), Alarmierung bei Anomalien, Auswertung
 von Cloudflares eigenen Security Events.
 
+✅ **Nutzerentscheidung 2026-12-23: Auswertung über die Hit-Liste
+hinaus umgesetzt** (begrenzte, fertig abgeschlossene Scheibe: Admin
+wählt zwischen Tickets 4/5/7, "was am schnellsten vollständig fertig
+wird" — Alarmierung bleibt bewusst aussen vor, s. u.). Neue
+`auth_db.activity_by_subnet(conn, hours, now=None)`: rollt
+`search_log` + `tarpit_hits` pro **Subnetz** (`ip_masked` — ein /24
+bei IPv4, ein /48 bei IPv6, NIE eine einzelne reale Adresse, s.
+`auth_db.mask_ip`) über ein wählbares Zeitfenster (24h/7 Tage/14 Tage)
+auf, sortiert nach Teergrube-Treffern zuerst (stärkstes
+Verdachtssignal), dann nach Suchvolumen. Neuer Endpoint
+`GET /v1/admin/activity-by-subnet` (`hours`/`top_n`-Parameter), neue
+Admin-UI-Seite `AdminActivityBySubnet.jsx` + Nav-Link ("Aktivität nach
+Subnetz") — bewusst **nicht** "nach IP" genannt, um nicht dieselbe
+Pro-IP-als-Identität-Überzeichnung zu wiederholen, die Backlog Ticket
+7s eigener Review bereits einmal gefangen hatte.
+
+**Bewusst ausserhalb dieser Scheibe** (nicht vergessen, sondern
+abgegrenzt): (1) **Zählt nur zugelassene Anfragen.** Eine Anfrage, die
+Stufe 3.1/3.2 (PR #242) mit 429 hart ablehnt, erreicht `search_log`/
+`tarpit_hits` nie — ein hart abgewiesener Flood erscheint hier also
+als deutlich weniger, als tatsächlich geschickt wurde. Diese Tabellen
+beantworten "wie viel zugelassener Traffic", nicht "wie viel Traffic
+wurde versucht"; ein zusätzliches Log JEDER abgelehnten Anfrage wurde
+geprüft und verworfen (würde `apply_rate_limit`s bewusst
+threadpool-freies Design unterlaufen). (2) **Alarmierung bei
+Anomalien** bleibt vollständig offen (kein Kill-Switch, keine
+Benachrichtigung) — eigenes, deutlich grösseres Vorhaben (braucht
+zuerst eine Entscheidung über den Kanal), nicht Teil dieser
+"am schnellsten fertig"-Scheibe. (3) Cloudflares eigene Security
+Events weiterhin nicht ausgewertet (unverändert gegenüber oben).
+
+**Nebenbei gefunden und gefixt**: `auth_db.prune_old_logs` (90 Tage
+Aufbewahrung) deckte `tarpit_hits` noch nie ab, seit die Tabelle unter
+Stufe 3.5 eingeführt wurde — gefunden, weil `activity_by_subnet` genau
+diese Tabelle abfragt und sonst für immer unbegrenzt gewachsen wäre.
+Gefixt (Löschung von Zeilen älter als `LOG_RETENTION_DAYS`, wie bei
+den drei anderen Log-Tabellen), eigene Tests ergänzt.
+
+✅ **`/code-review high` auf dem committeten Diff (PR #244) gefunden
+und gefixt**: (1) **wichtig, echter, vorbestehender Bug** —
+`auth_db.mask_ip` behandelte jede IPv4-mapped-IPv6-Adresse
+(`::ffff:a.b.c.d`, was ein Dual-Stack-Socket für einen IPv4-Client
+zeigt) fälschlich als generisches IPv6 — der erste `split(":")`-Teil
+ist dort leer (die `::`-Elision), die Schleife bricht sofort ab, JEDE
+solche Adresse maskiert auf dasselbe `"::"`. Unauffällig, solange
+`ip_masked` nur pro Zeile angezeigt wurde (`search-log`/`tarpit-log`),
+aber `activity_by_subnet` ist die erste Funktion, die tatsächlich
+VIELE echte Clients über diesen Wert aggregiert — hätte beliebig viele
+unterschiedliche Subnetze in einer einzigen, falsch dominant oder
+falsch unauffällig wirkenden `"::"`-Zeile zusammengeworfen. Gefixt:
+IPv4-mapped-Form wird jetzt vor dem generischen IPv6-Pfad erkannt und
+wie IPv4 maskiert, Tests ergänzt. (2) **wichtig**: ein fehlgeschlagener
+Refetch (z. B. Zeitfenster-Wechsel nach erfolgreichem Erstladen)
+löschte `entries` nicht — Fehlerbanner und die alten Zeilen des
+VORHERIGEN Fensters erschienen gleichzeitig, während das Dropdown
+schon das neue Fenster zeigte. Gefixt: `entries`/`totalSubnets` werden
+beim Fehler geleert. (3) **wichtig**: `load()` hatte keine Anfragen-
+Reihenfolge-Absicherung — bei schnellem Fenster-Wechsel konnte eine
+ältere, langsamere Antwort eine neuere überschreiben. Gefixt: ein
+`useRef`-Zähler verwirft jede Antwort, die nicht mehr zur zuletzt
+angeforderten Anfrage gehört. (4) **Nit**: `activity_by_subnet`s
+Docstring behauptete fälschlich "newest activity first" — die
+tatsächliche Sortierung ist Teergrube-Treffer zuerst, dann Suchvolumen,
+dann Aktualität (wie `admin.py`s Endpoint-Docstring und dieser Eintrag
+es korrekt beschreiben). Gefixt. (5) **Nit**: der ursprüngliche
+`top_n`-Test rief `activity_by_subnet` direkt auf (die Funktion kennt
+gar kein `top_n` — das Slicing passiert erst in `admin.py`) und
+schnitt dann seine eigene, bereits korrekt sortierte Liste selbst zu —
+testete also nie die echte Endpoint-Kappung. Umbenannt (testet jetzt
+nur noch die Sortierung) + echter Endpoint-Test ergänzt, der
+`len(entries) == top_n` bei `total_subnets > top_n` prüft. (6) **Nit,
+gefixt**: während eines Ladevorgangs blitzte kurz "keine Aktivität"
+auf, bevor echte Daten ankamen — neuer `isLoading`-Zustand unterdrückt
+die Leer-Meldung währenddessen, zeigt stattdessen denselben
+"Lädt…"-Text wie Backlog Ticket 7s Besucherzähler-Kachel. **Bewusst
+nicht gefixt** (vorbestehend, nicht durch diesen Diff eingeführt,
+betrifft andere Seiten): `usePaginatedAdminLog` (von
+`AdminSearchLog.jsx`/`AdminTarpitLog.jsx`/`AdminAuditLog.jsx` genutzt)
+hat dieselbe Stale-Daten-bei-Fehler-Lücke wie Fund (2) oben — diese
+neue Seite nutzt den Hook nicht (anderes Datenmodell: Zeitfenster
+statt Pagination), kopiert die Lücke also nicht aktiv, behebt sie aber
+auch nicht für die anderen Seiten mit — ausserhalb des Scopes dieses
+Tickets. 439 Backend- (3 neu) + 183 Frontend-Tests (1 neu) grün,
+Lint/tsc/depcruise/Prettier erneut sauber.
+
 ### 5. SEO/LLM-Optimierung
 **Priorität: mittel.**
 

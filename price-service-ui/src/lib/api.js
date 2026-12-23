@@ -236,6 +236,16 @@ export function fetchTarpitLog(limit = 50, offset = 0) {
   });
 }
 
+// Backlog Ticket 4 (Monitoring): search_log + tarpit_hits rolled up
+// per subnet over a time window -- see AdminActivityBySubnet.jsx.
+export function fetchActivityBySubnet(hours = 24, topN = 50) {
+  return axios.get(`${API_BASE}/admin/activity-by-subnet`, {
+    params: { hours, top_n: topN },
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
 // Phase 3d "Admin-Dashboard/Import-Trigger": admin-only, same
 // session-cookie auth as the rest of /v1/admin/*.
 export function fetchDashboard() {

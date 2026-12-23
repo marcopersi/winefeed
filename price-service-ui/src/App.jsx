@@ -15,6 +15,7 @@ import LanguageSwitcher from "./components/LanguageSwitcher.jsx";
 import SearchPanel from "./components/SearchPanel.jsx";
 import Tabs from "./components/Tabs.jsx";
 import TopWinesPanel from "./components/TopWinesPanel.jsx";
+import AdminActivityBySubnet from "./pages/AdminActivityBySubnet.jsx";
 import AdminAuditLog from "./pages/AdminAuditLog.jsx";
 import AdminCatalogScan from "./pages/AdminCatalogScan.jsx";
 import AdminCatalogScanDetail from "./pages/AdminCatalogScanDetail.jsx";
@@ -73,6 +74,7 @@ function AppShell() {
       "/admin/users",
       "/admin/search-log",
       "/admin/tarpit-log",
+      "/admin/activity-by-subnet",
       "/admin/audit-log",
       "/admin/dashboard",
       "/admin/catalog-scans",
@@ -156,6 +158,10 @@ function AppShell() {
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/search-log" element={<AdminSearchLog />} />
         <Route path="/admin/tarpit-log" element={<AdminTarpitLog />} />
+        <Route
+          path="/admin/activity-by-subnet"
+          element={<AdminActivityBySubnet />}
+        />
         <Route path="/admin/audit-log" element={<AdminAuditLog />} />
         <Route path="/admin/dashboard" element={<AdminDashboard />} />
         <Route path="/admin/catalog-scans" element={<AdminCatalogScan />} />

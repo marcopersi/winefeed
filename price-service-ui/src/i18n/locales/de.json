@@ -184,6 +184,25 @@
         "ip": "IP (maskiert)"
       }
     },
+    "activityBySubnet": {
+      "title": "Aktivität nach Subnetz",
+      "navLabel": "Aktivität nach Subnetz",
+      "note": "search_log + tarpit_hits zusammengefasst pro /24- (IPv4) bzw. /48-Subnetz (IPv6) -- nie ein einzelner Besucher -- gezählt werden nur zugelassene Anfragen (durch Rate-Limiting abgelehnte Anfragen erreichen diese Tabellen nie und fehlen hier).",
+      "windowLabel": "Zeitfenster",
+      "windowOption_one": "Letzter Tag",
+      "windowOption_other": "Letzte {{count}} Tage",
+      "loading": "Lädt…",
+      "empty": "Keine Aktivität in diesem Zeitfenster.",
+      "columns": {
+        "subnet": "Subnetz",
+        "searchCount": "Suchen",
+        "tarpitHitCount": "Teergrube-Treffer",
+        "tarpitDelayTotal": "Teergrube-Verzögerung (s)",
+        "lastSeen": "Zuletzt gesehen"
+      },
+      "moreNotShown_one": "{{count}} weiteres Subnetz nicht angezeigt",
+      "moreNotShown_other": "{{count}} weitere Subnetze nicht angezeigt"
+    },
     "auditLog": {
       "title": "Admin-Aktions-Log",
       "navLabel": "Audit-Log",

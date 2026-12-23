@@ -387,6 +387,26 @@ class TarpitHitLogResponse(BaseModel):
     results: list[TarpitHitEntry]
 
 
+class SubnetActivityEntry(BaseModel):
+    """One row of Backlog Ticket 4's search_log+tarpit_hits rollup --
+    `subnet` is a /24 (IPv4) or /48 (IPv6) *subnet* (auth_db.mask_ip),
+    never a single real address, so one row can represent many
+    people behind the same NAT/ISP block. Counts are admitted requests
+    only (see auth_db.activity_by_subnet's own docstring) -- a request
+    rejected outright by rate-limiting never reaches either table."""
+    subnet: str
+    search_count: int
+    tarpit_hit_count: int
+    tarpit_delay_total: float
+    last_seen: str
+
+
+class SubnetActivityResponse(BaseModel):
+    window_hours: int
+    total_subnets: int
+    entries: list[SubnetActivityEntry]
+
+
 class SessionEntry(BaseModel):
     """One session row plus its recorded session_activity timestamps --
     together these are the real multi-point "who was online when"

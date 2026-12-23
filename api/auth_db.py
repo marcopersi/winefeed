@@ -868,6 +868,17 @@ def mask_ip(ip):
     client with no real connecting address)."""
     if not ip:
         return None
+    # IPv4-mapped IPv6 ("::ffff:203.0.113.42", what a dual-stack socket
+    # reports for an IPv4 client) must be masked as IPv4, not IPv6 --
+    # split(":") on it gives an empty first group (the "::" elision),
+    # so the generic IPv6 loop below would break immediately and every
+    # such address would mask to the SAME "::" bucket, merging any
+    # number of distinct real clients into one (found by `/code-review
+    # high` on PR #244's activity_by_subnet, the first feature to
+    # actually aggregate many real clients by this value, rather than
+    # just display it per-row like search-log/tarpit-log do).
+    if ip.lower().startswith("::ffff:") and "." in ip.rsplit(":", 1)[-1]:
+        return mask_ip(ip.rsplit(":", 1)[-1])
     if ":" in ip:
         # IPv6: keep only the first 3 of 8 groups (48 bits), masking the
         # rest. A shortened "::" address (e.g. "2001:db8::1") produces
@@ -933,6 +944,72 @@ def list_tarpit_hits(conn, limit, offset):
         (limit, offset)).fetchall()
     total = conn.execute("SELECT COUNT(*) AS n FROM tarpit_hits").fetchone()["n"]
     return rows, total
+
+
+def activity_by_subnet(conn, hours, now=None):
+    """Backlog Ticket 4 ("Auswertung"): per-subnet rollup of search_log
+    + tarpit_hits over the last `hours`, sorted by tarpit hits first
+    (strongest "this is suspicious" signal), then by search volume,
+    then by recency -- NOT a time-ordered list. Grouped
+    by ip_masked -- already a /24 (IPv4) or /48 (IPv6) *subnet*, never a
+    single real address (see mask_ip above) -- so one row can represent
+    many people behind the same NAT/ISP block, not one visitor; this is
+    deliberately named/returned as "subnet", not "ip", to avoid
+    repeating the per-IP-as-identity overclaim Backlog Ticket 7's own
+    review caught (visitor_tracker.py's "Known, accepted limitation").
+
+    Counts only ADMITTED requests: a request apply_rate_limit rejects
+    outright with 429 (Stufe 3.1/3.2, PR #242) never reaches search_log
+    or tarpit_hits at all, so a hard-429'd flood shows as far fewer
+    rows than it actually sent. These two tables answer "how much
+    traffic got through", not "how much traffic was attempted" --
+    logging every rejected request too was considered and rejected,
+    see docs/backlog.md's Ticket 4 entry.
+
+    `now` is injectable for tests (same convention as visitor_tracker.
+    py's `record`/`count_active`) -- defaults to the real wall clock.
+    Two GROUP BY queries, not a UNION'd one: the two tables don't share
+    a row shape (tarpit_hits has no user_id/query column), and merging
+    two already-aggregated, small result sets in Python is simpler than
+    forcing SQLite to UNION two full-table scans before grouping."""
+    since = _iso((time.time() if now is None else now) - hours * 3600)
+    search_rows = conn.execute(
+        "SELECT ip_masked, COUNT(*) AS n, MAX(searched_at) AS last_seen"
+        " FROM search_log WHERE ip_masked IS NOT NULL AND searched_at >= ?"
+        " GROUP BY ip_masked", (since,)).fetchall()
+    tarpit_rows = conn.execute(
+        "SELECT ip_masked, COUNT(*) AS n, SUM(delay_seconds) AS delay_total,"
+        " MAX(hit_at) AS last_seen FROM tarpit_hits"
+        " WHERE ip_masked IS NOT NULL AND hit_at >= ? GROUP BY ip_masked",
+        (since,)).fetchall()
+
+    by_subnet = {}
+
+    def _entry(ip_masked):
+        return by_subnet.setdefault(ip_masked, {
+            "subnet": ip_masked, "search_count": 0, "tarpit_hit_count": 0,
+            "tarpit_delay_total": 0.0, "last_seen": None,
+        })
+
+    def _bump_last_seen(entry, candidate):
+        if candidate is not None and (
+                entry["last_seen"] is None or candidate > entry["last_seen"]):
+            entry["last_seen"] = candidate
+
+    for row in search_rows:
+        entry = _entry(row["ip_masked"])
+        entry["search_count"] = row["n"]
+        _bump_last_seen(entry, row["last_seen"])
+    for row in tarpit_rows:
+        entry = _entry(row["ip_masked"])
+        entry["tarpit_hit_count"] = row["n"]
+        entry["tarpit_delay_total"] = row["delay_total"] or 0.0
+        _bump_last_seen(entry, row["last_seen"])
+
+    return sorted(
+        by_subnet.values(),
+        key=lambda e: (e["tarpit_hit_count"], e["search_count"], e["last_seen"]),
+        reverse=True)
 
 
 def record_admin_action(conn, actor_user_id, action, target_user_id, target_email, *, ip):
@@ -1029,15 +1106,22 @@ def list_user_sessions(conn, user_id):
 
 
 def prune_old_logs(conn):
-    """Delete search_log/session_activity/admin_action_log rows older
-    than LOG_RETENTION_DAYS. Called once at API startup (main.py's
-    lifespan handler), not on a cron -- today's traffic doesn't justify
-    a scheduled job, and session_activity's growth is already bounded
-    by touch_last_seen's own throttle (see record_session_activity)."""
+    """Delete search_log/session_activity/admin_action_log/tarpit_hits
+    rows older than LOG_RETENTION_DAYS. Called once at API startup
+    (main.py's lifespan handler), not on a cron -- today's traffic
+    doesn't justify a scheduled job, and session_activity's growth is
+    already bounded by touch_last_seen's own throttle (see
+    record_session_activity).
+
+    tarpit_hits was added later (Stufe 3.5) and missed this function
+    at the time -- found while building Backlog Ticket 4's activity-
+    by-subnet rollup (2026-12-23), which reads tarpit_hits and would
+    otherwise scan an ever-growing table forever."""
     cutoff = _iso(time.time() - LOG_RETENTION_DAYS * 24 * 3600)
     conn.execute("DELETE FROM search_log WHERE searched_at < ?", (cutoff,))
     conn.execute("DELETE FROM session_activity WHERE seen_at < ?", (cutoff,))
     conn.execute("DELETE FROM admin_action_log WHERE occurred_at < ?", (cutoff,))
+    conn.execute("DELETE FROM tarpit_hits WHERE hit_at < ?", (cutoff,))
 
 
 # -- Phase 3d "Admin-Dashboard/Import-Trigger" ------------------------------
