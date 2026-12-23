@@ -619,6 +619,7 @@ class TestSearch(unittest.TestCase):
             "/v1/admin/audit-log",
             # Stufe 3.5 "Teergrube"/Backlog-Ticket 4 (Monitoring):
             "/v1/admin/tarpit-log",
+            "/v1/admin/activity-by-subnet",
             # Phase 3d "Admin-Dashboard/Import-Trigger":
             "/v1/admin/dashboard", "/v1/admin/import/trigger",
             # Backlog Ticket 7 "Live-Besucherzähler" (2026-12-23):

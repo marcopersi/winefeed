@@ -184,6 +184,24 @@
         "ip": "IP (masquée)"
       }
     },
+    "activityBySubnet": {
+      "title": "Activité par sous-réseau",
+      "navLabel": "Activité par sous-réseau",
+      "note": "search_log + tarpit_hits agrégés par sous-réseau /24 (IPv4) ou /48 (IPv6) -- jamais un visiteur unique -- seules les requêtes admises sont comptées (une requête rejetée par la limitation de débit n'atteint jamais ces tables et n'est pas comptée ici).",
+      "windowLabel": "Fenêtre temporelle",
+      "windowOption_one": "Dernier jour",
+      "windowOption_other": "{{count}} derniers jours",
+      "empty": "Aucune activité enregistrée dans cette fenêtre.",
+      "columns": {
+        "subnet": "Sous-réseau",
+        "searchCount": "Recherches",
+        "tarpitHitCount": "Ralentissements",
+        "tarpitDelayTotal": "Délai cumulé (s)",
+        "lastSeen": "Vu pour la dernière fois"
+      },
+      "moreNotShown_one": "{{count}} sous-réseau supplémentaire non affiché",
+      "moreNotShown_other": "{{count}} sous-réseaux supplémentaires non affichés"
+    },
     "auditLog": {
       "title": "Journal des actions admin",
       "navLabel": "Journal d'audit",

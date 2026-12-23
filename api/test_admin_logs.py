@@ -264,6 +264,114 @@ class TestAdminLogs(unittest.TestCase):
         resp2 = admin_client.get("/v1/admin/tarpit-log", params={"limit": 2, "offset": 2})
         self.assertEqual([r["delay_seconds"] for r in resp2.json()["results"]], [0.5])
 
+    # -- auth_db.activity_by_subnet (Backlog Ticket 4) ----------------------
+
+    def test_activity_by_subnet_excludes_a_row_just_outside_the_window(self):
+        now = time.time()
+        just_outside = now - 24 * 3600 - 1
+
+        def seed(conn):
+            conn.execute(
+                "INSERT INTO search_log (user_id, query, result_count,"
+                " searched_at, ip_masked) VALUES (NULL, 'q', 1, ?, '203.0.113.0')",
+                (auth_db._iso(just_outside),))  # pylint: disable=protected-access
+
+        auth_db.with_conn(seed)
+        entries = auth_db.with_conn(
+            lambda conn: auth_db.activity_by_subnet(conn, hours=24, now=now))
+        self.assertEqual(entries, [])
+
+    def test_activity_by_subnet_a_subnet_in_only_one_table_gets_zeros_for_the_other(self):
+        now = time.time()
+
+        def seed(conn):
+            conn.execute(
+                "INSERT INTO search_log (user_id, query, result_count,"
+                " searched_at, ip_masked) VALUES (NULL, 'q', 1, ?, '203.0.113.0')",
+                (auth_db._iso(now),))  # pylint: disable=protected-access
+            conn.execute(
+                "INSERT INTO tarpit_hits (ip_masked, endpoint, delay_seconds, hit_at)"
+                " VALUES ('198.51.100.0', '/v1/search', 2.0, ?)",
+                (auth_db._iso(now),))  # pylint: disable=protected-access
+
+        auth_db.with_conn(seed)
+        entries = auth_db.with_conn(
+            lambda conn: auth_db.activity_by_subnet(conn, hours=24, now=now))
+        by_subnet = {e["subnet"]: e for e in entries}
+        self.assertEqual(by_subnet["203.0.113.0"]["search_count"], 1)
+        self.assertEqual(by_subnet["203.0.113.0"]["tarpit_hit_count"], 0)
+        self.assertEqual(by_subnet["198.51.100.0"]["tarpit_hit_count"], 1)
+        self.assertEqual(by_subnet["198.51.100.0"]["search_count"], 0)
+
+    def test_activity_by_subnet_last_seen_is_the_later_of_the_two_tables(self):
+        now = time.time()
+        earlier = auth_db._iso(now - 3600)  # pylint: disable=protected-access
+        later = auth_db._iso(now - 60)  # pylint: disable=protected-access
+
+        def seed(conn):
+            conn.execute(
+                "INSERT INTO search_log (user_id, query, result_count,"
+                " searched_at, ip_masked) VALUES (NULL, 'q', 1, ?, '203.0.113.0')",
+                (earlier,))
+            conn.execute(
+                "INSERT INTO tarpit_hits (ip_masked, endpoint, delay_seconds, hit_at)"
+                " VALUES ('203.0.113.0', '/v1/search', 2.0, ?)", (later,))
+
+        auth_db.with_conn(seed)
+        entries = auth_db.with_conn(
+            lambda conn: auth_db.activity_by_subnet(conn, hours=24, now=now))
+        self.assertEqual(entries[0]["last_seen"], later)
+
+    def test_activity_by_subnet_top_n_truncates_after_sorting(self):
+        now = time.time()
+
+        def seed(conn):
+            for i, hits in enumerate((1, 5, 3)):
+                for _ in range(hits):
+                    conn.execute(
+                        "INSERT INTO tarpit_hits (ip_masked, endpoint,"
+                        " delay_seconds, hit_at) VALUES (?, '/v1/search', 1.0, ?)",
+                        (f"203.{i}.0.0", auth_db._iso(now)))  # pylint: disable=protected-access
+
+        auth_db.with_conn(seed)
+        entries = auth_db.with_conn(
+            lambda conn: auth_db.activity_by_subnet(conn, hours=24, now=now))
+        self.assertEqual(
+            [e["subnet"] for e in entries], ["203.1.0.0", "203.2.0.0", "203.0.0.0"])
+        self.assertEqual([e["subnet"] for e in entries[:2]], ["203.1.0.0", "203.2.0.0"])
+
+    # -- GET /v1/admin/activity-by-subnet (Backlog Ticket 4) -----------------
+
+    def test_activity_by_subnet_endpoint_requires_admin(self):
+        resp = self.client.get("/v1/admin/activity-by-subnet")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_activity_by_subnet_endpoint_rejects_a_logged_in_non_admin(self):
+        plain_client = self._plain_client()
+        resp = plain_client.get("/v1/admin/activity-by-subnet")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_activity_by_subnet_endpoint_reports_window_and_total(self):
+        self.client.get("/v1/search", params={"q": "Montrose"})
+        admin_client = self._admin_client()
+
+        resp = admin_client.get(
+            "/v1/admin/activity-by-subnet", params={"hours": 48, "top_n": 10})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["window_hours"], 48)
+        self.assertEqual(body["total_subnets"], 1)
+        self.assertEqual(body["entries"][0]["subnet"], "203.0.113.0")
+        self.assertEqual(body["entries"][0]["search_count"], 1)
+
+    def test_activity_by_subnet_endpoint_empty_state(self):
+        admin_client = self._admin_client()
+        resp = admin_client.get("/v1/admin/activity-by-subnet")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["total_subnets"], 0)
+        self.assertEqual(body["entries"], [])
+
     # -- session_activity / GET /v1/admin/users/{id}/sessions --------------
 
     def test_sessions_endpoint_requires_admin(self):
@@ -609,6 +717,16 @@ class TestAdminLogs(unittest.TestCase):
                 "INSERT INTO admin_action_log (actor_user_id, action,"
                 " target_user_id, occurred_at, ip) VALUES (?, 'lock', ?, ?, NULL)",
                 (admin_id, plain_id, fresh))
+            # tarpit_hits (Backlog Ticket 4, 2026-12-23): missed by
+            # prune_old_logs since Stufe 3.5 first introduced the
+            # table -- found while building activity_by_subnet below,
+            # which would otherwise scan an ever-growing table forever.
+            conn.execute(
+                "INSERT INTO tarpit_hits (ip_masked, endpoint, delay_seconds, hit_at)"
+                " VALUES ('203.0.113.0', '/v1/search', 1.0, ?)", (old,))
+            conn.execute(
+                "INSERT INTO tarpit_hits (ip_masked, endpoint, delay_seconds, hit_at)"
+                " VALUES ('203.0.113.0', '/v1/search', 1.0, ?)", (fresh,))
         auth_db.with_conn(seed)
 
         auth_db.with_conn(auth_db.prune_old_logs)
@@ -622,6 +740,11 @@ class TestAdminLogs(unittest.TestCase):
             lambda conn: auth_db.list_admin_action_log(conn, 10, 0))
         self.assertEqual(total, 1)
         self.assertEqual(action_log_rows[0]["occurred_at"], fresh)
+
+        remaining_tarpit_hits = auth_db.with_conn(lambda conn: [
+            r["hit_at"] for r in conn.execute(
+                "SELECT hit_at FROM tarpit_hits").fetchall()])
+        self.assertEqual(remaining_tarpit_hits, [fresh])
 
     def test_prune_runs_once_at_api_startup_without_breaking_it(self):
         # main.py's lifespan handler calls auth_db.with_conn(auth_db.

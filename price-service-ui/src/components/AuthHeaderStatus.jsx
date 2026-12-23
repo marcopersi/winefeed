@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   ListChecks,
   LogOut,
+  Network,
   ScanLine,
   ShieldCheck,
   Timer,
@@ -107,6 +108,17 @@ export default function AuthHeaderStatus() {
                 >
                   <Timer size={15} aria-hidden="true" />
                   {t("admin.tarpitLog.navLabel")}
+                </Link>
+              </li>
+              <li role="presentation">
+                <Link
+                  to="/admin/activity-by-subnet"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <Network size={15} aria-hidden="true" />
+                  {t("admin.activityBySubnet.navLabel")}
                 </Link>
               </li>
               <li role="presentation">

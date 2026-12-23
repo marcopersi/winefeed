@@ -188,6 +188,44 @@ offen): Auswertung über die reine Hit-Liste hinaus (IP/Subnetz-
 Aggregation, Mustererkennung), Alarmierung bei Anomalien, Auswertung
 von Cloudflares eigenen Security Events.
 
+✅ **Nutzerentscheidung 2026-12-23: Auswertung über die Hit-Liste
+hinaus umgesetzt** (begrenzte, fertig abgeschlossene Scheibe: Admin
+wählt zwischen Tickets 4/5/7, "was am schnellsten vollständig fertig
+wird" — Alarmierung bleibt bewusst aussen vor, s. u.). Neue
+`auth_db.activity_by_subnet(conn, hours, now=None)`: rollt
+`search_log` + `tarpit_hits` pro **Subnetz** (`ip_masked` — ein /24
+bei IPv4, ein /48 bei IPv6, NIE eine einzelne reale Adresse, s.
+`auth_db.mask_ip`) über ein wählbares Zeitfenster (24h/7 Tage/14 Tage)
+auf, sortiert nach Teergrube-Treffern zuerst (stärkstes
+Verdachtssignal), dann nach Suchvolumen. Neuer Endpoint
+`GET /v1/admin/activity-by-subnet` (`hours`/`top_n`-Parameter), neue
+Admin-UI-Seite `AdminActivityBySubnet.jsx` + Nav-Link ("Aktivität nach
+Subnetz") — bewusst **nicht** "nach IP" genannt, um nicht dieselbe
+Pro-IP-als-Identität-Überzeichnung zu wiederholen, die Backlog Ticket
+7s eigener Review bereits einmal gefangen hatte.
+
+**Bewusst ausserhalb dieser Scheibe** (nicht vergessen, sondern
+abgegrenzt): (1) **Zählt nur zugelassene Anfragen.** Eine Anfrage, die
+Stufe 3.1/3.2 (PR #242) mit 429 hart ablehnt, erreicht `search_log`/
+`tarpit_hits` nie — ein hart abgewiesener Flood erscheint hier also
+als deutlich weniger, als tatsächlich geschickt wurde. Diese Tabellen
+beantworten "wie viel zugelassener Traffic", nicht "wie viel Traffic
+wurde versucht"; ein zusätzliches Log JEDER abgelehnten Anfrage wurde
+geprüft und verworfen (würde `apply_rate_limit`s bewusst
+threadpool-freies Design unterlaufen). (2) **Alarmierung bei
+Anomalien** bleibt vollständig offen (kein Kill-Switch, keine
+Benachrichtigung) — eigenes, deutlich grösseres Vorhaben (braucht
+zuerst eine Entscheidung über den Kanal), nicht Teil dieser
+"am schnellsten fertig"-Scheibe. (3) Cloudflares eigene Security
+Events weiterhin nicht ausgewertet (unverändert gegenüber oben).
+
+**Nebenbei gefunden und gefixt**: `auth_db.prune_old_logs` (90 Tage
+Aufbewahrung) deckte `tarpit_hits` noch nie ab, seit die Tabelle unter
+Stufe 3.5 eingeführt wurde — gefunden, weil `activity_by_subnet` genau
+diese Tabelle abfragt und sonst für immer unbegrenzt gewachsen wäre.
+Gefixt (Löschung von Zeilen älter als `LOG_RETENTION_DAYS`, wie bei
+den drei anderen Log-Tabellen), eigene Tests ergänzt.
+
 ### 5. SEO/LLM-Optimierung
 **Priorität: mittel.**
 

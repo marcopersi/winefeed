@@ -184,6 +184,24 @@
         "ip": "IP (mascherato)"
       }
     },
+    "activityBySubnet": {
+      "title": "Attività per subnet",
+      "navLabel": "Attività per subnet",
+      "note": "search_log + tarpit_hits aggregati per subnet /24 (IPv4) o /48 (IPv6) -- mai un singolo visitatore -- vengono conteggiate solo le richieste ammesse (una richiesta respinta dal rate-limiting non raggiunge mai queste tabelle e non viene conteggiata qui).",
+      "windowLabel": "Finestra temporale",
+      "windowOption_one": "Ultimo giorno",
+      "windowOption_other": "Ultimi {{count}} giorni",
+      "empty": "Nessuna attività registrata in questa finestra.",
+      "columns": {
+        "subnet": "Subnet",
+        "searchCount": "Ricerche",
+        "tarpitHitCount": "Rallentamenti",
+        "tarpitDelayTotal": "Ritardo totale (s)",
+        "lastSeen": "Ultima attività"
+      },
+      "moreNotShown_one": "{{count}} altra subnet non mostrata",
+      "moreNotShown_other": "{{count}} altre subnet non mostrate"
+    },
     "auditLog": {
       "title": "Registro azioni admin",
       "navLabel": "Registro di controllo",

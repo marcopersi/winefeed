@@ -184,6 +184,24 @@
         "ip": "IP (masked)"
       }
     },
+    "activityBySubnet": {
+      "title": "Activity by subnet",
+      "navLabel": "Activity by subnet",
+      "note": "search_log + tarpit_hits rolled up per /24 (IPv4) or /48 (IPv6) subnet -- never a single visitor -- counting only admitted requests (anything rejected by rate-limiting before reaching these tables isn't counted here).",
+      "windowLabel": "Time window",
+      "windowOption_one": "Last day",
+      "windowOption_other": "Last {{count}} days",
+      "empty": "No activity recorded in this window.",
+      "columns": {
+        "subnet": "Subnet",
+        "searchCount": "Searches",
+        "tarpitHitCount": "Tarpit hits",
+        "tarpitDelayTotal": "Tarpit delay (s)",
+        "lastSeen": "Last seen"
+      },
+      "moreNotShown_one": "{{count}} more subnet not shown",
+      "moreNotShown_other": "{{count}} more subnets not shown"
+    },
     "auditLog": {
       "title": "Admin action log",
       "navLabel": "Audit log",

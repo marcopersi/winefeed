@@ -23,7 +23,8 @@ from schemas import (
     ActiveVisitorsResponse, AdminActionLogEntry, AdminActionLogResponse,
     AdminUserResponse, BuildInfo, DashboardCounts, DashboardResponse,
     ImportTriggerResponse, LastImportTrigger, SearchLogEntry,
-    SearchLogResponse, SessionEntry, TarpitHitEntry, TarpitHitLogResponse,
+    SearchLogResponse, SessionEntry, SubnetActivityEntry,
+    SubnetActivityResponse, TarpitHitEntry, TarpitHitLogResponse,
     UpdateUserLockRequest, UserSessionsResponse,
 )
 
@@ -139,6 +140,26 @@ def get_tarpit_log(limit: int = _LOG_LIMIT, offset: int = _LOG_OFFSET):
             id=r["id"], ip_masked=r["ip_masked"], endpoint=r["endpoint"],
             delay_seconds=r["delay_seconds"], hit_at=r["hit_at"])
         for r in rows])
+
+
+_ACTIVITY_WINDOW_HOURS = Query(24, ge=1, le=24 * 14)
+_ACTIVITY_TOP_N = Query(50, ge=1, le=200)
+
+
+@router.get("/activity-by-subnet", response_model=SubnetActivityResponse)
+def get_activity_by_subnet(
+        hours: int = _ACTIVITY_WINDOW_HOURS, top_n: int = _ACTIVITY_TOP_N):
+    """Backlog Ticket 4 ("Auswertung"): search_log + tarpit_hits rolled
+    up per subnet (never per single IP -- see SubnetActivityEntry's own
+    docstring) over the last `hours`, sorted by tarpit hits first (the
+    strongest "this is suspicious" signal), then by search volume.
+    `top_n` bounds the response size for the admin UI; `total_subnets`
+    reports the real count so the UI can show "N more not shown"."""
+    entries = auth_db.with_conn(
+        lambda conn: auth_db.activity_by_subnet(conn, hours))
+    return SubnetActivityResponse(
+        window_hours=hours, total_subnets=len(entries),
+        entries=[SubnetActivityEntry(**e) for e in entries[:top_n]])
 
 
 @router.get("/audit-log", response_model=AdminActionLogResponse)

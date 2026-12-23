@@ -935,6 +935,70 @@ def list_tarpit_hits(conn, limit, offset):
     return rows, total
 
 
+def activity_by_subnet(conn, hours, now=None):
+    """Backlog Ticket 4 ("Auswertung"): per-subnet rollup of search_log
+    + tarpit_hits over the last `hours`, newest activity first. Grouped
+    by ip_masked -- already a /24 (IPv4) or /48 (IPv6) *subnet*, never a
+    single real address (see mask_ip above) -- so one row can represent
+    many people behind the same NAT/ISP block, not one visitor; this is
+    deliberately named/returned as "subnet", not "ip", to avoid
+    repeating the per-IP-as-identity overclaim Backlog Ticket 7's own
+    review caught (visitor_tracker.py's "Known, accepted limitation").
+
+    Counts only ADMITTED requests: a request apply_rate_limit rejects
+    outright with 429 (Stufe 3.1/3.2, PR #242) never reaches search_log
+    or tarpit_hits at all, so a hard-429'd flood shows as far fewer
+    rows than it actually sent. These two tables answer "how much
+    traffic got through", not "how much traffic was attempted" --
+    logging every rejected request too was considered and rejected,
+    see docs/backlog.md's Ticket 4 entry.
+
+    `now` is injectable for tests (same convention as visitor_tracker.
+    py's `record`/`count_active`) -- defaults to the real wall clock.
+    Two GROUP BY queries, not a UNION'd one: the two tables don't share
+    a row shape (tarpit_hits has no user_id/query column), and merging
+    two already-aggregated, small result sets in Python is simpler than
+    forcing SQLite to UNION two full-table scans before grouping."""
+    since = _iso((time.time() if now is None else now) - hours * 3600)
+    search_rows = conn.execute(
+        "SELECT ip_masked, COUNT(*) AS n, MAX(searched_at) AS last_seen"
+        " FROM search_log WHERE ip_masked IS NOT NULL AND searched_at >= ?"
+        " GROUP BY ip_masked", (since,)).fetchall()
+    tarpit_rows = conn.execute(
+        "SELECT ip_masked, COUNT(*) AS n, SUM(delay_seconds) AS delay_total,"
+        " MAX(hit_at) AS last_seen FROM tarpit_hits"
+        " WHERE ip_masked IS NOT NULL AND hit_at >= ? GROUP BY ip_masked",
+        (since,)).fetchall()
+
+    by_subnet = {}
+
+    def _entry(ip_masked):
+        return by_subnet.setdefault(ip_masked, {
+            "subnet": ip_masked, "search_count": 0, "tarpit_hit_count": 0,
+            "tarpit_delay_total": 0.0, "last_seen": None,
+        })
+
+    def _bump_last_seen(entry, candidate):
+        if candidate is not None and (
+                entry["last_seen"] is None or candidate > entry["last_seen"]):
+            entry["last_seen"] = candidate
+
+    for row in search_rows:
+        entry = _entry(row["ip_masked"])
+        entry["search_count"] = row["n"]
+        _bump_last_seen(entry, row["last_seen"])
+    for row in tarpit_rows:
+        entry = _entry(row["ip_masked"])
+        entry["tarpit_hit_count"] = row["n"]
+        entry["tarpit_delay_total"] = row["delay_total"] or 0.0
+        _bump_last_seen(entry, row["last_seen"])
+
+    return sorted(
+        by_subnet.values(),
+        key=lambda e: (e["tarpit_hit_count"], e["search_count"], e["last_seen"]),
+        reverse=True)
+
+
 def record_admin_action(conn, actor_user_id, action, target_user_id, target_email, *, ip):
     """Always called from WITHIN set_locked's/soft_delete_user's own
     BEGIN IMMEDIATE -- unlike record_search above, an admin action that
@@ -1029,15 +1093,22 @@ def list_user_sessions(conn, user_id):
 
 
 def prune_old_logs(conn):
-    """Delete search_log/session_activity/admin_action_log rows older
-    than LOG_RETENTION_DAYS. Called once at API startup (main.py's
-    lifespan handler), not on a cron -- today's traffic doesn't justify
-    a scheduled job, and session_activity's growth is already bounded
-    by touch_last_seen's own throttle (see record_session_activity)."""
+    """Delete search_log/session_activity/admin_action_log/tarpit_hits
+    rows older than LOG_RETENTION_DAYS. Called once at API startup
+    (main.py's lifespan handler), not on a cron -- today's traffic
+    doesn't justify a scheduled job, and session_activity's growth is
+    already bounded by touch_last_seen's own throttle (see
+    record_session_activity).
+
+    tarpit_hits was added later (Stufe 3.5) and missed this function
+    at the time -- found while building Backlog Ticket 4's activity-
+    by-subnet rollup (2026-12-23), which reads tarpit_hits and would
+    otherwise scan an ever-growing table forever."""
     cutoff = _iso(time.time() - LOG_RETENTION_DAYS * 24 * 3600)
     conn.execute("DELETE FROM search_log WHERE searched_at < ?", (cutoff,))
     conn.execute("DELETE FROM session_activity WHERE seen_at < ?", (cutoff,))
     conn.execute("DELETE FROM admin_action_log WHERE occurred_at < ?", (cutoff,))
+    conn.execute("DELETE FROM tarpit_hits WHERE hit_at < ?", (cutoff,))
 
 
 # -- Phase 3d "Admin-Dashboard/Import-Trigger" ------------------------------
