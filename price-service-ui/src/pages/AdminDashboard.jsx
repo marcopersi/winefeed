@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AdminGate } from "../auth/AdminGate.jsx";
 import { useAuth } from "../auth/AuthContext.jsx";
@@ -41,6 +41,13 @@ export default function AdminDashboard() {
   const [activeVisitors, setActiveVisitors] = useState(null);
   const [visitorsWindowSeconds, setVisitorsWindowSeconds] = useState(null);
   const handleSessionDead = useForceLogout();
+  // load() and loadActiveVisitors() below each independently detect a
+  // dead session and call handleSessionDead() -- without this guard, a
+  // session expiring while both the page's own load and an in-flight
+  // 20s poll tick are in the air would fire it TWICE (two POST /auth/
+  // logout calls, two navigate("/login") calls). A plain ref, not
+  // state: this must never itself trigger a re-render.
+  const sessionDeadHandledRef = useRef(false);
 
   const load = useCallback(async () => {
     setLoadError(false);
@@ -50,7 +57,10 @@ export default function AdminDashboard() {
     } catch (err) {
       const status = err.response?.status;
       if (status === 401 || status === 403) {
-        await handleSessionDead();
+        if (!sessionDeadHandledRef.current) {
+          sessionDeadHandledRef.current = true;
+          await handleSessionDead();
+        }
       } else {
         setLoadError(true);
       }
@@ -70,7 +80,10 @@ export default function AdminDashboard() {
     } catch (err) {
       const status = err.response?.status;
       if (status === 401 || status === 403) {
-        await handleSessionDead();
+        if (!sessionDeadHandledRef.current) {
+          sessionDeadHandledRef.current = true;
+          await handleSessionDead();
+        }
       }
     }
   }, [handleSessionDead]);
@@ -129,7 +142,7 @@ export default function AdminDashboard() {
           {visitorsWindowSeconds !== null && (
             <p className="profile-meta">
               {t("admin.dashboard.activeVisitors.windowNote", {
-                minutes: Math.round(visitorsWindowSeconds / 60),
+                count: Math.round(visitorsWindowSeconds / 60),
               })}
             </p>
           )}

@@ -213,7 +213,8 @@
       "activeVisitors": {
         "title": "Besucher gerade online",
         "loading": "Lädt…",
-        "windowNote": "Unterschiedliche IP-Adressen der letzten {{minutes}} Minuten."
+        "windowNote_one": "Unterschiedliche IP-Adressen der letzten Minute.",
+        "windowNote_other": "Unterschiedliche IP-Adressen der letzten {{count}} Minuten."
       },
       "lastBuild": {
         "title": "Letzter DB-Build",

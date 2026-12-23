@@ -54,6 +54,28 @@ class TestVisitorTracker(unittest.TestCase):
         visitor_tracker.record("2.2.2.2", now=far_future)
         self.assertNotIn("1.1.1.1", visitor_tracker._last_seen)  # pylint: disable=protected-access
 
+    def test_cap_evicts_the_least_recently_seen_ip_not_the_newest(self):
+        # /code-review high finding (2026-12-23, "important"): without
+        # this cap, a flood of distinct IPs within a single window (no
+        # sweep would ever remove any of them -- none are stale yet)
+        # could grow the dict without bound. All within one window, so
+        # the sweep above never fires; the cap must still hold the
+        # dict's size, and must evict the OLDEST entry, not refuse the
+        # new one or evict an arbitrary one.
+        # Same `now` for the whole bulk insert (only the insertion ORDER
+        # needs to vary, not the timestamp) -- a growing `now` would
+        # make _sweep_stale_locked's own 60s interval check re-trigger
+        # a real O(n) scan dozens of times over, for no reason this
+        # test cares about.
+        max_ips = visitor_tracker._MAX_TRACKED_IPS  # pylint: disable=protected-access
+        for i in range(max_ips):
+            visitor_tracker.record(f"10.0.0.{i}", now=1000.0)
+        self.assertEqual(len(visitor_tracker._last_seen), max_ips)  # pylint: disable=protected-access
+        visitor_tracker.record("10.0.0.new", now=1000.0)
+        self.assertEqual(len(visitor_tracker._last_seen), max_ips)  # pylint: disable=protected-access
+        self.assertNotIn("10.0.0.0", visitor_tracker._last_seen)  # pylint: disable=protected-access
+        self.assertIn("10.0.0.new", visitor_tracker._last_seen)  # pylint: disable=protected-access
+
 
 if __name__ == "__main__":
     unittest.main()

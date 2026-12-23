@@ -349,6 +349,24 @@ beide offenen Fragen oben damit beantwortet):
   auf 0 — identische, bereits akzeptierte Einschränkung wie bei
   `tarpit.py`/`ratelimit.py`); kein Kill-Switch/Alarm (das ist Ticket 4,
   nicht Ticket 7); keine öffentliche Anzeige (Nutzerentscheidung oben).
+- **`/code-review high` auf dem committeten Diff** (2026-12-23) fand
+  zwei echte Lücken, beide gefixt bzw. ehrlich dokumentiert statt
+  stillschweigend übernommen: (1) `_last_seen` hatte keine Grössen-
+  Obergrenze, UND die Doku behauptete fälschlich, ein IP-Flood bliebe
+  durch Stufe 3.1/3.2/Teergrube begrenzt — stimmt nicht, die Middleware
+  feuert vor jeder Routing-/Dependency-Auflösung, trifft also auch
+  `/v1/stats` (unauthentifiziert, ungedrosselt) und abgelehnten
+  Traffic. **Gefixt**: `visitor_tracker._MAX_TRACKED_IPS` (50.000),
+  verdrängt den am längsten inaktiven Eintrag statt unbegrenzt zu
+  wachsen. (2) `exclude_ip` ist pro-IP, nicht pro-Identität — ein
+  Admin mit zwei Tabs/Geräten kann sich doppelt zählen, ein echter
+  Besucher hinter derselben IP/demselben NAT wird fälschlich
+  mitausgeschlossen. **Bewusst nicht per Identitäts-Umbau gefixt**
+  (bräuchte `auth.py`s JWT-/Session-Prüfung ein zweites Mal im
+  ASGI-Middleware, ausser Verhältnis für diese interne, sicherheits-
+  folgenlose Live-Zahl), stattdessen ehrlich als akzeptierte
+  Einschränkung dokumentiert (`visitor_tracker.py`s Docstring,
+  `docs/data-api-security-plan.md`s STRIDE-Zeile).
 
 ### 8. Google/Bing Search Console einrichten + SEO-Feinschliff
 **Priorität: mittel, ergänzt Ticket 5.**

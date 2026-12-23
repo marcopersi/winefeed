@@ -245,6 +245,8 @@ def get_active_visitors(request: Request):
     # already recorded by visitor_tracker.VisitorTrackingMiddleware
     # before this handler ever ran -- without excluding it, an admin
     # watching this exact tile would always see themselves counted.
+    # Per-IP, not per-identity (see visitor_tracker.py's own docstring
+    # for why, and for the accepted limitation that follows from it).
     return ActiveVisitorsResponse(
         count=visitor_tracker.count_active(exclude_ip=client_ip(request)),
         window_seconds=int(visitor_tracker.WINDOW_SECONDS))
