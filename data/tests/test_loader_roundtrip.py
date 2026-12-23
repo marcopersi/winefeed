@@ -173,6 +173,32 @@ class TestLoaderRoundtrip(unittest.TestCase):
         self.assertEqual(row, (None, None, None, "MISSING"))
         conn.close()
 
+    def test_apply_fx_rates_no_stale_reuse_past_cache_end(self):
+        """2026-12-24 fix (`/code-review high` finding): a lot dated AFTER
+        the currency's latest cached rate must NOT silently reuse that
+        last rate no matter how old it is -- `bisect_right` would
+        otherwise happily return the cache's last entry for any later
+        date. Flagged `MISSING` instead, symmetric with the
+        before-coverage-starts case above, since the cache (refreshed by
+        hand, fetch_fx.py) always lags behind "today" by however long
+        since the last refresh."""
+        conn = sqlite3.connect(":memory:")
+        conn.executescript(build_db.SCHEMA)
+        builder = build_db.Builder(conn)
+        a_id = builder.add_auction("langtons", "1", "Langtons 1", None,
+                                   "AUD", "HAMMER")
+        builder.add_lot(a_id, {"lot_no": "1", "wine": "x", "currency": "AUD",
+                               "lot_date": "2026-11-15"})
+        conn.execute(
+            "INSERT INTO fx_rates(currency, date, per_eur, source)"
+            " VALUES ('AUD', '2026-10-31', 1.6, 'EODHD')")
+        build_db._apply_fx_rates(conn)
+        row = conn.execute(
+            "SELECT fx_rate, fx_target_currency, fx_rate_date, fx_status"
+            " FROM lots").fetchone()
+        self.assertEqual(row, (None, None, None, "MISSING"))
+        conn.close()
+
     def test_apply_fx_rates_flags_currency_with_no_cache_at_all(self):
         """D18: a currency fetch_fx.py doesn't cover yet (e.g. TWD before
         its cache is fetched, 0.2b) has no row in fx_rates at all -- must

@@ -7210,15 +7210,25 @@ def _load_fx_rates(conn, cache_dir=None):
 
     Every ``EUR<CCY>.json`` is validated (ISO date, finite positive rate,
     ticker matches filename); a malformed file aborts the build rather than
-    silently producing wrong conversions. A missing cache only warns -- the
-    table stays empty and rows get no market ``fx_rate`` downstream.
-    Returns the number of rows loaded.
-    """
+    silently producing wrong conversions. Returns the number of rows loaded.
+
+    An EMPTY cache dir aborts the build too (2026-12-24 fix, confirmed real:
+    this used to only ``print`` a WARN and return 0, leaving ``fx_rates``
+    permanently empty and every non-EUR-priced lot -- practically all of
+    Steinfels/Weinboerse/most international houses -- with no
+    ``price_per_bottle_eur`` at all, ~1.3M lots on the live DB, 387k
+    "priceable" instead of the ~1.43M this fixes it back to). That WARN sat
+    unnoticed in CI's build log for as long as this mechanism has existed --
+    FX_CACHE now defaults to a path INSIDE this repo (``fetch_fx.py``'s own
+    comment), so a genuinely empty cache dir should not happen in a normal
+    checkout; raising surfaces it immediately instead of risking a repeat."""
     cache_dir = cache_dir or FX_CACHE
     files = sorted(glob.glob(os.path.join(cache_dir, "EUR*.json")))
     if not files:
-        print(f"WARN: no FX cache in {cache_dir} (run data/fetch_fx.py)")
-        return 0
+        raise ValueError(
+            f"no FX cache in {cache_dir} (run data/fetch_fx.py, or check "
+            "FX_CACHE_PATH/data/reference/fx/ -- an empty FX cache used to "
+            "silently leave fx_rates empty, see this function's docstring)")
     conn.execute("DELETE FROM fx_rates")  # the cache is the source of truth
     loaded = 0
     for path in files:
@@ -7291,7 +7301,18 @@ def _apply_fx_rates(conn):
     differ from ``lot_date`` itself. A lot dated before that currency's
     earliest cached rate (e.g. EURAUD only starts 2006-03-01, but langtons
     has AUD lots from the 1990s) gets no rate -- extrapolating backwards
-    would be a guess, not a lookup. Only currencies already in _FX_FIX
+    would be a guess, not a lookup. Symmetrically (2026-12-24 fix,
+    `/code-review high` finding): a lot dated AFTER that currency's latest
+    cached rate ALSO gets no rate, rather than silently reusing the most
+    recent one no matter how stale -- `bisect_right` would otherwise happily
+    return the cache's last entry for any later date, with nothing to ever
+    flag it, since the lookup "succeeded". The cache is refreshed by hand
+    (``fetch_fx.py``, see its own docstring), so its ``last_date`` lags
+    behind today by however long it's been since the last refresh; without
+    this bound, every lot dated after that silently drifts further from the
+    real rate the longer the cache goes unrefreshed, with no signal telling
+    anyone this is happening -- the exact kind of silent gap this whole
+    function exists to flag instead of hide. Only currencies already in _FX_FIX
     (fixed legal rates, not market-quoted) are excluded; NLG is not in
     ``fx_rates`` at all, so the WHERE clause already leaves it alone.
     Must run after ``_fill_lot_date`` (so the auction-date fallback is
@@ -7332,7 +7353,7 @@ def _apply_fx_rates(conn):
                 "SELECT id, lot_date FROM lots WHERE currency = ?"
                 " AND lot_date IS NOT NULL AND fx_rate IS NULL", (currency,)):
             i = bisect.bisect_right(dates, lot_date) - 1
-            if i >= 0:
+            if i >= 0 and lot_date <= dates[-1]:
                 updates.append((rates[i], dates[i], lot_id))
         conn.executemany(
             "UPDATE lots SET fx_rate = ?, fx_target_currency = 'EUR',"

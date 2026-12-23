@@ -51,6 +51,30 @@ Prognose (explizites `INSUFFICIENT_DATA`).
 
 ---
 
+**⚠️ Regression gefunden und gefixt (2026-12-24):** die 0.2/0.3/0.5-Zahlen
+unten (166 480 Lücken-Zeilen, 91,74 % Abdeckung) stammen aus einem
+2026-11-06-Rebuild, auf dem `fx_rates` tatsächlich befüllt war. Irgendwann
+danach (vermutlich beim Umzug auf die lokale Arbeitskopie, `AGENTS.md`,
+2026-11-27 — `fetch_fx.py`'s Cache-Pfad-Default zeigte weiterhin auf die
+seitdem bewusst ungemountete Samsung-Disk, CI hatte nie einen funktionierenden
+Pfad) wurde `fx_rates` auf JEDEM nachfolgenden Build -- lokal UND in CI --
+wieder komplett leer, nur mit einer leicht übersehbaren `WARN`-Zeile, nie
+einem Fehler. Gefunden über eine ganz andere Spur (Produktions-`/v1/stats`
+zeigte 387k statt der erwarteten "über eine Million" Preispunkte). Tatsächlich
+betroffen auf der echten Produktions-DB: **~1,3 Mio. verkaufte Lots ohne
+`price_per_bottle_eur`** (nicht die hier dokumentierten 166k) -- praktisch
+jeder Nicht-EUR-Lot (USD/CHF/GBP/HKD/SGD/CNY), über die gesamte Historie
+1998–2026. Fix: `data/reference/fx/EUR<CCY>.json` ist jetzt im Repo
+committet (7 von 8 Währungen, TWD weiterhin offen, s. 0.2b unten -- dessen
+568-Lots-Zahl ist ein weiterer Scope von 2026-11-05, am 2026-12-24 enger
+nachgemessen [verkauft UND sonst sauber] auf 303 -- ein paar hundert Lots,
+nicht die ~1,3 Mio. hier), `fetch_fx.py`/`build_db.py` nutzen
+diesen Pfad per Default, UND `_load_fx_rates` bricht den Build jetzt hart ab
+bei leerem Cache statt nur zu warnen. Details: `AGENTS.md`s
+"Daten-Pipeline"-Abschnitt. Die Zahlen unten in diesem Dokument sind NICHT
+nachträglich korrigiert -- sie spiegeln den 2026-11-06-Stand, nicht den
+heutigen; ein frischer Rebuild mit dem Fix ist nötig, um sie zu aktualisieren.
+
 ## 1a. Fortschritts-Übersicht & nächste Schritte (Stand 2026-11-05)
 
 Dieser Block wird bei jedem Review-Durchlauf aktualisiert — Detail-Status
