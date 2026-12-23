@@ -292,6 +292,71 @@ umfangreicheres Vorhaben, bleibt offen): strukturierte Daten/Schema.org
 für Wein-/Preis-Entitäten, Sitemap, Content-Erweiterung über reine
 Preistabellen hinaus.
 
+✅ **Heute-Scheibe 2 umgesetzt (2026-12-23)**, bewusst auf das begrenzt,
+was OHNE Routing-Umbau wirklich fertig wird (`advisor()`-Runde vor der
+Umsetzung korrigierte drei Annahmen, s. u.):
+- **`public/sitemap.xml`**: enthält bewusst NUR `/`, nicht `/search`/
+  `/top`. Grund (vom `advisor()` gefunden, nicht selbst bemerkt):
+  `index.html`s `<link rel="canonical">` ist auf JEDER Route
+  hardcoded auf `/` (`deploy/Caddyfile`s `try_files {path} /index.html`
+  liefert für `/search`/`/top` dieselbe `index.html` aus, es gibt noch
+  keine eigene Route-HTML) — weitere URLs in die Sitemap aufzunehmen
+  hätte einem Crawler "indexiere das" gesagt, während dieselbe Seite
+  sich selbst als Duplikat von `/` deklariert. `/top` bezieht seine
+  Daten zusätzlich über `/v1/wines/top`, was `robots.txt` für jeden
+  Crawler sperrt — ob ein Crawler, der robots.txt auch bei eigenen
+  Rendering-Fetches respektiert, diese Daten je sieht, ist unklar.
+  `robots.txt` bekam eine `Sitemap:`-Zeile.
+- **Schema.org JSON-LD** (`Organization`+`WebSite`) in `index.html` —
+  bewusst OHNE `SearchAction`: `/search` liest bis heute keinen `?q=`-
+  Query-Parameter (verifiziert, kein Treffer für `useSearchParams|
+  searchParams|location.search|\?q=`), ein `SearchAction` wäre also
+  eine funktionslose Attrappe gewesen.
+- **Echter, substantieller Content** statt nur Marketing-Claim: neue
+  "Was FineWinePrice macht"-Sektion auf der Hero-Seite (3 Absätze,
+  alle 4 Sprachen) UND dieselbe Beschreibung statisch im `<noscript>`-
+  Block von `index.html` (die einzige Stelle, die ein NICHT-JS-
+  ausführender Fetcher je sieht — ein JS-ausführender Crawler rendert
+  stattdessen `Hero.jsx`s eigene, übersetzte Fassung, beide müssen sich
+  deshalb nicht wortgleich entsprechen).
+
+**`/code-review high` auf dem Diff gefunden und gefixt (2 wichtige
+Funde, inhaltlich, nicht technisch)**: die erste Textfassung der neuen
+"Was FineWinePrice macht"-Sektion überzeichnete tatsächlich zwei
+Produkteigenschaften — (1) behauptete "median and quartile price
+bands", `api/routes.py`s `_aggregate_prices` liefert aber nur Median
+plus `low=min(...)`/`high=max(...)` (Bucket-Minimum/-Maximum, keine
+Quartile — `AggregatedPricePoint`s eigener Docstring sagt das
+explizit), und behauptete "traceable back to its source", obwohl
+Provider/Standort laut demselben Docstring NIE Teil der Antwort sind
+(ausser in der Admin-only-Lot-Stufe); (2) beschrieb drei aufsteigende
+Stufen ("registered" → "logged-in" → Prognose als Login-Bonus),
+tatsächlich kennt `_price_tier()` nur zwei kundenseitige Stufen
+(anonym=Quartal, jeder eingeloggte Nicht-Admin=Woche, identisch für
+"registriert" und "eingeloggt") plus eine admin-only Lot-Stufe, und der
+Forecast-Endpoint (`GET /wines/{id}/forecast`) hat gar keine
+Auth-Abhängigkeit — Prognosen sind schon heute für anonyme Besucher
+sichtbar, kein Login-Bonus. Beide Funde gegen den Code verifiziert
+(nicht nur übernommen), Text in allen 4 Sprachen korrigiert, der
+zugehörige Vitest-Assert mitgezogen. Dazu 3 Nits gefixt: ein kaputter/
+unklarer Satz in `index.html`s SearchAction-Kommentar, ein inzwischen
+falscher "Schema.org/Sitemap nicht hier erledigt"-Kommentar (stand
+noch direkt über dem jetzt tatsächlich implementierten JSON-LD-Block),
+uneinheitliche Gedankenstrich-Typografie (`--` statt `—`) in der neuen
+Kopie gegenüber der direkt darüber liegenden `hero.subline`. 184
+Frontend-Tests grün (1 neu), Lint/tsc/depcruise/Prettier sauber,
+`npm run build` manuell verifiziert (JSON-LD parst, `sitemap.xml` ist
+gültiges XML, `<noscript>`-Inhalt landet im gebauten `dist/index.html`
+— kein eigener Vitest-Testpfad für diese statischen Dateien, da keine
+Business-Logik). Echter Browser-Durchlauf (Chrome-Erweiterung
+verbunden): Hero-Seite auf Deutsch UND Englisch korrekt gerendert,
+dazu erstmals visuell die Backlog-Ticket-7-Kachel ("Visitors online
+now") auf `/admin/dashboard` geprüft (zeigte `0`, korrekt — bisher nie
+in einem echten Browser bestätigt). **Weiterhin offen** (grösseres,
+eigenständiges Vorhaben, braucht zuerst echtes Per-Wein-Routing):
+strukturierte Daten für einzelne Wein-/Preis-Entitäten (Product/Offer),
+eine funktionsfähige `SearchAction`, eine Sitemap mit Wein-Einzelseiten.
+
 ### 6. `/v1/search` legt die gesamte API schon bei ~20 gleichzeitigen Requests lahm
 **Priorität: höchste — potenziell schwerwiegender als der ursprüngliche Scraping-Fund.**
 

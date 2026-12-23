@@ -27,6 +27,23 @@ describe("Hero", () => {
     expect(cta).toHaveAttribute("href", "/search");
   });
 
+  it("renders the About section with real descriptive content (Backlog Ticket 5)", () => {
+    axios.get.mockRejectedValue({ response: { status: 404 } });
+
+    render(
+      <MemoryRouter>
+        <Hero />
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getByRole("heading", { name: /what finewineprice does/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/median price and a low-high range/i),
+    ).toBeInTheDocument();
+  });
+
   it("shows the stats chips once /v1/stats resolves", async () => {
     axios.get.mockResolvedValue({
       data: {

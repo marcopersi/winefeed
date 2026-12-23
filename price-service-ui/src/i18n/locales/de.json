@@ -7,7 +7,13 @@
     "subline": "Über eine Million erfasste Preisdaten aus Auktionen weltweit — durchsuchbar, nachvollziehbar, ohne Marketing-Geschwurbel.",
     "cta": "Los geht's",
     "comingSoon": "Demnächst",
-    "performancePlaceholder": "Die Analyse der besten historischen Wertentwicklung folgt in Kürze."
+    "performancePlaceholder": "Die Analyse der besten historischen Wertentwicklung folgt in Kürze.",
+    "about": {
+      "title": "Was FineWinePrice macht",
+      "p1": "FineWinePrice zeigt, was ein Wein tatsächlich bei einer Auktion gekostet hat, nicht Listenpreise oder Schätzungen — ein Medianpreis und eine Von-Bis-Spanne pro Zeitraum, aus Auktionsergebnissen vieler Häuser weltweit.",
+      "p2": "Die Suche ist kostenlos und braucht kein Konto; anonyme Suche zeigt quartalsweise Aggregate, ein kostenloses Konto schaltet wöchentliche Auflösung frei, und eine einfache statistische Preisprognose ist für Weine mit genügend erfassten Verkäufen verfügbar.",
+      "p3": "Dies ist ein Preis-Nachschlagewerkzeug für Käufer und Sammler, keine Redaktions- oder Bewertungsseite — jede Zahl stammt aus einem erfassten Auktionsergebnis, keiner Schätzung oder einem Marketing-Versprechen."
+    }
   },
   "stats": {
     "wineCount": "Weine erfasst",

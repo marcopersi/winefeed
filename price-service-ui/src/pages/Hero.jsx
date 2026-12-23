@@ -35,6 +35,17 @@ export default function Hero() {
         <TrendingUp size={20} aria-hidden="true" />
         <p>{t("hero.performancePlaceholder")}</p>
       </div>
+      {/* Backlog Ticket 5 "SEO/LLM-Optimierung": real, substantive
+          content beyond the search box itself -- a crawler/AI answer
+          engine that renders this page (one that doesn't is served
+          index.html's own <noscript> block instead, see its comment)
+          gets something to actually cite. */}
+      <section className="hero-about">
+        <h2>{t("hero.about.title")}</h2>
+        <p>{t("hero.about.p1")}</p>
+        <p>{t("hero.about.p2")}</p>
+        <p>{t("hero.about.p3")}</p>
+      </section>
     </div>
   );
 }
