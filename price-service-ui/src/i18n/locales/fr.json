@@ -191,6 +191,7 @@
       "windowLabel": "Fenêtre temporelle",
       "windowOption_one": "Dernier jour",
       "windowOption_other": "{{count}} derniers jours",
+      "loading": "Chargement…",
       "empty": "Aucune activité enregistrée dans cette fenêtre.",
       "columns": {
         "subnet": "Sous-réseau",

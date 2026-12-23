@@ -191,6 +191,7 @@
       "windowLabel": "Finestra temporale",
       "windowOption_one": "Ultimo giorno",
       "windowOption_other": "Ultimi {{count}} giorni",
+      "loading": "Caricamento…",
       "empty": "Nessuna attività registrata in questa finestra.",
       "columns": {
         "subnet": "Subnet",

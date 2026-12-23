@@ -868,6 +868,17 @@ def mask_ip(ip):
     client with no real connecting address)."""
     if not ip:
         return None
+    # IPv4-mapped IPv6 ("::ffff:203.0.113.42", what a dual-stack socket
+    # reports for an IPv4 client) must be masked as IPv4, not IPv6 --
+    # split(":") on it gives an empty first group (the "::" elision),
+    # so the generic IPv6 loop below would break immediately and every
+    # such address would mask to the SAME "::" bucket, merging any
+    # number of distinct real clients into one (found by `/code-review
+    # high` on PR #244's activity_by_subnet, the first feature to
+    # actually aggregate many real clients by this value, rather than
+    # just display it per-row like search-log/tarpit-log do).
+    if ip.lower().startswith("::ffff:") and "." in ip.rsplit(":", 1)[-1]:
+        return mask_ip(ip.rsplit(":", 1)[-1])
     if ":" in ip:
         # IPv6: keep only the first 3 of 8 groups (48 bits), masking the
         # rest. A shortened "::" address (e.g. "2001:db8::1") produces
@@ -937,7 +948,9 @@ def list_tarpit_hits(conn, limit, offset):
 
 def activity_by_subnet(conn, hours, now=None):
     """Backlog Ticket 4 ("Auswertung"): per-subnet rollup of search_log
-    + tarpit_hits over the last `hours`, newest activity first. Grouped
+    + tarpit_hits over the last `hours`, sorted by tarpit hits first
+    (strongest "this is suspicious" signal), then by search volume,
+    then by recency -- NOT a time-ordered list. Grouped
     by ip_masked -- already a /24 (IPv4) or /48 (IPv6) *subnet*, never a
     single real address (see mask_ip above) -- so one row can represent
     many people behind the same NAT/ISP block, not one visitor; this is

@@ -161,6 +161,32 @@ describe("AdminActivityBySubnet", () => {
     await screen.findByText("login page");
   });
 
+  it("clears stale rows when a refetch after a successful load fails", async () => {
+    mockGet({
+      me: ADMIN_ME,
+      body: {
+        window_hours: 24,
+        total_subnets: 1,
+        entries: [entry("203.0.113.0", 1, 0)],
+      },
+    });
+    renderPage();
+    await screen.findByText("203.0.113.0");
+
+    axios.get.mockImplementation((url) => {
+      if (url.includes("/admin/activity-by-subnet")) {
+        return Promise.reject(new Error("boom"));
+      }
+      return Promise.resolve({ data: ADMIN_ME });
+    });
+    fireEvent.change(screen.getByLabelText(/time window/i), {
+      target: { value: "168" },
+    });
+
+    await screen.findByText(/couldn't load/i);
+    expect(screen.queryByText("203.0.113.0")).not.toBeInTheDocument();
+  });
+
   it("shows a generic error on a non-auth failure", async () => {
     axios.get.mockImplementation((url) => {
       if (url.includes("/admin/activity-by-subnet")) {

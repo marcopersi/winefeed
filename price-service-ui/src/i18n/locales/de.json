@@ -191,6 +191,7 @@
       "windowLabel": "Zeitfenster",
       "windowOption_one": "Letzter Tag",
       "windowOption_other": "Letzte {{count}} Tage",
+      "loading": "Lädt…",
       "empty": "Keine Aktivität in diesem Zeitfenster.",
       "columns": {
         "subnet": "Subnetz",

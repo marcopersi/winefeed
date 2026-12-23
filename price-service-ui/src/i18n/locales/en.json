@@ -191,6 +191,7 @@
       "windowLabel": "Time window",
       "windowOption_one": "Last day",
       "windowOption_other": "Last {{count}} days",
+      "loading": "Loading…",
       "empty": "No activity recorded in this window.",
       "columns": {
         "subnet": "Subnet",

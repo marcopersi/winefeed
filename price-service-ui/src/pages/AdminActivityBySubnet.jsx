@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AdminGate } from "../auth/AdminGate.jsx";
 import { useAuth } from "../auth/AuthContext.jsx";
@@ -22,22 +22,38 @@ export default function AdminActivityBySubnet() {
   const [entries, setEntries] = useState([]);
   const [totalSubnets, setTotalSubnets] = useState(0);
   const [loadError, setLoadError] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const handleSessionDead = useForceLogout();
+  // Guards against an older, slower request's response overwriting a
+  // newer one's state (e.g. the admin switches the window dropdown
+  // twice in quick succession and the responses arrive out of order).
+  const latestRequestIdRef = useRef(0);
 
   const load = useCallback(
     async (windowHours) => {
+      const requestId = ++latestRequestIdRef.current;
       setLoadError(false);
+      setIsLoading(true);
       try {
         const resp = await fetchActivityBySubnet(windowHours);
+        if (requestId !== latestRequestIdRef.current) return;
         setEntries(resp.data.entries);
         setTotalSubnets(resp.data.total_subnets);
       } catch (err) {
+        if (requestId !== latestRequestIdRef.current) return;
         const status = err.response?.status;
         if (status === 401 || status === 403) {
           await handleSessionDead();
-        } else {
-          setLoadError(true);
+          return;
         }
+        // Clear stale data from a previous, successful window so the
+        // error banner never renders alongside a table that no longer
+        // matches the dropdown's current selection.
+        setLoadError(true);
+        setEntries([]);
+        setTotalSubnets(0);
+      } finally {
+        if (requestId === latestRequestIdRef.current) setIsLoading(false);
       }
     },
     [handleSessionDead],
@@ -71,7 +87,10 @@ export default function AdminActivityBySubnet() {
         {loadError && (
           <p className="auth-error">{t("admin.errors.loadFailed")}</p>
         )}
-        {!loadError && entries.length === 0 && (
+        {!loadError && isLoading && entries.length === 0 && (
+          <p className="profile-meta">{t("admin.activityBySubnet.loading")}</p>
+        )}
+        {!loadError && !isLoading && entries.length === 0 && (
           <p className="profile-meta">{t("admin.activityBySubnet.empty")}</p>
         )}
         {entries.length > 0 && (

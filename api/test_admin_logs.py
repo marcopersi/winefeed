@@ -37,6 +37,21 @@ class TestMaskIp(unittest.TestCase):
     def test_masks_shortened_ipv6(self):
         self.assertEqual(auth_db.mask_ip("2001:db8::1"), "2001:db8::")
 
+    def test_ipv4_mapped_ipv6_masks_as_ipv4_not_as_a_degenerate_double_colon(self):
+        # A naive split(":") on "::ffff:203.0.113.42" gives an empty
+        # first group (the "::" elision) -- the generic IPv6 loop
+        # would break immediately and collapse EVERY such address to
+        # the same "::" bucket. Two different embedded IPv4 addresses
+        # must mask to two different results, not the same one.
+        self.assertEqual(auth_db.mask_ip("::ffff:203.0.113.42"), "203.0.113.0")
+        self.assertEqual(auth_db.mask_ip("::ffff:198.51.100.7"), "198.51.100.0")
+        self.assertNotEqual(
+            auth_db.mask_ip("::ffff:203.0.113.42"),
+            auth_db.mask_ip("::ffff:198.51.100.7"))
+
+    def test_ipv4_mapped_ipv6_masking_is_case_insensitive(self):
+        self.assertEqual(auth_db.mask_ip("::FFFF:203.0.113.42"), "203.0.113.0")
+
     def test_none_stays_none(self):
         self.assertIsNone(auth_db.mask_ip(None))
 
@@ -322,7 +337,11 @@ class TestAdminLogs(unittest.TestCase):
             lambda conn: auth_db.activity_by_subnet(conn, hours=24, now=now))
         self.assertEqual(entries[0]["last_seen"], later)
 
-    def test_activity_by_subnet_top_n_truncates_after_sorting(self):
+    def test_activity_by_subnet_sorts_by_tarpit_hits_then_search_count(self):
+        # activity_by_subnet itself takes no top_n -- that truncation
+        # happens only in admin.py's endpoint (see the endpoint-level
+        # test below). This test covers only the sort order its own
+        # docstring promises.
         now = time.time()
 
         def seed(conn):
@@ -338,7 +357,6 @@ class TestAdminLogs(unittest.TestCase):
             lambda conn: auth_db.activity_by_subnet(conn, hours=24, now=now))
         self.assertEqual(
             [e["subnet"] for e in entries], ["203.1.0.0", "203.2.0.0", "203.0.0.0"])
-        self.assertEqual([e["subnet"] for e in entries[:2]], ["203.1.0.0", "203.2.0.0"])
 
     # -- GET /v1/admin/activity-by-subnet (Backlog Ticket 4) -----------------
 
@@ -363,6 +381,22 @@ class TestAdminLogs(unittest.TestCase):
         self.assertEqual(body["total_subnets"], 1)
         self.assertEqual(body["entries"][0]["subnet"], "203.0.113.0")
         self.assertEqual(body["entries"][0]["search_count"], 1)
+
+    def test_activity_by_subnet_endpoint_applies_top_n(self):
+        # Unlike the pure-logic sort test above, this actually exercises
+        # admin.py's own entries[:top_n] slice -- total_subnets must
+        # still report the real, untruncated count.
+        for i in range(5):
+            auth_db.with_conn(lambda conn, e=f"203.{i}.0.0": auth_db.record_tarpit_hit(
+                conn, e, "/v1/search", 1.0))
+
+        admin_client = self._admin_client()
+        resp = admin_client.get(
+            "/v1/admin/activity-by-subnet", params={"top_n": 2})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["total_subnets"], 5)
+        self.assertEqual(len(body["entries"]), 2)
 
     def test_activity_by_subnet_endpoint_empty_state(self):
         admin_client = self._admin_client()
