@@ -2,17 +2,26 @@
 endpoints the 2026-12-22 external report named as scrape-worthy
 (/v1/search's lot_count, /v1/wines/{id}/prices's price series).
 
-Deliberately NOT a hard rate limit -- Stufe 3.1 in
-docs/data-api-security-plan.md (a token-bucket cutoff) is a separate,
-still-open item. This only slows a non-admin caller down once their
-own request count, across both endpoints combined, crosses a
-threshold in a short sliding window -- capped at a few seconds, never
-a hard block. A false positive (a real visitor who happens to browse
-quickly) just waits a bit longer; nobody is ever refused outright.
-That asymmetry is deliberate: see the rejected "ZIP-Bombe"/active-
-countermeasure ideas in docs/data-api-security-plan.md's review log
-(2026-12-22), both discarded for collateral-damage risk against a
-visitor the heuristic misidentifies.
+Deliberately NOT a hard rate limit itself -- THIS module only slows a
+non-admin caller down once their own request count, across both
+endpoints combined, crosses a threshold in a short sliding window --
+capped at a few seconds, never a hard block. A false positive (a real
+visitor who happens to browse quickly) just waits a bit longer; this
+module alone never refuses anyone outright. That asymmetry is
+deliberate: see the rejected "ZIP-Bombe"/active-countermeasure ideas in
+docs/data-api-security-plan.md's review log (2026-12-22), both
+discarded for collateral-damage risk against a visitor the heuristic
+misidentifies.
+
+Stufe 3.1/3.2 (ratelimit.py, 2026-12-23, Backlog Ticket 2) is the
+separate, now-implemented hard cutoff this module's own docstring used
+to describe as still-open -- it runs BEFORE this one (see routes.py's
+apply_rate_limit/apply_tarpit declaration order) and rejects outright
+once a caller's burst budget is actually exhausted, which this
+module's soft delay alone cannot do (a 70-concurrent burst from one IP
+still saturated the 2-core production server's CPU even after this
+tarpit existed, since it only slows each response down, never refuses
+one -- see ratelimit.py's own module docstring).
 
 Single uvicorn process in production (deploy/Dockerfile.api has no
 --workers flag) -- a plain in-process dict is the whole picture, no

@@ -11,10 +11,11 @@ import statistics
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 import auth_db
 import db
+import ratelimit
 import tarpit
 from auth import client_ip, get_current_user_optional
 from schemas import (
@@ -40,6 +41,42 @@ router = APIRouter(prefix="/v1")
 
 def _is_admin(current_user) -> bool:
     return bool(current_user and current_user["role"] == "admin")
+
+
+def apply_rate_limit(group: ratelimit.RateLimitGroup):
+    """FastAPI dependency FACTORY (Stufe 3.1/3.2, ratelimit.py) -- returns
+    a dependency bound to one `group` (SEARCH/PRICES), so /search and
+    /prices each get their own independent token bucket instead of
+    sharing one. Admin is exempt, same reasoning as apply_tarpit's own
+    exemption below.
+
+    Deliberately `async def` with no actual `await` inside, not a sync
+    `def` dependency: FastAPI would otherwise dispatch even this trivial
+    lock+dict check through Starlette's threadpool, like every sync
+    route handler -- a flood of requests this is meant to reject
+    outright shouldn't cost a worker thread each to refuse.
+
+    Declared BEFORE `_tarpit=Depends(apply_tarpit)` in every route that
+    uses both (not merely alongside it): FastAPI resolves a route's own
+    (non-nested) dependencies in declaration order and stops at the
+    first one that raises, so a request this rejects never also pays
+    apply_tarpit's `asyncio.sleep` -- rejecting fast is the whole point
+    of a HARD cutoff existing beside tarpit.py's soft one (see
+    ratelimit.py's module docstring for why the two don't overlap in
+    practice for a caller who stays within tarpit's own free zone)."""
+    async def _dependency(request: Request,
+                           current_user=Depends(get_current_user_optional)
+                           ) -> None:
+        if _is_admin(current_user):
+            return
+        ip = client_ip(request)
+        user_id = current_user.get("id") if current_user else None
+        if not ratelimit.allow(group, ip, user_id):
+            retry_after = max(1, round(1.0 / group.refill_per_second))
+            raise HTTPException(
+                429, "rate limit exceeded -- please slow down",
+                headers={"Retry-After": str(retry_after)})
+    return _dependency
 
 
 async def apply_tarpit(request: Request,
@@ -118,6 +155,7 @@ def _unavailable_forecast():
 @router.get("/search", response_model=SearchResponse)
 def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
            n: int = Query(20, ge=1, le=100),
+           _ratelimit=Depends(apply_rate_limit(ratelimit.SEARCH)),
            _tarpit=Depends(apply_tarpit)):
     """Return up to ``n`` wines matching ``q`` in name or producer.
 
@@ -156,10 +194,14 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
     break a search, same convention as api/auth.py's touch_last_seen
     call.
 
-    Stufe 3.5 "Teergrube" (2026-12-22): ``apply_tarpit`` is a FastAPI
-    dependency, resolved before this body runs (see its own docstring
-    for why it isn't a plain call made from inside the body) -- it
-    slows down a non-admin caller, shared with /prices below.
+    Stufe 3.1/3.2 (2026-12-23, Backlog Ticket 2): ``apply_rate_limit``
+    runs BEFORE the tarpit below, own token bucket (``ratelimit.SEARCH``)
+    tighter than /prices' -- this is the name->id oracle a scraper would
+    actually enumerate through. Stufe 3.5 "Teergrube" (2026-12-22):
+    ``apply_tarpit`` is a FastAPI dependency, resolved before this body
+    runs (see its own docstring for why it isn't a plain call made from
+    inside the body) -- it slows down a non-admin caller, shared with
+    /prices below.
     """
     escaped = db.escape_like(q.lower())
     like, prefix = f"%{escaped}%", f"{escaped}%"
@@ -513,6 +555,7 @@ def _aggregate_prices(rows, granularity: Literal["week", "quarter"]):
 @router.get("/wines/{wine_id}/prices", response_model=PricesResponse)
 def prices(wine_id: int, vintage: int | None = Query(None),
            current_user=Depends(get_current_user_optional),
+           _ratelimit=Depends(apply_rate_limit(ratelimit.PRICES)),
            _tarpit=Depends(apply_tarpit)):
     """Return the EUR/per-bottle price series for one (wine, vintage).
 
@@ -532,10 +575,13 @@ def prices(wine_id: int, vintage: int | None = Query(None),
     fetches the full raw series on one connection, admin or not): it's
     the response that's tiered, not the data this function reads.
 
-    Stufe 3.5 "Teergrube" (2026-12-22): ``apply_tarpit`` is a FastAPI
-    dependency, resolved before this body runs (see its own docstring),
-    shared with /search above -- this is the endpoint the 2026-12-22
-    external report actually harvested raw points from.
+    Stufe 3.1/3.2 (2026-12-23, Backlog Ticket 2): ``apply_rate_limit``
+    runs BEFORE the tarpit below, own token bucket (``ratelimit.PRICES``)
+    looser than /search' -- this endpoint needs a wine_id already in
+    hand. Stufe 3.5 "Teergrube" (2026-12-22): ``apply_tarpit`` is a
+    FastAPI dependency, resolved before this body runs (see its own
+    docstring), shared with /search above -- this is the endpoint the
+    2026-12-22 external report actually harvested raw points from.
     """
     def run(conn):
         nonlocal vintage

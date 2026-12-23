@@ -43,6 +43,41 @@ hier nur verlinkt statt dupliziert:
   Feld-Redaktion, Unique-Wine-Tagesbudget).
 - Stufe 5.1 Canary-Weine, 5.2 statistisches Wasserzeichen, 5.3 Audit-Log.
 
+✅ **Stufe 3.1/3.2 umgesetzt (2026-12-23)**: `api/ratelimit.py`, neuer
+Token-Bucket, hart (429), geprüft in ZWEI unabhängigen Dimensionen vor
+jedem `/search`/`/prices`-Call — pro Client-IP (immer) UND pro
+eingeloggtem User (dem "Key", D3's "kein öffentliches API-Key-Produkt,
+die Login-Session IST der Key") — beide müssen Budget haben, sonst 429,
+bevor `db.py` überhaupt angefragt wird. Läuft VOR Stufe 3.5's Teergrube
+(`tarpit.py`, die nur verzögert, nie hart ablehnt) in `routes.py`s
+Dependency-Reihenfolge, damit ein abgelehnter Request nie zusätzlich
+noch die Verzögerung bezahlt. `/search` enger limitiert als `/prices`
+(3.2s eigenes AC: Name→ID-Oracle vs. braucht schon eine `wine_id`).
+Admin ausgenommen, gleiche Begründung wie beim Teergrube-Exempt.
+Zahlen bewusst so kalibriert, dass ein Caller innerhalb der Teergrube's
+eigener "kostenlos"-Zone (60 Requests/60s kombiniert) nie hart
+abgelehnt wird — soft-vor-hart bleibt die Reihenfolge, nicht umgekehrt.
+**Live gegen das echte `Dockerfile.api`-Image mit `docker run
+--cpus=2`** (identische Methodik wie Ticket 6) verifiziert: 20
+gleichzeitige `/search`-Requests derselben IP → exakt 10 durch
+(Kapazität), 10 sofort mit `429`; der ursprüngliche 70-gleichzeitig-
+Repro aus Ticket 6 (der dort explizit als "echte CPU-Sättigung,
+~14s Gesamtzeit" offen gelassen wurde) läuft jetzt in **~1.35s**
+Gesamtzeit durch (10 angenommen, 60 sofort mit `429` abgewiesen);
+`/v1/stats` antwortet währenddessen in 0.02s (vorher bei dieser Last
+noch gar nicht gemessen, da Ticket 6 nur bis 20 gleichzeitig sauber
+war). Kombinierter Worst-Case (gleichzeitig volle `/search`- UND
+`/prices`-Kapazität von derselben IP, 25 insgesamt zugelassene
+Requests) hält `/v1/stats` bei 0.09s. 415 Backend-Tests grün (16 neu:
+10 reine Bucket-Logik in `test_ratelimit.py`, 6 HTTP-Integration in
+`test_main.py`, inkl. eines Tests, der beweist, dass ein abgelehnter
+Request nie mehr die Teergrube erreicht). **Bewusst nicht Teil dieses
+Fixes**: Mehr-IP-Bursts (rotierende Residential-Proxies, s. "Fuzzy-
+IP/Subnetz-Tracking" unten) und Brute-Force-Rate-Limiting für
+`/auth/login`/`register` (andere Identitäts-Granularität — E-Mail
+statt eingeloggter User-ID — verdient einen eigenen Review/AC, nicht
+in diesen Slice mit hineingezogen).
+
 **Neu, noch nicht im Plan (aus dem Nutzerwunsch + eigenen Ideen,
 2026-12-22) — bei Gelegenheit in Stufe 3 nachtragen:**
 
@@ -65,15 +100,38 @@ hier nur verlinkt statt dupliziert:
   — echte Nutzer:innen sitzen praktisch nie in einem Rechenzentrum.
   Cloudflare liefert ASN-Daten direkt mit, kein eigener Code nötig,
   sobald Ticket 1 steht.
-- **TLS-/Client-Fingerprinting (JA3/JA4)**: Cloudflare Bot Management
-  score nutzen, statt ihn selbst zu bauen — ergänzt das reine
-  User-Agent-Pattern-Matching (leicht fälschbar) um ein Signal, das ein
-  Skript schwerer imitieren kann als einen User-Agent-String.
+- **TLS-/Client-Fingerprinting (JA3/JA4)**: **geprüft und zurückgestellt
+  (2026-12-23)** — selbst bauen ist gar nicht möglich (Cloudflare
+  terminiert TLS, der Origin-Server sieht den Handshake nie), und
+  Cloudflares EIGENE JA3/JA4-Felder (`cf.bot_management.ja3_hash`/
+  `.ja4`) sind laut deren Doku Enterprise-Plan + Bot-Management-Add-on
+  (unsere Zone läuft auf Free, s. Ticket 1's "Super Bot Fight Mode
+  nicht verfügbar"). Nur sinnvoll, falls je auf einen höheren Plan
+  aufgerüstet wird — bis dahin kein Weg, das umzusetzen.
 - **Honeypot-Links**: für Menschen unsichtbare Links/Endpunkte (CSS
   `display:none`, `robots.txt`-disallowed Pfade) einstreuen; jeder
-  Treffer ist per Definition ein Bot, sofortiges Flag/Sperren.
-- **Cloudflare Turnstile vor sensiblen Endpunkten**: `/v1/search` nach
-  N Requests ohne Login, statt hartem Cutoff (konkretisiert Stufe 3.4).
+  Treffer ist per Definition ein Bot, sofortiges Flag/Sperren. Niedriger
+  Nutzen gegen den eigentlichen Angreifer hier (der nie eine HTML-Seite
+  parst, sondern `/v1/*` direkt anspricht) — trifft nur Bots, die
+  wahllos crawlen UND `robots.txt` ignorieren; die Canary-Weine (Stufe
+  5.1) sind das Äquivalent, das tatsächlich API-Scraper erreicht.
+- **ASN-/Rechenzentrums-IP-Filterung, präzisiert (2026-12-23)**: als
+  Rate-Limit-ZÄHLKRITERIUM ist das laut Cloudflare-Doku Enterprise-only
+  ("Advanced Rate Limiting") — auf unserem Free-Plan aber trotzdem
+  machbar als WAF-Custom-Rule-FILTER (`ip.src.asnum`), die bekannte
+  Hosting-ASNs stärker challenged statt hart blockt (VPNs/Firmenproxies
+  sitzen ebenfalls in Hosting-ASNs).
+- **Cloudflare Turnstile vor sensiblen Endpunkten, präzisiert
+  (2026-12-23, Nutzerdiskussion)**: `/v1/search` nach N Requests ohne
+  Login, statt hartem Cutoff (konkretisiert Stufe 3.4) — explizit NICHT
+  vor JEDEM einzelnen `/search`-Call (ein Turnstile-Token ist 5 Min.
+  gültig und nur EINMAL verwendbar, `SearchPanel.jsx` feuert aber
+  mehrfach automatisch pro Tippvorgang, kein Formular-Submit). Realistisch
+  nur als Session-Gate ("einmal lösen → Clearance-Flag → lokal pro
+  Request geprüft"), kein Ersatz für Stufe 3.1 (oben ✅) — ein einmal
+  erteiltes Clearance-Flag verhindert keinen Burst innerhalb der
+  Session, das deckelt weiterhin nur der Token-Bucket. Sinnvolle
+  Eskalationsstufe NACH 3.1, nicht davor.
 
 ### 3. Teergrube (Response-Delay-Throttling) für verdächtigen Traffic
 **Priorität: hoch — wird 2026-12-22 direkt umgesetzt (nicht nur Backlog).**
