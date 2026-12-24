@@ -9,7 +9,16 @@ network or the API token.
 
 Env:
   EODHD_API_TOKEN  API token (required; never logged, never written to disk)
-  FX_CACHE_PATH    cache dir (default: /Volumes/samsung/winefeed-data/fx)
+  FX_CACHE_PATH    cache dir override (default: data/reference/fx, inside this
+                    repo -- see FX_CACHE's own comment below for why)
+
+To refresh: run this script and commit the changed files under
+``data/reference/fx/`` -- same "small, slow-changing, committed reference
+data" convention as ``data/reference/producers.csv`` etc. Each run refetches
+the FULL configured range (``--from``, default 1998-01-01) and overwrites
+the existing file; it is NOT incremental (``write_cache``'s shrink guard
+only refuses a result that's SHORTER than what's on disk, it doesn't make
+the fetch itself cheaper or partial).
 """
 import argparse
 import datetime
@@ -25,12 +34,34 @@ import urllib.request
 # Currencies present in the master DB with a market rate. NLG and EUR are
 # excluded: both have a legal/trivial fix rate (build_db._FX_FIX), not a
 # market quote. TWD added 2026-11-05 (0.2b) -- confirmed real gap: 568 lots
-# in TWD had no fx_rate at all because this list never covered it.
+# in TWD had no fx_rate at all because this list never covered it (that
+# count predates the much larger 2026-12-24 find below and used a
+# different scope -- all TWD lots, not just sold-and-otherwise-clean ones;
+# re-measured 2026-12-24 against the live production DB at 303 lots in
+# that narrower scope, same underlying gap). Still no cached EURTWD.json as
+# of 2026-12-24 (no EODHD_API_TOKEN available in this environment to fetch
+# it) -- pre-existing, separately tracked gap, see docs/price-prediction-
+# plan.md's "0.2b TWD" entry; a few hundred lots, not the ~1.3M-lot gap
+# data/reference/fx/'s other 7 files fix (2026-12-24 find, see AGENTS.md).
 CURRENCIES = ["AUD", "USD", "GBP", "CHF", "HKD", "SGD", "CNY", "TWD"]
 DEFAULT_FROM = "1998-01-01"
 MAX_RATE = 1e6  # sanity bound; HKD/CNY/AUD are < 100 per EUR
 BASE_URL = "https://eodhd.com/api/eod/"
-FX_CACHE = os.environ.get("FX_CACHE_PATH", "/Volumes/samsung/winefeed-data/fx")
+# Committed INTO the repo (data/reference/fx/, ~1.2MB, 7 currencies as of
+# 2026-12-24) rather than an external/untracked path -- 2026-12-24 find: the
+# previous default (/Volumes/samsung/winefeed-data/fx) was the Samsung cold-
+# storage disk, which AGENTS.md's own 2026-11-27 workflow change says is
+# deliberately NOT mounted during normal work, and CI (process.yml's
+# `python data/build_db.py` step) never had ANY path for this at all, no
+# Samsung, no local-data checkout. Both silently left `fx_rates` empty (only
+# a one-line WARN in a long build log) -- every CI-built production DB since
+# this mechanism existed had zero market FX rates, so every non-EUR-priced
+# lot (practically all of Steinfels/Weinboerse/most international houses)
+# never got a price_per_bottle_eur at all. A path INSIDE the checked-out repo
+# fixes both local AND CI the same way, with no env var to remember to set.
+FX_CACHE = os.environ.get(
+    "FX_CACHE_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference", "fx"))
 
 
 class FxFetchError(RuntimeError):

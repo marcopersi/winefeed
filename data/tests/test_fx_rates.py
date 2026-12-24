@@ -167,11 +167,15 @@ class LoaderTest(unittest.TestCase):
                 "SELECT per_eur FROM fx_rates WHERE currency='USD'"
                 " AND date='2020-01-03'").fetchone()[0], 1.11)
 
-    def test_missing_cache_warns_and_loads_nothing(self):
-        with tempfile.TemporaryDirectory() as d, \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(build_db._load_fx_rates(_conn(), d), 0)
-        self.assertIn("WARN", out.getvalue())
+    def test_missing_cache_aborts(self):
+        # 2026-12-24 fix: this used to only warn and silently leave
+        # fx_rates empty (confirmed real: every CI-built production DB
+        # had an empty fx_rates table because of exactly this path) --
+        # an empty cache dir now aborts the build like a malformed file.
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError) as cm:
+                build_db._load_fx_rates(_conn(), d)
+            self.assertIn(d, str(cm.exception))
 
     def test_malformed_files_abort(self):
         cases = [

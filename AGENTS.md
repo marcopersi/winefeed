@@ -79,6 +79,26 @@
 - Preis-Annotation in `data/build_db.py`: `_annotate_fx` (NLG→EUR),
   `_apply_premium_policy` (Premium/Fees), `_apply_tax` (MwSt aufs Aufgeld),
   `_fill_lot_date` (auction_date → lot_date).
+- **FX-Kurse (`fx_rates`-Tabelle, Marktwährungen AUD/USD/GBP/CHF/HKD/SGD/CNY/
+  TWD) kommen aus `data/reference/fx/EUR<CCY>.json`, im Repo committet**
+  (2026-12-24 gefixt — vorher zeigte `fetch_fx.py`'s Default auf die
+  Samsung-Disk, die laut obigem Workflow während der Arbeit bewusst NICHT
+  gemountet ist, UND CI hatte dafür überhaupt keinen Pfad; beides liess
+  `fx_rates` seit jeher leer, nur eine leicht übersehbare `WARN`-Zeile im
+  Build-Log -- **jeder** CI-gebaute Produktions-DB-Build hatte deshalb für
+  praktisch jeden Nicht-EUR-Lot [Steinfels/Weinbörse.ch/die meisten
+  internationalen Häuser] nie einen `price_per_bottle_eur`: ~1,3 Mio.
+  betroffene verkaufte Lots, 387k "priceable" Preispunkte statt ~1,43 Mio.
+  auf der echten Produktions-DB bestätigt). `_load_fx_rates` bricht den
+  Build jetzt bei leerem Cache-Verzeichnis hart ab (vorher: warnen und mit
+  leerer Tabelle weiterbauen). Zum Auffrischen: `EODHD_API_TOKEN=...
+  python3 data/fetch_fx.py` laufen lassen (schreibt standardmässig direkt
+  nach `data/reference/fx/`) und den Diff committen -- `EURTWD.json` fehlt
+  weiterhin (kein `EODHD_API_TOKEN` in dieser Umgebung verfügbar), bekannte,
+  separat getrackte Lücke (`docs/price-prediction-plan.md`s "0.2b TWD",
+  dort mit 568 TWD-Lots in einem weiteren Scope gemessen am 2026-11-05;
+  am 2026-12-24 gegen Produktion enger nachgemessen -- "verkauft UND sonst
+  sauber" -- 303), ein paar hundert Lots, nicht die hier gefixten ~1,3 Mio.
 
 ## Webapp-Architektur
 
