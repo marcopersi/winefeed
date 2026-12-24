@@ -596,7 +596,7 @@ class TestSearch(unittest.TestCase):
         resp = device.get("/v1/wines/export")
         self.assertEqual(resp.status_code, 404)
 
-        rows, total = auth_db.with_conn(
+        _, total = auth_db.with_conn(
             lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
         self.assertEqual(total, 0)
         self.assertFalse(honeypot.is_blocked("198.51.100.15"))
@@ -644,7 +644,7 @@ class TestSearch(unittest.TestCase):
         device = TestClient(main.app, client=("198.51.100.13", 50000))
         for _ in range(5):
             device.get("/v1/wines/export")
-        rows, total = auth_db.with_conn(
+        _, total = auth_db.with_conn(
             lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
         self.assertEqual(total, 1)
 
