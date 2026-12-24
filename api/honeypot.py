@@ -75,6 +75,7 @@ every other log table here, not a guaranteed-delivery audit trail: a
 contended write can be silently dropped, and (since only the FIRST hit
 in a block window logs at all) isn't retried on the next repeat hit.
 """
+import asyncio
 import threading
 import time
 from collections import OrderedDict
@@ -190,8 +191,19 @@ def _sweep_stale_locked(now: float) -> None:
     "/wines/export",
     methods=["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     include_in_schema=False)
-def wines_export(request: Request,
-                  current_user=Depends(get_current_user_optional)):
+@router.api_route(
+    # Same path with a trailing slash (review finding, 2026-12-24):
+    # Starlette's default redirect_slashes=True 307-redirects THIS path
+    # (registered without one) to itself, while a genuinely unmapped
+    # path never redirects, just 404s either way -- that redirect would
+    # itself be a signature singling this path out for a bot that tries
+    # both forms. Registering the slash variant too makes it 404
+    # directly, same as the no-slash form, instead of redirecting.
+    "/wines/export/",
+    methods=["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    include_in_schema=False)
+async def wines_export(request: Request,
+                        current_user=Depends(get_current_user_optional)):
     """The bait itself. Never reachable by a real visitor (see module
     docstring) -- any request here is, by definition, the thing this
     whole module exists to flag. `include_in_schema=False` (review
@@ -205,6 +217,20 @@ def wines_export(request: Request,
     before acting -- there is no legitimate caller here at all, so
     every single hit must flag immediately, not be rate-limited into
     only flagging some of them.
+
+    `async def`, not a plain sync `def` (review finding, 2026-12-24,
+    same reasoning as apply_rate_limit's own docstring on why IT is
+    `async def`): a sync route handler is dispatched through
+    Starlette's shared, fixed-size threadpool, same as every other sync
+    route in this app (search/prices included) -- since this route is
+    deliberately open to anyone with the URL and NOT behind
+    apply_rate_limit/apply_tarpit, a flood of concurrent hits here
+    could exhaust that shared pool and stall every sync route for
+    everyone else, a self-inflicted DoS through the very endpoint
+    meant to catch bots. Being async keeps it off that pool; the one
+    blocking call inside (the DB write below) is offloaded via
+    `asyncio.to_thread`, same fix apply_tarpit already uses for its own
+    blocking write, so it doesn't block the event loop either.
 
     Registered for several methods, not just GET (review finding,
     2026-12-24): a route registered GET-only 405s (with an `Allow:
@@ -240,8 +266,11 @@ def wines_export(request: Request,
             try:
                 # Same best-effort/try-except convention as routes.py's
                 # own record_search/record_tarpit_hit calls -- logging
-                # must never affect the response.
-                auth_db.with_conn(
+                # must never affect the response. to_thread offloads it,
+                # same fix as apply_tarpit's own blocking write (see the
+                # docstring above for why this route is async at all).
+                await asyncio.to_thread(
+                    auth_db.with_conn,
                     lambda conn: auth_db.record_honeypot_hit(
                         conn, ip, request.url.path),
                     busy_timeout_ms=200)

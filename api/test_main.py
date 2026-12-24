@@ -517,6 +517,19 @@ class TestSearch(unittest.TestCase):
                     method, "/v1/this-path-does-not-exist")
                 self.assertEqual(bait_resp.status_code, unmapped_resp.status_code)
 
+    def test_honeypot_bait_with_trailing_slash_404s_instead_of_redirecting(self):
+        # Review finding (2026-12-24): Starlette's default
+        # redirect_slashes=True would 307-redirect a trailing-slash
+        # request for a route registered without one, while a
+        # genuinely unmapped path never redirects, just 404s either
+        # way -- that redirect would itself single this path out.
+        bait_resp = self.client.get("/v1/wines/export/",
+                                     follow_redirects=False)
+        unmapped_resp = self.client.get("/v1/this-path-does-not-exist/",
+                                         follow_redirects=False)
+        self.assertEqual(bait_resp.status_code, unmapped_resp.status_code)
+        self.assertEqual(bait_resp.status_code, 404)
+
     def test_honeypot_hit_blocks_search_from_the_same_device(self):
         main.app.dependency_overrides[get_current_user_optional] = \
             lambda: None
@@ -551,8 +564,21 @@ class TestSearch(unittest.TestCase):
         # _is_admin early return -- checked BEFORE honeypot.is_blocked
         # in routes.py, so a device that is otherwise blocked still
         # gets through once authenticated as admin.
+        #
+        # Review finding (2026-12-24): this test was vacuous as written
+        # -- TestSearch.setUp's own admin-by-default override was still
+        # in effect for the bait hit below, so wines_export's own admin
+        # exemption meant the device was never actually blocked to
+        # begin with, and the final assertion passed no matter what
+        # routes.py's exemption did. Non-admin for the hit, admin only
+        # for the /v1/search call, with an is_blocked check in between
+        # to prove the device really was flagged first.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
         device = TestClient(main.app, client=("198.51.100.11", 50000))
         device.get("/v1/wines/export")
+        self.assertTrue(honeypot.is_blocked("198.51.100.11"))
+
         main.app.dependency_overrides[get_current_user_optional] = \
             lambda: {"id": 1, "email": "admin@b.com", "role": "admin"}
         resp = device.get("/v1/search", params={"q": "Montrose"})
@@ -824,6 +850,10 @@ class TestForecastWithoutForecastsTable(unittest.TestCase):
     def setUp(self):
         tarpit._reset_for_tests()  # see TestSearch.setUp's own comment  # pylint: disable=protected-access
         ratelimit._reset_for_tests()  # pylint: disable=protected-access
+        honeypot._reset_for_tests()  # same reason, now that apply_tarpit  # pylint: disable=protected-access
+        # also checks honeypot.is_blocked (review finding, 2026-12-24):
+        # this class's anonymous /v1/wines/{id}/prices call goes through
+        # it too.
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)
