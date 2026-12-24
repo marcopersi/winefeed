@@ -190,6 +190,15 @@
         "ip": "IP (mascherato)"
       }
     },
+    "honeypotLog": {
+      "title": "Registro honeypot",
+      "navLabel": "Registro honeypot",
+      "columns": {
+        "hitAt": "Data",
+        "path": "Percorso",
+        "ip": "IP (mascherato)"
+      }
+    },
     "activityBySubnet": {
       "title": "Attività per subnet",
       "navLabel": "Attività per subnet",

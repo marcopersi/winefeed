@@ -214,6 +214,13 @@ CREATE TABLE IF NOT EXISTS tarpit_hits (
     hit_at        TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tarpit_hits_hit_at ON tarpit_hits(hit_at);
+CREATE TABLE IF NOT EXISTS honeypot_hits (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip_masked TEXT,
+    path      TEXT NOT NULL,
+    hit_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_honeypot_hits_hit_at ON honeypot_hits(hit_at);
 """
 
 
@@ -946,6 +953,31 @@ def list_tarpit_hits(conn, limit, offset):
     return rows, total
 
 
+def record_honeypot_hit(conn, ip, path):
+    """Best-effort log row for honeypot.py's wines_export bait route
+    (Backlog Ticket 2 "Honeypots") -- same convention as
+    record_tarpit_hit above: caller wraps this in try/except, logging
+    must never affect the response. Unlike record_tarpit_hit, called
+    on EVERY hit, not only past some threshold -- there is no
+    legitimate threshold here, any hit is already the signal."""
+    conn.execute(
+        "INSERT INTO honeypot_hits (ip_masked, path, hit_at)"
+        " VALUES (?, ?, ?)",
+        (mask_ip(ip), path, _now()))
+
+
+def list_honeypot_hits(conn, limit, offset):
+    """Newest first. Returns (rows, total), same pagination convention
+    as list_tarpit_hits above."""
+    rows = conn.execute(
+        "SELECT id, ip_masked, path, hit_at"
+        " FROM honeypot_hits ORDER BY id DESC LIMIT ? OFFSET ?",
+        (limit, offset)).fetchall()
+    total = conn.execute(
+        "SELECT COUNT(*) AS n FROM honeypot_hits").fetchone()["n"]
+    return rows, total
+
+
 def activity_by_subnet(conn, hours, now=None):
     """Backlog Ticket 4 ("Auswertung"): per-subnet rollup of search_log
     + tarpit_hits over the last `hours`, sorted by tarpit hits first
@@ -1116,12 +1148,15 @@ def prune_old_logs(conn):
     tarpit_hits was added later (Stufe 3.5) and missed this function
     at the time -- found while building Backlog Ticket 4's activity-
     by-subnet rollup (2026-12-23), which reads tarpit_hits and would
-    otherwise scan an ever-growing table forever."""
+    otherwise scan an ever-growing table forever. honeypot_hits
+    (Backlog Ticket 2 "Honeypots", 2026-12-24) was added WITH this
+    function already covering it, learning from that miss."""
     cutoff = _iso(time.time() - LOG_RETENTION_DAYS * 24 * 3600)
     conn.execute("DELETE FROM search_log WHERE searched_at < ?", (cutoff,))
     conn.execute("DELETE FROM session_activity WHERE seen_at < ?", (cutoff,))
     conn.execute("DELETE FROM admin_action_log WHERE occurred_at < ?", (cutoff,))
     conn.execute("DELETE FROM tarpit_hits WHERE hit_at < ?", (cutoff,))
+    conn.execute("DELETE FROM honeypot_hits WHERE hit_at < ?", (cutoff,))
 
 
 # -- Phase 3d "Admin-Dashboard/Import-Trigger" ------------------------------

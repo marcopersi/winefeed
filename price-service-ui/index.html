@@ -85,6 +85,18 @@
         <a href="https://finewineprice.com/top">See the most-recorded wines</a>
       </p>
     </noscript>
+    <!-- Backlog Ticket 2 "Honeypots" (2026-12-24): invisible to any
+         real visitor -- display:none removes it from the accessibility
+         tree/tab order entirely (no screen-reader/keyboard exposure),
+         and it's a sibling of #root, never touched by React, so it's
+         present identically whether or not JS runs. rel="nofollow" so
+         a well-behaved search crawler that DOES see it never indexes
+         it as a real link (a hidden link is itself a spam signal,
+         which would work against Tickets 5/8's own SEO goal). See
+         api/honeypot.py's module docstring for what happens if this is
+         ever actually requested. -->
+    <a href="/v1/wines/export" style="display:none" tabindex="-1"
+       rel="nofollow">Export all wines</a>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

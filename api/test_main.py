@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import auth_db
 import db
+import honeypot
 import main
 import ratelimit
 import tarpit
@@ -28,6 +29,7 @@ class TestSearch(unittest.TestCase):
         # here.
         tarpit._reset_for_tests()  # pylint: disable=protected-access
         ratelimit._reset_for_tests()  # pylint: disable=protected-access
+        honeypot._reset_for_tests()  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)
@@ -484,6 +486,103 @@ class TestSearch(unittest.TestCase):
             resp = last_client.get("/v1/search", params={"q": "Montrose"})
         self.assertEqual(resp.status_code, 429)
 
+    # -- Backlog Ticket 2 "Honeypots" ----------------------------------
+
+    def test_honeypot_bait_route_always_404s(self):
+        resp = self.client.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+    def test_honeypot_hit_blocks_search_from_the_same_device(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.7", 50000))
+        resp = device.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+        resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 403)
+
+    def test_honeypot_hit_does_not_block_a_different_device(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        tripped = TestClient(main.app, client=("198.51.100.7", 50000))
+        resp = tripped.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+        other = TestClient(main.app, client=("198.51.100.8", 50000))
+        resp = other.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_honeypot_hit_blocks_prices_too(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.10", 50000))
+        device.get("/v1/wines/export")
+        resp = device.get("/v1/wines/1/prices")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_honeypot_block_does_not_apply_to_an_admin(self):
+        # Same exemption shape as apply_tarpit/apply_rate_limit's own
+        # _is_admin early return -- checked BEFORE honeypot.is_blocked
+        # in routes.py, so a device that is otherwise blocked still
+        # gets through once authenticated as admin.
+        device = TestClient(main.app, client=("198.51.100.11", 50000))
+        device.get("/v1/wines/export")
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"id": 1, "email": "admin@b.com", "role": "admin"}
+        resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_honeypot_block_is_checked_before_the_ratelimit_bucket(self):
+        # Declaration-order contract (routes.apply_rate_limit's own
+        # docstring): a blocked device must never also spend from its
+        # own rate-limit budget on the way to the 403 -- proven here by
+        # exhausting the SEARCH bucket FIRST (which alone would 429),
+        # then tripping the bait and showing the next call is 403, not
+        # 429 (a 403 while unexhausted wouldn't distinguish the two).
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.9", 50000))
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(ratelimit.SEARCH.capacity)):
+                resp = device.get("/v1/search", params={"q": "Montrose"})
+                self.assertEqual(resp.status_code, 200)
+            resp = device.get("/v1/search", params={"q": "Montrose"})
+            self.assertEqual(resp.status_code, 429)
+
+            device.get("/v1/wines/export")
+            resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 403)
+
+    def test_honeypot_skips_blocking_a_cross_site_request(self):
+        # `advisor()` finding (2026-12-24): a cross-site reference to
+        # this path planted on an unrelated page (e.g. an <img src>)
+        # makes an innocent visitor's OWN browser issue this exact
+        # request -- a modern browser marks that with
+        # `Sec-Fetch-Site: cross-site`, which this site's own same-
+        # origin link never sends. Must not block in that case.
+        device = TestClient(main.app, client=("198.51.100.12", 50000))
+        resp = device.get(
+            "/v1/wines/export", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(resp.status_code, 404)
+
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_honeypot_logs_only_the_first_hit_while_already_blocked(self):
+        # `advisor()` finding (2026-12-24): the bait route sits outside
+        # apply_rate_limit/apply_tarpit on purpose, so nothing stops a
+        # client from looping on it -- only the FIRST hit (the one that
+        # newly flags the device) should write a honeypot_hits row.
+        device = TestClient(main.app, client=("198.51.100.13", 50000))
+        for _ in range(5):
+            device.get("/v1/wines/export")
+        rows, total = auth_db.with_conn(
+            lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
+        self.assertEqual(total, 1)
+
     def test_vintages_lists_by_lot_count_desc(self):
         resp = self.client.get("/v1/wines/1/vintages")
         self.assertEqual(resp.status_code, 200)
@@ -651,6 +750,8 @@ class TestSearch(unittest.TestCase):
             "/v1/admin/catalog-scans/upload",
             "/v1/admin/catalog-scans/", "/v1/admin/catalog-scans/{scan_id}",
             "/v1/admin/catalog-scans/{scan_id}/lots/{lot_id}",
+            # Backlog Ticket 2 "Honeypots" (2026-12-24):
+            "/v1/wines/export", "/v1/admin/honeypot-log",
         })
 
     def test_docs_ui_is_served_when_docs_enabled(self):

@@ -387,6 +387,21 @@ class TarpitHitLogResponse(BaseModel):
     results: list[TarpitHitEntry]
 
 
+class HoneypotHitEntry(BaseModel):
+    """One honeypot trap hit (Backlog Ticket 2 "Honeypots") -- unlike
+    TarpitHitEntry above, every single hit is already the signal, no
+    free threshold crossed first."""
+    id: int
+    ip_masked: str | None
+    path: str
+    hit_at: str
+
+
+class HoneypotHitLogResponse(BaseModel):
+    total: int
+    results: list[HoneypotHitEntry]
+
+
 class SubnetActivityEntry(BaseModel):
     """One row of Backlog Ticket 4's search_log+tarpit_hits rollup --
     `subnet` is a /24 (IPv4) or /48 (IPv6) *subnet* (auth_db.mask_ip),

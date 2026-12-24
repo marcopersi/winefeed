@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 import auth_db
 import db
+import honeypot
 import ratelimit
 import tarpit
 from auth import client_ip, get_current_user_optional
@@ -67,13 +68,21 @@ def apply_rate_limit(group: ratelimit.RateLimitGroup):
     allowance -- see ratelimit.py's module docstring for why that's
     intentional, not an inversion of "soft before hard"); it only stays
     out of a caller's way below that, at tarpit's own sustained free
-    rate."""
+    rate.
+
+    Also checks honeypot.is_blocked (Backlog Ticket 2 "Honeypots",
+    2026-12-24) BEFORE the ratelimit.allow bucket check, for the same
+    reason it's declared before apply_tarpit: a device that tripped
+    the bait gets a flat 403 immediately, never even spending from its
+    own rate-limit budget on the way there."""
     async def _dependency(request: Request,
                            current_user=Depends(get_current_user_optional)
                            ) -> None:
         if _is_admin(current_user):
             return
         ip = client_ip(request)
+        if honeypot.is_blocked(ip):
+            raise HTTPException(403, "forbidden")
         user_id = current_user.get("id") if current_user else None
         if not ratelimit.allow(group, ip, user_id):
             retry_after = max(1, round(1.0 / group.refill_per_second))

@@ -279,6 +279,35 @@ class TestAdminLogs(unittest.TestCase):
         resp2 = admin_client.get("/v1/admin/tarpit-log", params={"limit": 2, "offset": 2})
         self.assertEqual([r["delay_seconds"] for r in resp2.json()["results"]], [0.5])
 
+    # -- GET /v1/admin/honeypot-log (Backlog Ticket 2 "Honeypots") ----------
+
+    def test_honeypot_log_endpoint_requires_admin(self):
+        resp = self.client.get("/v1/admin/honeypot-log")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_honeypot_log_endpoint_rejects_a_logged_in_non_admin(self):
+        plain_client = self._plain_client()
+        resp = plain_client.get("/v1/admin/honeypot-log")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_honeypot_log_endpoint_paginates_newest_first(self):
+        for path in ("/v1/wines/export", "/v1/wines/export", "/v1/wines/export"):
+            auth_db.with_conn(
+                lambda conn, p=path: auth_db.record_honeypot_hit(
+                    conn, "203.0.113.42", p))
+
+        admin_client = self._admin_client()
+        resp = admin_client.get("/v1/admin/honeypot-log", params={"limit": 2, "offset": 0})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["total"], 3)
+        self.assertEqual(len(body["results"]), 2)
+        self.assertEqual(body["results"][0]["path"], "/v1/wines/export")
+        self.assertEqual(body["results"][0]["ip_masked"], "203.0.113.0")
+
+        resp2 = admin_client.get("/v1/admin/honeypot-log", params={"limit": 2, "offset": 2})
+        self.assertEqual(len(resp2.json()["results"]), 1)
+
     # -- auth_db.activity_by_subnet (Backlog Ticket 4) ----------------------
 
     def test_activity_by_subnet_excludes_a_row_just_outside_the_window(self):
@@ -761,6 +790,15 @@ class TestAdminLogs(unittest.TestCase):
             conn.execute(
                 "INSERT INTO tarpit_hits (ip_masked, endpoint, delay_seconds, hit_at)"
                 " VALUES ('203.0.113.0', '/v1/search', 1.0, ?)", (fresh,))
+            # honeypot_hits (Backlog Ticket 2, 2026-12-24): added to
+            # prune_old_logs from the start, learning from tarpit_hits
+            # above having been missed at first.
+            conn.execute(
+                "INSERT INTO honeypot_hits (ip_masked, path, hit_at)"
+                " VALUES ('203.0.113.0', '/v1/wines/export', ?)", (old,))
+            conn.execute(
+                "INSERT INTO honeypot_hits (ip_masked, path, hit_at)"
+                " VALUES ('203.0.113.0', '/v1/wines/export', ?)", (fresh,))
         auth_db.with_conn(seed)
 
         auth_db.with_conn(auth_db.prune_old_logs)
@@ -779,6 +817,11 @@ class TestAdminLogs(unittest.TestCase):
             r["hit_at"] for r in conn.execute(
                 "SELECT hit_at FROM tarpit_hits").fetchall()])
         self.assertEqual(remaining_tarpit_hits, [fresh])
+
+        remaining_honeypot_hits = auth_db.with_conn(lambda conn: [
+            r["hit_at"] for r in conn.execute(
+                "SELECT hit_at FROM honeypot_hits").fetchall()])
+        self.assertEqual(remaining_honeypot_hits, [fresh])
 
     def test_prune_runs_once_at_api_startup_without_breaking_it(self):
         # main.py's lifespan handler calls auth_db.with_conn(auth_db.

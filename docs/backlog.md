@@ -180,13 +180,29 @@ gegen die reale FastAPI-Dependency-Kette schickt, nicht nur gegen
   (unsere Zone läuft auf Free, s. Ticket 1's "Super Bot Fight Mode
   nicht verfügbar"). Nur sinnvoll, falls je auf einen höheren Plan
   aufgerüstet wird — bis dahin kein Weg, das umzusetzen.
-- **Honeypot-Links**: für Menschen unsichtbare Links/Endpunkte (CSS
-  `display:none`, `robots.txt`-disallowed Pfade) einstreuen; jeder
-  Treffer ist per Definition ein Bot, sofortiges Flag/Sperren. Niedriger
-  Nutzen gegen den eigentlichen Angreifer hier (der nie eine HTML-Seite
-  parst, sondern `/v1/*` direkt anspricht) — trifft nur Bots, die
-  wahllos crawlen UND `robots.txt` ignorieren; die Canary-Weine (Stufe
-  5.1) sind das Äquivalent, das tatsächlich API-Scraper erreicht.
+- **Honeypot-Links ✅ (2026-12-24, api/honeypot.py)**: für Menschen
+  unsichtbare Links/Endpunkte (CSS `display:none`, `robots.txt`-
+  disallowed Pfade) einstreuen; jeder Treffer ist per Definition ein
+  Bot, sofortiges Flag/Sperren. Niedriger Nutzen gegen den eigentlichen
+  Angreifer hier (der nie eine HTML-Seite parst, sondern `/v1/*` direkt
+  anspricht) — trifft nur Bots, die wahllos crawlen UND `robots.txt`
+  ignorieren; die Canary-Weine (Stufe 5.1) sind das Äquivalent, das
+  tatsächlich API-Scraper erreicht. Köder: `GET /v1/wines/export`,
+  verlinkt nur über einen für echte Besucher unerreichbaren
+  (`display:none`+`tabindex="-1"`, `rel="nofollow"`) Link in
+  `index.html`. Ein Treffer sperrt das Gerät (`net_identity.device_key`)
+  für **4 Stunden**, NICHT permanent — bewusste Entscheidung, um die
+  2026-12-22-Begründung für die Teergrube (NAT-/False-Positive-Risiko
+  bei einem dauerhaften Hard-Block) nicht zu unterlaufen; "sofortiges
+  Flag" bleibt erfüllt (kein Schwellenwert, schon der erste Treffer
+  blockt), nur das "Sperren" ist zeitlich begrenzt. Skippt den Block
+  komplett bei `Sec-Fetch-Site: cross-site` (ein auf einer fremden Seite
+  eingebetteter `<img src=".../v1/wines/export">` würde sonst
+  unschuldige Besucher:innen über deren eigenen Browser aussperren —
+  beim Review vor dem Merge gefunden). Admin-Log: `GET /v1/admin/
+  honeypot-log`. Bewusst NICHT in diesem Slice: ASN-Filter und
+  Turnstile (siehe unten) — beide brauchen eine Cloudflare-Dashboard-
+  Aktion, die diese Session nicht automatisieren kann.
 - **ASN-/Rechenzentrums-IP-Filterung, präzisiert (2026-12-23)**: als
   Rate-Limit-ZÄHLKRITERIUM ist das laut Cloudflare-Doku Enterprise-only
   ("Advanced Rate Limiting") — auf unserem Free-Plan aber trotzdem
