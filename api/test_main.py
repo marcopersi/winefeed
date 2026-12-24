@@ -492,6 +492,18 @@ class TestSearch(unittest.TestCase):
         resp = self.client.get("/v1/wines/export")
         self.assertEqual(resp.status_code, 404)
 
+    def test_honeypot_bait_404_matches_a_genuinely_unmapped_paths_404(self):
+        # Review finding (2026-12-24): HTTPException(404, "not found")
+        # would render as a JSON body distinguishable from Starlette's
+        # own default 404 for an unmapped path -- a bot diffing the two
+        # would get a reliable signature for exactly this trap.
+        bait_resp = self.client.get("/v1/wines/export")
+        unmapped_resp = self.client.get("/v1/this-path-does-not-exist")
+        self.assertEqual(bait_resp.status_code, unmapped_resp.status_code)
+        self.assertEqual(bait_resp.headers["content-type"],
+                          unmapped_resp.headers["content-type"])
+        self.assertEqual(bait_resp.text, unmapped_resp.text)
+
     def test_honeypot_hit_blocks_search_from_the_same_device(self):
         main.app.dependency_overrides[get_current_user_optional] = \
             lambda: None
@@ -553,37 +565,6 @@ class TestSearch(unittest.TestCase):
             device.get("/v1/wines/export")
             resp = device.get("/v1/search", params={"q": "Montrose"})
         self.assertEqual(resp.status_code, 403)
-
-    def test_honeypot_skips_blocking_a_cross_site_request(self):
-        # `advisor()` finding (2026-12-24): a cross-site reference to
-        # this path planted on an unrelated page (e.g. an <img src>)
-        # makes an innocent visitor's OWN browser issue this exact
-        # request -- a modern browser marks that with
-        # `Sec-Fetch-Site: cross-site`, which this site's own same-
-        # origin link never sends. Must not block in that case.
-        device = TestClient(main.app, client=("198.51.100.12", 50000))
-        resp = device.get(
-            "/v1/wines/export", headers={"Sec-Fetch-Site": "cross-site"})
-        self.assertEqual(resp.status_code, 404)
-
-        main.app.dependency_overrides[get_current_user_optional] = \
-            lambda: None
-        resp = device.get("/v1/search", params={"q": "Montrose"})
-        self.assertEqual(resp.status_code, 200)
-
-    def test_honeypot_still_logs_a_cross_site_hit_even_though_unblocked(self):
-        # Review finding (2026-12-24): the Sec-Fetch-Site header is
-        # entirely client-supplied -- if a cross-site-claimed hit were
-        # silently dropped instead of just unenforced, a bot that
-        # learned of this exact check could send the header on every
-        # request and vanish from honeypot_hits entirely, not just
-        # dodge the block.
-        device = TestClient(main.app, client=("198.51.100.14", 50000))
-        device.get("/v1/wines/export", headers={"Sec-Fetch-Site": "cross-site"})
-        rows, total = auth_db.with_conn(
-            lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
-        self.assertEqual(total, 1)
-        self.assertEqual(rows[0]["path"], "/v1/wines/export")
 
     def test_honeypot_bait_route_is_excluded_from_the_openapi_schema(self):
         # Review finding (2026-12-24): include_in_schema=False -- see

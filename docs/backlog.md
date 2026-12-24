@@ -195,14 +195,27 @@ gegen die reale FastAPI-Dependency-Kette schickt, nicht nur gegen
   2026-12-22-Begründung für die Teergrube (NAT-/False-Positive-Risiko
   bei einem dauerhaften Hard-Block) nicht zu unterlaufen; "sofortiges
   Flag" bleibt erfüllt (kein Schwellenwert, schon der erste Treffer
-  blockt), nur das "Sperren" ist zeitlich begrenzt. Skippt den Block
-  komplett bei `Sec-Fetch-Site: cross-site` (ein auf einer fremden Seite
-  eingebetteter `<img src=".../v1/wines/export">` würde sonst
-  unschuldige Besucher:innen über deren eigenen Browser aussperren —
-  beim Review vor dem Merge gefunden). Admin-Log: `GET /v1/admin/
-  honeypot-log`. Bewusst NICHT in diesem Slice: ASN-Filter und
-  Turnstile (siehe unten) — beide brauchen eine Cloudflare-Dashboard-
-  Aktion, die diese Session nicht automatisieren kann.
+  blockt), nur das "Sperren" ist zeitlich begrenzt. Geprüft und bewusst
+  verworfen: ein Skip des Blocks bei `Sec-Fetch-Site: cross-site` (sollte
+  einen eingebetteten `<img src=".../v1/wines/export">` auf einer
+  fremden Seite abfangen, der sonst unschuldige Besucher:innen über
+  deren eigenen Browser aussperren würde) — der Header ist aber rein
+  Client-seitig, ein Bot könnte ihn einfach immer mitschicken und so
+  die Durchsetzung komplett umgehen, UND viele legitime Clients (ältere
+  Browser, die meisten Nicht-Browser-HTTP-Clients) senden ihn gar nicht
+  erst — hätte also in beide Richtungen versagt (beim Review gefunden).
+  Das schmale Cross-Site-Embed-Risiko bleibt dadurch eine bewusste,
+  dokumentierte Lücke, begrenzt durch die 4h-Fenster-Entscheidung oben.
+  Durchgesetzt NUR dort, wo `apply_rate_limit`/`apply_tarpit` bereits
+  greifen (aktuell `/search` + `/prices`) — NICHT auf jedem `/v1/*`-
+  Endpunkt (z. B. `/stats`, `/wines/top`, `/analytics/*`, `/wines/{id}/
+  vintages|forecast` haben heute keines von beidem, Honeypot hin oder
+  her); Erweiterung wäre echtes Rate-Limiting für bisher ungedeckte
+  Routen, unabhängig von diesem Feature, bewusst nicht Teil dieses
+  Slices. Admin-Log: `GET /v1/admin/honeypot-log`. Bewusst NICHT in
+  diesem Slice: ASN-Filter und Turnstile (siehe unten) — beide brauchen
+  eine Cloudflare-Dashboard-Aktion, die diese Session nicht
+  automatisieren kann.
 - **ASN-/Rechenzentrums-IP-Filterung, präzisiert (2026-12-23)**: als
   Rate-Limit-ZÄHLKRITERIUM ist das laut Cloudflare-Doku Enterprise-only
   ("Advanced Rate Limiting") — auf unserem Free-Plan aber trotzdem

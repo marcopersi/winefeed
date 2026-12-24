@@ -47,14 +47,6 @@ class TestHoneypot(unittest.TestCase):
         self.assertFalse(honeypot.is_blocked(
             "1.2.3.4", now=just_after_the_FIRST_hits_expiry))
 
-    def test_should_log_reports_whether_this_is_the_first_hit_in_the_window(self):
-        # Used by wines_export for a Sec-Fetch-Site: cross-site hit,
-        # which is logged but never enforced -- see that function's
-        # own docstring. Independent of record_hit/is_blocked.
-        self.assertTrue(honeypot._should_log("1.2.3.4", now=0.0))  # pylint: disable=protected-access
-        self.assertFalse(honeypot._should_log("1.2.3.4", now=1.0))  # pylint: disable=protected-access
-        self.assertFalse(honeypot.is_blocked("1.2.3.4", now=1.0))
-
     def test_block_expires_after_the_block_duration(self):
         honeypot.record_hit("1.2.3.4", now=0.0)
         just_before = honeypot._BLOCK_DURATION_SECONDS - 1.0  # pylint: disable=protected-access

@@ -74,7 +74,14 @@ def apply_rate_limit(group: ratelimit.RateLimitGroup):
     2026-12-24) BEFORE the ratelimit.allow bucket check, for the same
     reason it's declared before apply_tarpit: a device that tripped
     the bait gets a flat 403 immediately, never even spending from its
-    own rate-limit budget on the way there."""
+    own rate-limit budget on the way there. This is also, today, the
+    ONLY place the honeypot block is actually enforced (together with
+    apply_tarpit below) -- a flagged device can still reach any route
+    that declares neither dependency (e.g. /stats, /wines/top,
+    /analytics/*, /wines/{id}/vintages, /wines/{id}/forecast all have
+    neither today). See honeypot.py's own module docstring for why
+    that's a deliberate, bounded scope decision for this slice, not an
+    oversight."""
     async def _dependency(request: Request,
                            current_user=Depends(get_current_user_optional)
                            ) -> None:
