@@ -1,7 +1,9 @@
 """Honeypot trap (Backlog Ticket 2 "Scraping/Bots so mühsam wie möglich
 machen" — Honeypot-Links sub-item, docs/backlog.md).
 
-A single bait route, ``GET /v1/wines/export``, is linked from the
+A single bait path, ``/v1/wines/export`` (registered for several HTTP
+methods, all treated identically -- see wines_export's own docstring),
+is linked from the
 frontend only via a link no real visitor can see or reach
 (``index.html``, ``display:none`` + ``tabindex="-1"``, outside React's
 own root so it's never affected by client-side routing). A legitimate

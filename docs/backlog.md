@@ -187,10 +187,20 @@ gegen die reale FastAPI-Dependency-Kette schickt, nicht nur gegen
   Angreifer hier (der nie eine HTML-Seite parst, sondern `/v1/*` direkt
   anspricht) — trifft nur Bots, die wahllos crawlen UND `robots.txt`
   ignorieren; die Canary-Weine (Stufe 5.1) sind das Äquivalent, das
-  tatsächlich API-Scraper erreicht. Köder: `GET /v1/wines/export`,
+  tatsächlich API-Scraper erreicht. Köder: `/v1/wines/export`,
   verlinkt nur über einen für echte Besucher unerreichbaren
   (`display:none`+`tabindex="-1"`, `rel="nofollow"`) Link in
-  `index.html`. Ein Treffer sperrt das Gerät (`net_identity.device_key`)
+  `index.html`. Registriert für mehrere HTTP-Methoden UND die
+  Trailing-Slash-Variante (beide 404en identisch zu einem echten
+  unbekannten Pfad, review-gefunden: GET-only hätte für jede andere
+  Methode 405 geantwortet, ohne Slash-Registrierung hätte Starlettes
+  Default-Redirect die Slash-Form auf die No-Slash-Form umgeleitet —
+  beides ein Unterscheidungsmerkmal für einen Bot, der mehr als
+  nackte GETs probiert); Admin ist von Flag/Log ausgenommen (gleiche
+  `_is_admin`-Ausnahme wie `apply_rate_limit`/`apply_tarpit`, sonst
+  würde der Betreiber sich selbst einen "Bot bestätigt"-Log-Eintrag
+  schreiben, bloss weil er den unsichtbaren Link aus Neugier/beim
+  Testen selbst öffnet). Ein Treffer sperrt das Gerät (`net_identity.device_key`)
   für **4 Stunden**, NICHT permanent — bewusste Entscheidung, um die
   2026-12-22-Begründung für die Teergrube (NAT-/False-Positive-Risiko
   bei einem dauerhaften Hard-Block) nicht zu unterlaufen; "sofortiges
