@@ -113,10 +113,21 @@ async def apply_tarpit(request: Request,
     `async def` dependency's `await asyncio.sleep` suspends only the
     one coroutine handling this request, on the event loop -- it holds
     no worker thread at all, so concurrent callers (this one's own
-    parallel requests included) are unaffected."""
+    parallel requests included) are unaffected.
+
+    Also checks honeypot.is_blocked (review finding, 2026-12-24): every
+    route that uses this dependency today also declares apply_rate_limit
+    first (see that function's own docstring), so this was already
+    covered in practice -- but that coverage depended on declaration
+    order at each call site, not on anything this function itself
+    guarantees. Checking it here too means a future route that adds
+    apply_tarpit without apply_rate_limit still gets the documented
+    "flat 403 immediately" behavior instead of silently skipping it."""
     if _is_admin(current_user):
         return
     ip = client_ip(request)
+    if honeypot.is_blocked(ip):
+        raise HTTPException(403, "forbidden")
     delay = tarpit.delay_for(ip)
     if delay:
         await asyncio.sleep(delay)

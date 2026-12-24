@@ -571,6 +571,28 @@ class TestSearch(unittest.TestCase):
         resp = device.get("/v1/search", params={"q": "Montrose"})
         self.assertEqual(resp.status_code, 200)
 
+    def test_honeypot_still_logs_a_cross_site_hit_even_though_unblocked(self):
+        # Review finding (2026-12-24): the Sec-Fetch-Site header is
+        # entirely client-supplied -- if a cross-site-claimed hit were
+        # silently dropped instead of just unenforced, a bot that
+        # learned of this exact check could send the header on every
+        # request and vanish from honeypot_hits entirely, not just
+        # dodge the block.
+        device = TestClient(main.app, client=("198.51.100.14", 50000))
+        device.get("/v1/wines/export", headers={"Sec-Fetch-Site": "cross-site"})
+        rows, total = auth_db.with_conn(
+            lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
+        self.assertEqual(total, 1)
+        self.assertEqual(rows[0]["path"], "/v1/wines/export")
+
+    def test_honeypot_bait_route_is_excluded_from_the_openapi_schema(self):
+        # Review finding (2026-12-24): include_in_schema=False -- see
+        # honeypot.wines_export's own docstring for why.
+        with self._with_docs_enabled() as client:
+            resp = client.get("/v1/openapi.json")
+            paths = set(resp.json()["paths"].keys())
+        self.assertNotIn("/v1/wines/export", paths)
+
     def test_honeypot_logs_only_the_first_hit_while_already_blocked(self):
         # `advisor()` finding (2026-12-24): the bait route sits outside
         # apply_rate_limit/apply_tarpit on purpose, so nothing stops a
@@ -750,8 +772,13 @@ class TestSearch(unittest.TestCase):
             "/v1/admin/catalog-scans/upload",
             "/v1/admin/catalog-scans/", "/v1/admin/catalog-scans/{scan_id}",
             "/v1/admin/catalog-scans/{scan_id}/lots/{lot_id}",
-            # Backlog Ticket 2 "Honeypots" (2026-12-24):
-            "/v1/wines/export", "/v1/admin/honeypot-log",
+            # Backlog Ticket 2 "Honeypots" (2026-12-24): /v1/wines/export
+            # itself is deliberately include_in_schema=False (review
+            # finding -- listing the bait path and its own docstring in
+            # the OpenAPI schema would hand a bot the trap's existence
+            # and its exact bypass condition), so only its admin-log
+            # counterpart appears here.
+            "/v1/admin/honeypot-log",
         })
 
     def test_docs_ui_is_served_when_docs_enabled(self):
