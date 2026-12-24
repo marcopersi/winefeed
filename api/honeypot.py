@@ -79,13 +79,19 @@ import threading
 import time
 from collections import OrderedDict
 
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Depends, Request, HTTPException
 
 import auth_db
 import net_identity
 from auth import client_ip as _request_client_ip
+from auth import get_current_user_optional
 
 router = APIRouter(prefix="/v1")
+
+# Duplicated from routes.py's own _is_admin (not imported: routes.py
+# already imports this module, so importing back would be circular).
+def _is_admin(current_user) -> bool:
+    return bool(current_user and current_user["role"] == "admin")
 
 _BLOCK_DURATION_SECONDS = 4 * 3600  # 4 hours -- see module docstring
 _SWEEP_INTERVAL_SECONDS = 300.0
@@ -180,8 +186,12 @@ def _sweep_stale_locked(now: float) -> None:
         del _blocked_until[device]
 
 
-@router.get("/wines/export", include_in_schema=False)
-def wines_export(request: Request):
+@router.api_route(
+    "/wines/export",
+    methods=["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    include_in_schema=False)
+def wines_export(request: Request,
+                  current_user=Depends(get_current_user_optional)):
     """The bait itself. Never reachable by a real visitor (see module
     docstring) -- any request here is, by definition, the thing this
     whole module exists to flag. `include_in_schema=False` (review
@@ -196,6 +206,24 @@ def wines_export(request: Request):
     every single hit must flag immediately, not be rate-limited into
     only flagging some of them.
 
+    Registered for several methods, not just GET (review finding,
+    2026-12-24): a route registered GET-only 405s (with an `Allow:
+    GET` header) for any other method, while a genuinely unmapped path
+    404s regardless of method -- that 405 would itself be a signature
+    distinguishing this path from a real unmapped one, for a bot that
+    probes with more than GET. Every method here hits the same code
+    below and gets the same 404.
+
+    Admin is exempt from being flagged/logged (review finding,
+    2026-12-24, mirrors apply_rate_limit/apply_tarpit's own _is_admin
+    exemption in routes.py): without this, the site owner opening this
+    exact invisible link themselves -- curiosity, view-source, a manual
+    check while logged in -- would write a false "confirmed bot" row
+    into honeypot_hits for their own address, even though the block
+    this writes is never enforced against an admin anyway (same
+    exemption, routes.py). Still 404s either way -- only the
+    flag/log is skipped, never the camouflage.
+
     The 404's detail text is `"Not Found"` (capitalized), not e.g. "not
     found" or no detail at all (review finding, 2026-12-24): this app's
     FastAPI instance renders EVERY HTTPException -- including the one
@@ -206,18 +234,19 @@ def wines_export(request: Request):
     detail text, or a bodyless Response instead, would make this
     path's 404 trivially distinguishable from a real unmapped path's,
     handing a bot a reliable signature for exactly this trap."""
-    ip = _request_client_ip(request)
-    if record_hit(ip):
-        try:
-            # Same best-effort/try-except convention as routes.py's own
-            # record_search/record_tarpit_hit calls -- logging must
-            # never affect the response.
-            auth_db.with_conn(
-                lambda conn: auth_db.record_honeypot_hit(
-                    conn, ip, request.url.path),
-                busy_timeout_ms=200)
-        except Exception:  # pylint: disable=broad-except
-            pass
+    if not _is_admin(current_user):
+        ip = _request_client_ip(request)
+        if record_hit(ip):
+            try:
+                # Same best-effort/try-except convention as routes.py's
+                # own record_search/record_tarpit_hit calls -- logging
+                # must never affect the response.
+                auth_db.with_conn(
+                    lambda conn: auth_db.record_honeypot_hit(
+                        conn, ip, request.url.path),
+                    busy_timeout_ms=200)
+            except Exception:  # pylint: disable=broad-except
+                pass
     raise HTTPException(404, "Not Found")
 
 

@@ -504,6 +504,19 @@ class TestSearch(unittest.TestCase):
                           unmapped_resp.headers["content-type"])
         self.assertEqual(bait_resp.text, unmapped_resp.text)
 
+    def test_honeypot_bait_matches_the_unmapped_404_for_every_method(self):
+        # Review finding (2026-12-24): a route registered GET-only
+        # 405s (with an Allow header) for any other method, which a
+        # genuinely unmapped path never does (it 404s regardless of
+        # method) -- a bot probing with more than GET would otherwise
+        # get a reliable signature for this exact path.
+        for method in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"):
+            with self.subTest(method=method):
+                bait_resp = self.client.request(method, "/v1/wines/export")
+                unmapped_resp = self.client.request(
+                    method, "/v1/this-path-does-not-exist")
+                self.assertEqual(bait_resp.status_code, unmapped_resp.status_code)
+
     def test_honeypot_hit_blocks_search_from_the_same_device(self):
         main.app.dependency_overrides[get_current_user_optional] = \
             lambda: None
@@ -545,6 +558,23 @@ class TestSearch(unittest.TestCase):
         resp = device.get("/v1/search", params={"q": "Montrose"})
         self.assertEqual(resp.status_code, 200)
 
+    def test_honeypot_does_not_log_or_flag_an_admin_hitting_the_bait(self):
+        # Review finding (2026-12-24): without this exemption, the site
+        # owner opening the invisible link themselves (curiosity,
+        # view-source, a manual check while logged in) would write a
+        # false "confirmed bot" row for their own address -- mirrors
+        # apply_rate_limit/apply_tarpit's own _is_admin exemption.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"id": 1, "email": "admin@b.com", "role": "admin"}
+        device = TestClient(main.app, client=("198.51.100.15", 50000))
+        resp = device.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+        rows, total = auth_db.with_conn(
+            lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
+        self.assertEqual(total, 0)
+        self.assertFalse(honeypot.is_blocked("198.51.100.15"))
+
     def test_honeypot_block_is_checked_before_the_ratelimit_bucket(self):
         # Declaration-order contract (routes.apply_rate_limit's own
         # docstring): a blocked device must never also spend from its
@@ -579,6 +609,12 @@ class TestSearch(unittest.TestCase):
         # apply_rate_limit/apply_tarpit on purpose, so nothing stops a
         # client from looping on it -- only the FIRST hit (the one that
         # newly flags the device) should write a honeypot_hits row.
+        # setUp's own admin-by-default override must be cleared first --
+        # an admin hit is never logged at all (see the dedicated
+        # admin-exemption test above), which isn't what this test means
+        # to exercise.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
         device = TestClient(main.app, client=("198.51.100.13", 50000))
         for _ in range(5):
             device.get("/v1/wines/export")

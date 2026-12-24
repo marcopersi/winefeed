@@ -81,7 +81,16 @@ def apply_rate_limit(group: ratelimit.RateLimitGroup):
     /analytics/*, /wines/{id}/vintages, /wines/{id}/forecast all have
     neither today). See honeypot.py's own module docstring for why
     that's a deliberate, bounded scope decision for this slice, not an
-    oversight."""
+    oversight.
+
+    apply_tarpit below ALSO checks honeypot.is_blocked independently
+    (review finding, 2026-12-24): relying on THIS dependency's own
+    check alone, by declaration order, would make apply_tarpit's
+    enforcement depend on an ordering fact apply_tarpit itself doesn't
+    guarantee. Both run on every /search and /prices request, so a
+    non-admin, non-blocked request pays this lookup twice -- accepted
+    deliberately (a dict lookup under a lock, not worth caching across
+    dependencies for this), not an oversight."""
     async def _dependency(request: Request,
                            current_user=Depends(get_current_user_optional)
                            ) -> None:
