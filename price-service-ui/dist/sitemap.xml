@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Backlog Ticket 5 "SEO/LLM-Optimierung": deliberately ONE url, not one
+  per app route. index.html's <link rel="canonical"> is hardcoded to
+  "/" on EVERY route (deploy/Caddyfile's `try_files {path} /index.html`
+  serves the identical index.html for /search, /top, etc.; there is
+  no per-route HTML today), so listing /search or /top here would tell
+  a crawler "index this page" while the page itself declares "treat me
+  as a duplicate of /". /top's own content also depends on a client
+  side fetch of /v1/wines/top, which robots.txt disallows for every
+  crawler; a crawler that honors robots.txt during its own rendering
+  fetches, not just the initial HTML fetch, may never see that data
+  anyway. Per-wine pages need real server-rendered/prerendered URLs,
+  which is a separate, larger piece of work; see docs/backlog.md's
+  Ticket 5 entry for what stays open.
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://finewineprice.com/</loc>
+  </url>
+</urlset>

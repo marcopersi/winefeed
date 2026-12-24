@@ -1,4 +1,5 @@
 import {
+  Bug,
   ChevronDown,
   FileSearch,
   LayoutDashboard,
@@ -108,6 +109,17 @@ export default function AuthHeaderStatus() {
                 >
                   <Timer size={15} aria-hidden="true" />
                   {t("admin.tarpitLog.navLabel")}
+                </Link>
+              </li>
+              <li role="presentation">
+                <Link
+                  to="/admin/honeypot-log"
+                  role="menuitem"
+                  className="app-admin-dropdown-link"
+                  onClick={closeAdminMenu}
+                >
+                  <Bug size={15} aria-hidden="true" />
+                  {t("admin.honeypotLog.navLabel")}
                 </Link>
               </li>
               <li role="presentation">

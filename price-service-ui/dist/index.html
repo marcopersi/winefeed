@@ -8,15 +8,87 @@
       name="description"
       content="FineWinePrice -- historical fine wine auction prices, searchable and data-driven."
     />
+    <link rel="canonical" href="https://finewineprice.com/" />
+    <!-- Backlog-Ticket 5 "SEO/LLM-Optimierung": a bare OG set so a
+         share/citation (including an AI answer engine quoting this
+         page, which ai_search/ai_user stay open for, see robots.txt's
+         own comment) gets a real title/description instead of
+         nothing. Per-wine structured data (Product/Offer entities)
+         and a per-wine sitemap stay tracked separately -- they need
+         real per-wine URLs, which don't exist yet (see sitemap.xml's
+         own comment). -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://finewineprice.com/" />
+    <meta property="og:title" content="FineWinePrice" />
+    <meta
+      property="og:description"
+      content="FineWinePrice -- historical fine wine auction prices, searchable and data-driven."
+    />
+    <meta name="twitter:card" content="summary" />
+    <!-- Backlog-Ticket 5: Organization + WebSite only, no SearchAction.
+         A SearchAction needs a real url-template, but /search still
+         doesn't read a ?q= query param -- a reader following
+         "/search?q={term}" from a SearchAction would land on an empty
+         search box, not a result, so that part is left out rather than
+         shipped broken. Revisit once/if /search gains URL-driven
+         queries. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://finewineprice.com/#organization",
+            "name": "FineWinePrice",
+            "url": "https://finewineprice.com/",
+            "logo": "https://finewineprice.com/logo512.png"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://finewineprice.com/#website",
+            "name": "FineWinePrice",
+            "url": "https://finewineprice.com/",
+            "description": "Historical fine wine auction prices: searchable, data-driven price history and forecasts for individual wines and vintages.",
+            "publisher": { "@id": "https://finewineprice.com/#organization" }
+          }
+        ]
+      }
+    </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="alternate icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.json" />
     <title>FineWinePrice</title>
-    <script type="module" crossorigin src="/assets/index-CgRGyC0n.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BeX-MfDq.css">
+    <script type="module" crossorigin src="/assets/index-Wh_nJa0E.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-D59J9hO-.css">
   </head>
   <body>
-    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <!-- Backlog-Ticket 5: real descriptive content, not just the JS
+         warning -- this is the ONLY content a non-JS-executing fetcher
+         (a traditional crawler, a plain-text "read this page" tool)
+         ever sees; a crawler that DOES execute JS renders Hero.jsx's
+         own (translated) "About" section instead and never shows
+         this block to anyone, so the two don't need to match word for
+         word. English-only, same convention as the OG tags above. -->
+    <noscript>
+      <h1>FineWinePrice</h1>
+      <p>
+        FineWinePrice is a historical fine wine auction price search: look up
+        what a specific wine and vintage has actually sold for at auction over
+        time, across many auction houses worldwide, plus a simple statistical
+        price forecast -- rather than relying on list prices or marketing
+        claims.
+      </p>
+      <p>
+        You need to enable JavaScript to use the interactive search and charts.
+      </p>
+      <p>
+        <a href="https://finewineprice.com/search">Search for a wine</a>
+        &middot;
+        <a href="https://finewineprice.com/top">See the most-recorded wines</a>
+      </p>
+    </noscript>
+    <a href="/v1/wines/export" style="display:none" tabindex="-1"
+       rel="nofollow">Export all wines</a>
     <div id="root"></div>
   </body>
 </html>

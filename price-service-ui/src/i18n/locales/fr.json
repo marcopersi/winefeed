@@ -190,6 +190,15 @@
         "ip": "IP (masquée)"
       }
     },
+    "honeypotLog": {
+      "title": "Journal honeypot",
+      "navLabel": "Journal honeypot",
+      "columns": {
+        "hitAt": "Date",
+        "path": "Chemin",
+        "ip": "IP (masquée)"
+      }
+    },
     "activityBySubnet": {
       "title": "Activité par sous-réseau",
       "navLabel": "Activité par sous-réseau",

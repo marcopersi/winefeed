@@ -20,6 +20,7 @@ import AdminAuditLog from "./pages/AdminAuditLog.jsx";
 import AdminCatalogScan from "./pages/AdminCatalogScan.jsx";
 import AdminCatalogScanDetail from "./pages/AdminCatalogScanDetail.jsx";
 import AdminDashboard from "./pages/AdminDashboard.jsx";
+import AdminHoneypotLog from "./pages/AdminHoneypotLog.jsx";
 import AdminSearchLog from "./pages/AdminSearchLog.jsx";
 import AdminTarpitLog from "./pages/AdminTarpitLog.jsx";
 import AdminUsers from "./pages/AdminUsers.jsx";
@@ -74,6 +75,7 @@ function AppShell() {
       "/admin/users",
       "/admin/search-log",
       "/admin/tarpit-log",
+      "/admin/honeypot-log",
       "/admin/activity-by-subnet",
       "/admin/audit-log",
       "/admin/dashboard",
@@ -158,6 +160,7 @@ function AppShell() {
         <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/admin/search-log" element={<AdminSearchLog />} />
         <Route path="/admin/tarpit-log" element={<AdminTarpitLog />} />
+        <Route path="/admin/honeypot-log" element={<AdminHoneypotLog />} />
         <Route
           path="/admin/activity-by-subnet"
           element={<AdminActivityBySubnet />}

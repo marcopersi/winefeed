@@ -190,6 +190,15 @@
         "ip": "IP (maskiert)"
       }
     },
+    "honeypotLog": {
+      "title": "Honeypot-Log",
+      "navLabel": "Honeypot-Log",
+      "columns": {
+        "hitAt": "Zeitpunkt",
+        "path": "Pfad",
+        "ip": "IP (maskiert)"
+      }
+    },
     "activityBySubnet": {
       "title": "Aktivität nach Subnetz",
       "navLabel": "Aktivität nach Subnetz",

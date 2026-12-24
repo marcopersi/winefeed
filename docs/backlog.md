@@ -180,13 +180,52 @@ gegen die reale FastAPI-Dependency-Kette schickt, nicht nur gegen
   (unsere Zone läuft auf Free, s. Ticket 1's "Super Bot Fight Mode
   nicht verfügbar"). Nur sinnvoll, falls je auf einen höheren Plan
   aufgerüstet wird — bis dahin kein Weg, das umzusetzen.
-- **Honeypot-Links**: für Menschen unsichtbare Links/Endpunkte (CSS
-  `display:none`, `robots.txt`-disallowed Pfade) einstreuen; jeder
-  Treffer ist per Definition ein Bot, sofortiges Flag/Sperren. Niedriger
-  Nutzen gegen den eigentlichen Angreifer hier (der nie eine HTML-Seite
-  parst, sondern `/v1/*` direkt anspricht) — trifft nur Bots, die
-  wahllos crawlen UND `robots.txt` ignorieren; die Canary-Weine (Stufe
-  5.1) sind das Äquivalent, das tatsächlich API-Scraper erreicht.
+- **Honeypot-Links ✅ (2026-12-24, api/honeypot.py)**: für Menschen
+  unsichtbare Links/Endpunkte (CSS `display:none`, `robots.txt`-
+  disallowed Pfade) einstreuen; jeder Treffer ist per Definition ein
+  Bot, sofortiges Flag/Sperren. Niedriger Nutzen gegen den eigentlichen
+  Angreifer hier (der nie eine HTML-Seite parst, sondern `/v1/*` direkt
+  anspricht) — trifft nur Bots, die wahllos crawlen UND `robots.txt`
+  ignorieren; die Canary-Weine (Stufe 5.1) sind das Äquivalent, das
+  tatsächlich API-Scraper erreicht. Köder: `/v1/wines/export`,
+  verlinkt nur über einen für echte Besucher unerreichbaren
+  (`display:none`+`tabindex="-1"`, `rel="nofollow"`) Link in
+  `index.html`. Registriert für mehrere HTTP-Methoden UND die
+  Trailing-Slash-Variante (beide 404en identisch zu einem echten
+  unbekannten Pfad, review-gefunden: GET-only hätte für jede andere
+  Methode 405 geantwortet, ohne Slash-Registrierung hätte Starlettes
+  Default-Redirect die Slash-Form auf die No-Slash-Form umgeleitet —
+  beides ein Unterscheidungsmerkmal für einen Bot, der mehr als
+  nackte GETs probiert); Admin ist von Flag/Log ausgenommen (gleiche
+  `_is_admin`-Ausnahme wie `apply_rate_limit`/`apply_tarpit`, sonst
+  würde der Betreiber sich selbst einen "Bot bestätigt"-Log-Eintrag
+  schreiben, bloss weil er den unsichtbaren Link aus Neugier/beim
+  Testen selbst öffnet). Ein Treffer sperrt das Gerät (`net_identity.device_key`)
+  für **4 Stunden**, NICHT permanent — bewusste Entscheidung, um die
+  2026-12-22-Begründung für die Teergrube (NAT-/False-Positive-Risiko
+  bei einem dauerhaften Hard-Block) nicht zu unterlaufen; "sofortiges
+  Flag" bleibt erfüllt (kein Schwellenwert, schon der erste Treffer
+  blockt), nur das "Sperren" ist zeitlich begrenzt. Geprüft und bewusst
+  verworfen: ein Skip des Blocks bei `Sec-Fetch-Site: cross-site` (sollte
+  einen eingebetteten `<img src=".../v1/wines/export">` auf einer
+  fremden Seite abfangen, der sonst unschuldige Besucher:innen über
+  deren eigenen Browser aussperren würde) — der Header ist aber rein
+  Client-seitig, ein Bot könnte ihn einfach immer mitschicken und so
+  die Durchsetzung komplett umgehen, UND viele legitime Clients (ältere
+  Browser, die meisten Nicht-Browser-HTTP-Clients) senden ihn gar nicht
+  erst — hätte also in beide Richtungen versagt (beim Review gefunden).
+  Das schmale Cross-Site-Embed-Risiko bleibt dadurch eine bewusste,
+  dokumentierte Lücke, begrenzt durch die 4h-Fenster-Entscheidung oben.
+  Durchgesetzt NUR dort, wo `apply_rate_limit`/`apply_tarpit` bereits
+  greifen (aktuell `/search` + `/prices`) — NICHT auf jedem `/v1/*`-
+  Endpunkt (z. B. `/stats`, `/wines/top`, `/analytics/*`, `/wines/{id}/
+  vintages|forecast` haben heute keines von beidem, Honeypot hin oder
+  her); Erweiterung wäre echtes Rate-Limiting für bisher ungedeckte
+  Routen, unabhängig von diesem Feature, bewusst nicht Teil dieses
+  Slices. Admin-Log: `GET /v1/admin/honeypot-log`. Bewusst NICHT in
+  diesem Slice: ASN-Filter und Turnstile (siehe unten) — beide brauchen
+  eine Cloudflare-Dashboard-Aktion, die diese Session nicht
+  automatisieren kann.
 - **ASN-/Rechenzentrums-IP-Filterung, präzisiert (2026-12-23)**: als
   Rate-Limit-ZÄHLKRITERIUM ist das laut Cloudflare-Doku Enterprise-only
   ("Advanced Rate Limiting") — auf unserem Free-Plan aber trotzdem

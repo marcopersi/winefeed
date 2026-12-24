@@ -236,6 +236,16 @@ export function fetchTarpitLog(limit = 50, offset = 0) {
   });
 }
 
+// Backlog Ticket 2 "Honeypots" (2026-12-24): who hit the invisible
+// bait link, where, when.
+export function fetchHoneypotLog(limit = 50, offset = 0) {
+  return axios.get(`${API_BASE}/admin/honeypot-log`, {
+    params: { limit, offset },
+    timeout: TIMEOUT_MS,
+    withCredentials: true,
+  });
+}
+
 // Backlog Ticket 4 (Monitoring): search_log + tarpit_hits rolled up
 // per subnet over a time window -- see AdminActivityBySubnet.jsx.
 export function fetchActivityBySubnet(hours = 24, topN = 50) {

@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 import auth_db
 import db
+import honeypot
 import ratelimit
 import tarpit
 from auth import client_ip, get_current_user_optional
@@ -67,13 +68,37 @@ def apply_rate_limit(group: ratelimit.RateLimitGroup):
     allowance -- see ratelimit.py's module docstring for why that's
     intentional, not an inversion of "soft before hard"); it only stays
     out of a caller's way below that, at tarpit's own sustained free
-    rate."""
+    rate.
+
+    Also checks honeypot.is_blocked (Backlog Ticket 2 "Honeypots",
+    2026-12-24) BEFORE the ratelimit.allow bucket check, for the same
+    reason it's declared before apply_tarpit: a device that tripped
+    the bait gets a flat 403 immediately, never even spending from its
+    own rate-limit budget on the way there. This is also, today, the
+    ONLY place the honeypot block is actually enforced (together with
+    apply_tarpit below) -- a flagged device can still reach any route
+    that declares neither dependency (e.g. /stats, /wines/top,
+    /analytics/*, /wines/{id}/vintages, /wines/{id}/forecast all have
+    neither today). See honeypot.py's own module docstring for why
+    that's a deliberate, bounded scope decision for this slice, not an
+    oversight.
+
+    apply_tarpit below ALSO checks honeypot.is_blocked independently
+    (review finding, 2026-12-24): relying on THIS dependency's own
+    check alone, by declaration order, would make apply_tarpit's
+    enforcement depend on an ordering fact apply_tarpit itself doesn't
+    guarantee. Both run on every /search and /prices request, so a
+    non-admin, non-blocked request pays this lookup twice -- accepted
+    deliberately (a dict lookup under a lock, not worth caching across
+    dependencies for this), not an oversight."""
     async def _dependency(request: Request,
                            current_user=Depends(get_current_user_optional)
                            ) -> None:
         if _is_admin(current_user):
             return
         ip = client_ip(request)
+        if honeypot.is_blocked(ip):
+            raise HTTPException(403, "forbidden")
         user_id = current_user.get("id") if current_user else None
         if not ratelimit.allow(group, ip, user_id):
             retry_after = max(1, round(1.0 / group.refill_per_second))
@@ -104,10 +129,21 @@ async def apply_tarpit(request: Request,
     `async def` dependency's `await asyncio.sleep` suspends only the
     one coroutine handling this request, on the event loop -- it holds
     no worker thread at all, so concurrent callers (this one's own
-    parallel requests included) are unaffected."""
+    parallel requests included) are unaffected.
+
+    Also checks honeypot.is_blocked (review finding, 2026-12-24): every
+    route that uses this dependency today also declares apply_rate_limit
+    first (see that function's own docstring), so this was already
+    covered in practice -- but that coverage depended on declaration
+    order at each call site, not on anything this function itself
+    guarantees. Checking it here too means a future route that adds
+    apply_tarpit without apply_rate_limit still gets the documented
+    "flat 403 immediately" behavior instead of silently skipping it."""
     if _is_admin(current_user):
         return
     ip = client_ip(request)
+    if honeypot.is_blocked(ip):
+        raise HTTPException(403, "forbidden")
     delay = tarpit.delay_for(ip)
     if delay:
         await asyncio.sleep(delay)

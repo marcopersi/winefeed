@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import auth_db
 import db
+import honeypot
 import main
 import ratelimit
 import tarpit
@@ -28,6 +29,7 @@ class TestSearch(unittest.TestCase):
         # here.
         tarpit._reset_for_tests()  # pylint: disable=protected-access
         ratelimit._reset_for_tests()  # pylint: disable=protected-access
+        honeypot._reset_for_tests()  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)
@@ -484,6 +486,168 @@ class TestSearch(unittest.TestCase):
             resp = last_client.get("/v1/search", params={"q": "Montrose"})
         self.assertEqual(resp.status_code, 429)
 
+    # -- Backlog Ticket 2 "Honeypots" ----------------------------------
+
+    def test_honeypot_bait_route_always_404s(self):
+        resp = self.client.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+    def test_honeypot_bait_404_matches_a_genuinely_unmapped_paths_404(self):
+        # Review finding (2026-12-24): HTTPException(404, "not found")
+        # would render as a JSON body distinguishable from Starlette's
+        # own default 404 for an unmapped path -- a bot diffing the two
+        # would get a reliable signature for exactly this trap.
+        bait_resp = self.client.get("/v1/wines/export")
+        unmapped_resp = self.client.get("/v1/this-path-does-not-exist")
+        self.assertEqual(bait_resp.status_code, unmapped_resp.status_code)
+        self.assertEqual(bait_resp.headers["content-type"],
+                          unmapped_resp.headers["content-type"])
+        self.assertEqual(bait_resp.text, unmapped_resp.text)
+
+    def test_honeypot_bait_matches_the_unmapped_404_for_every_method(self):
+        # Review finding (2026-12-24): a route registered GET-only
+        # 405s (with an Allow header) for any other method, which a
+        # genuinely unmapped path never does (it 404s regardless of
+        # method) -- a bot probing with more than GET would otherwise
+        # get a reliable signature for this exact path.
+        for method in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"):
+            with self.subTest(method=method):
+                bait_resp = self.client.request(method, "/v1/wines/export")
+                unmapped_resp = self.client.request(
+                    method, "/v1/this-path-does-not-exist")
+                self.assertEqual(bait_resp.status_code, unmapped_resp.status_code)
+
+    def test_honeypot_bait_with_trailing_slash_404s_instead_of_redirecting(self):
+        # Review finding (2026-12-24): Starlette's default
+        # redirect_slashes=True would 307-redirect a trailing-slash
+        # request for a route registered without one, while a
+        # genuinely unmapped path never redirects, just 404s either
+        # way -- that redirect would itself single this path out.
+        bait_resp = self.client.get("/v1/wines/export/",
+                                     follow_redirects=False)
+        unmapped_resp = self.client.get("/v1/this-path-does-not-exist/",
+                                         follow_redirects=False)
+        self.assertEqual(bait_resp.status_code, unmapped_resp.status_code)
+        self.assertEqual(bait_resp.status_code, 404)
+
+    def test_honeypot_hit_blocks_search_from_the_same_device(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.7", 50000))
+        resp = device.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+        resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 403)
+
+    def test_honeypot_hit_does_not_block_a_different_device(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        tripped = TestClient(main.app, client=("198.51.100.7", 50000))
+        resp = tripped.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+        other = TestClient(main.app, client=("198.51.100.8", 50000))
+        resp = other.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_honeypot_hit_blocks_prices_too(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.10", 50000))
+        device.get("/v1/wines/export")
+        resp = device.get("/v1/wines/1/prices")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_honeypot_block_does_not_apply_to_an_admin(self):
+        # Same exemption shape as apply_tarpit/apply_rate_limit's own
+        # _is_admin early return -- checked BEFORE honeypot.is_blocked
+        # in routes.py, so a device that is otherwise blocked still
+        # gets through once authenticated as admin.
+        #
+        # Review finding (2026-12-24): this test was vacuous as written
+        # -- TestSearch.setUp's own admin-by-default override was still
+        # in effect for the bait hit below, so wines_export's own admin
+        # exemption meant the device was never actually blocked to
+        # begin with, and the final assertion passed no matter what
+        # routes.py's exemption did. Non-admin for the hit, admin only
+        # for the /v1/search call, with an is_blocked check in between
+        # to prove the device really was flagged first.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.11", 50000))
+        device.get("/v1/wines/export")
+        self.assertTrue(honeypot.is_blocked("198.51.100.11"))
+
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"id": 1, "email": "admin@b.com", "role": "admin"}
+        resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_honeypot_does_not_log_or_flag_an_admin_hitting_the_bait(self):
+        # Review finding (2026-12-24): without this exemption, the site
+        # owner opening the invisible link themselves (curiosity,
+        # view-source, a manual check while logged in) would write a
+        # false "confirmed bot" row for their own address -- mirrors
+        # apply_rate_limit/apply_tarpit's own _is_admin exemption.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"id": 1, "email": "admin@b.com", "role": "admin"}
+        device = TestClient(main.app, client=("198.51.100.15", 50000))
+        resp = device.get("/v1/wines/export")
+        self.assertEqual(resp.status_code, 404)
+
+        _, total = auth_db.with_conn(
+            lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
+        self.assertEqual(total, 0)
+        self.assertFalse(honeypot.is_blocked("198.51.100.15"))
+
+    def test_honeypot_block_is_checked_before_the_ratelimit_bucket(self):
+        # Declaration-order contract (routes.apply_rate_limit's own
+        # docstring): a blocked device must never also spend from its
+        # own rate-limit budget on the way to the 403 -- proven here by
+        # exhausting the SEARCH bucket FIRST (which alone would 429),
+        # then tripping the bait and showing the next call is 403, not
+        # 429 (a 403 while unexhausted wouldn't distinguish the two).
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.9", 50000))
+        with mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(ratelimit.SEARCH.capacity)):
+                resp = device.get("/v1/search", params={"q": "Montrose"})
+                self.assertEqual(resp.status_code, 200)
+            resp = device.get("/v1/search", params={"q": "Montrose"})
+            self.assertEqual(resp.status_code, 429)
+
+            device.get("/v1/wines/export")
+            resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 403)
+
+    def test_honeypot_bait_route_is_excluded_from_the_openapi_schema(self):
+        # Review finding (2026-12-24): include_in_schema=False -- see
+        # honeypot.wines_export's own docstring for why.
+        with self._with_docs_enabled() as client:
+            resp = client.get("/v1/openapi.json")
+            paths = set(resp.json()["paths"].keys())
+        self.assertNotIn("/v1/wines/export", paths)
+
+    def test_honeypot_logs_only_the_first_hit_while_already_blocked(self):
+        # `advisor()` finding (2026-12-24): the bait route sits outside
+        # apply_rate_limit/apply_tarpit on purpose, so nothing stops a
+        # client from looping on it -- only the FIRST hit (the one that
+        # newly flags the device) should write a honeypot_hits row.
+        # setUp's own admin-by-default override must be cleared first --
+        # an admin hit is never logged at all (see the dedicated
+        # admin-exemption test above), which isn't what this test means
+        # to exercise.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.13", 50000))
+        for _ in range(5):
+            device.get("/v1/wines/export")
+        _, total = auth_db.with_conn(
+            lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
+        self.assertEqual(total, 1)
+
     def test_vintages_lists_by_lot_count_desc(self):
         resp = self.client.get("/v1/wines/1/vintages")
         self.assertEqual(resp.status_code, 200)
@@ -651,6 +815,13 @@ class TestSearch(unittest.TestCase):
             "/v1/admin/catalog-scans/upload",
             "/v1/admin/catalog-scans/", "/v1/admin/catalog-scans/{scan_id}",
             "/v1/admin/catalog-scans/{scan_id}/lots/{lot_id}",
+            # Backlog Ticket 2 "Honeypots" (2026-12-24): /v1/wines/export
+            # itself is deliberately include_in_schema=False (review
+            # finding -- listing the bait path and its own docstring in
+            # the OpenAPI schema would hand a bot the trap's existence
+            # and its exact bypass condition), so only its admin-log
+            # counterpart appears here.
+            "/v1/admin/honeypot-log",
         })
 
     def test_docs_ui_is_served_when_docs_enabled(self):
@@ -679,6 +850,10 @@ class TestForecastWithoutForecastsTable(unittest.TestCase):
     def setUp(self):
         tarpit._reset_for_tests()  # see TestSearch.setUp's own comment  # pylint: disable=protected-access
         ratelimit._reset_for_tests()  # pylint: disable=protected-access
+        honeypot._reset_for_tests()  # same reason, now that apply_tarpit  # pylint: disable=protected-access
+        # also checks honeypot.is_blocked (review finding, 2026-12-24):
+        # this class's anonymous /v1/wines/{id}/prices call goes through
+        # it too.
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)

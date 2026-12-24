@@ -22,6 +22,7 @@ from auth import _pwd_context, client_ip, require_admin  # pylint: disable=prote
 from schemas import (
     ActiveVisitorsResponse, AdminActionLogEntry, AdminActionLogResponse,
     AdminUserResponse, BuildInfo, DashboardCounts, DashboardResponse,
+    HoneypotHitEntry, HoneypotHitLogResponse,
     ImportTriggerResponse, LastImportTrigger, SearchLogEntry,
     SearchLogResponse, SessionEntry, SubnetActivityEntry,
     SubnetActivityResponse, TarpitHitEntry, TarpitHitLogResponse,
@@ -139,6 +140,22 @@ def get_tarpit_log(limit: int = _LOG_LIMIT, offset: int = _LOG_OFFSET):
         TarpitHitEntry(
             id=r["id"], ip_masked=r["ip_masked"], endpoint=r["endpoint"],
             delay_seconds=r["delay_seconds"], hit_at=r["hit_at"])
+        for r in rows])
+
+
+@router.get("/honeypot-log", response_model=HoneypotHitLogResponse)
+def get_honeypot_log(limit: int = _LOG_LIMIT, offset: int = _LOG_OFFSET):
+    """Backlog Ticket 2 "Honeypots": who hit the invisible bait link,
+    where, when -- same read/pagination shape as get_tarpit_log above,
+    kept as its own small log rather than folded into activity-by-
+    subnet (hits are rare/high-signal, a different severity than a
+    tarpit soft-delay, see honeypot.py's own module docstring)."""
+    rows, total = auth_db.with_conn(
+        lambda conn: auth_db.list_honeypot_hits(conn, limit, offset))
+    return HoneypotHitLogResponse(total=total, results=[
+        HoneypotHitEntry(
+            id=r["id"], ip_masked=r["ip_masked"], path=r["path"],
+            hit_at=r["hit_at"])
         for r in rows])
 
 

@@ -16,6 +16,7 @@ import auth_db
 from admin import router as admin_router
 from auth import router as auth_router
 from catalog_scan import router as catalog_scan_router
+from honeypot import router as honeypot_router
 from mfa import router as mfa_router
 from routes import router
 from visitor_tracker import VisitorTrackingMiddleware
@@ -147,3 +148,4 @@ app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(mfa_router)
 app.include_router(catalog_scan_router)
+app.include_router(honeypot_router)

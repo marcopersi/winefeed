@@ -1,0 +1,23 @@
+# FineWinePrice
+
+> Historical fine wine auction prices: searchable, data-driven price
+> history and forecasts for individual wines/vintages, built from
+> auction results across many houses worldwide.
+
+FineWinePrice lets a buyer or collector look up what a specific wine
+and vintage has actually sold for at auction over time -- median/
+quartile price bands by quarter, plus a simple statistical price
+forecast -- rather than relying on list prices or marketing claims.
+Search is free and does not require an account; registered users get
+weekly-granularity price history, logged-in sessions get finer detail.
+
+- [Search](https://finewineprice.com/search): look up a wine by name,
+  see its historical price chart by vintage.
+- [Top wines](https://finewineprice.com/top): wines with the most
+  recorded price data.
+
+This is a price-lookup tool, not a content/editorial site -- there is
+no blog or article section to crawl beyond the search UI itself. The
+underlying `/v1/*` data API is not a public product (see `robots.txt`);
+please cite or link to the relevant `finewineprice.com/search` page
+rather than scraping `/v1/*` directly.
