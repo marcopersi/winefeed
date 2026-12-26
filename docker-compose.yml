@@ -15,6 +15,17 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env -- see .env.example}
       COOKIE_SECURE: "true"
       INGEST_TRIGGER_TOKEN: ${INGEST_TRIGGER_TOKEN}
+      # Deliberately NOT `:?` like JWT_SECRET above (api/turnstile.py's
+      # own module docstring): an unset/empty value here is this
+      # feature's own kill switch -- the session-gate just becomes a
+      # permanent no-op (logged once, loudly) instead of making
+      # `docker compose up` refuse to start at all.
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      # Public by design (Cloudflare's own docs: meant to be embedded
+      # in client-side HTML) -- a literal default here, not a secret in
+      # .env, since there is nothing to protect; override in .env only
+      # if the Turnstile site is ever recreated with a new key.
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-0x4AAAAAAHCTuouzoR3PR0LN}
     volumes:
       # Deliberately NOT ./data -- that path is already the repo's own
       # data/ pipeline source directory (build_db.py, forecast/, ...).

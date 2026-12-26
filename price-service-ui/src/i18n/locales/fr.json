@@ -27,7 +27,12 @@
   "search": {
     "placeholder": "Rechercher un vin…",
     "ariaLabel": "Rechercher un vin",
-    "unavailable": "La recherche n'est pas disponible pour le moment."
+    "unavailable": "La recherche n'est pas disponible pour le moment.",
+    "turnstile": {
+      "prompt": "Merci de confirmer que tu n'es pas un robot pour continuer la recherche.",
+      "error": "La confirmation a échoué. Merci de réessayer.",
+      "retry": "Réessayer"
+    }
   },
   "wineDetail": {
     "defaultSubtitle": "Historique des prix"

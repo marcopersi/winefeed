@@ -27,7 +27,12 @@
   "search": {
     "placeholder": "Wein suchen…",
     "ariaLabel": "Wein suchen",
-    "unavailable": "Die Suche ist gerade nicht verfügbar."
+    "unavailable": "Die Suche ist gerade nicht verfügbar.",
+    "turnstile": {
+      "prompt": "Bitte bestätige kurz, dass du kein Bot bist, um die Suche fortzusetzen.",
+      "error": "Die Bestätigung hat nicht geklappt. Bitte versuche es erneut.",
+      "retry": "Erneut versuchen"
+    }
   },
   "wineDetail": {
     "defaultSubtitle": "Preisverlauf"

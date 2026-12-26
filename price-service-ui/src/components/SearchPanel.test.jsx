@@ -4,6 +4,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import SearchPanel from "./SearchPanel.jsx";
 
 vi.mock("axios");
+// Stand-in for the real widget (which loads Cloudflare's own script --
+// not something jsdom can meaningfully exercise): exposes a plain
+// button that calls `onVerify` with a fixed token, so the turnstile-
+// gate tests below can drive SearchPanel's own handling end-to-end
+// without needing the real Cloudflare script or window.turnstile.
+// TurnstileWidget.jsx has its own dedicated unit tests for the real
+// Cloudflare-script wiring.
+vi.mock("./TurnstileWidget.jsx", () => ({
+  default: ({ onVerify }) => (
+    <button onClick={() => onVerify("fake-turnstile-token")}>
+      solve-turnstile
+    </button>
+  ),
+}));
 
 function deferred() {
   let resolve;
@@ -64,7 +78,8 @@ describe("SearchPanel wine switching", () => {
     pendingPricesA.resolve({
       data: {
         vintage: 2015,
-        granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+        granularity: "lot",
+        prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
       },
     });
     await waitFor(() =>
@@ -83,7 +98,8 @@ describe("SearchPanel wine switching", () => {
     pendingPricesB.resolve({
       data: {
         vintage: 2018,
-        granularity: "lot", prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }],
+        granularity: "lot",
+        prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }],
       },
     });
     await waitFor(() =>
@@ -137,10 +153,14 @@ describe("SearchPanel wine switching", () => {
       }
       if (url === "/v1/wines/1/prices") {
         const vintage = config.params.vintage ?? 2015;
-        return Promise.resolve({ data: { vintage, granularity: "lot", prices: [] } });
+        return Promise.resolve({
+          data: { vintage, granularity: "lot", prices: [] },
+        });
       }
       if (url === "/v1/wines/2/prices") {
-        return Promise.resolve({ data: { vintage: 2018, granularity: "lot", prices: [] } });
+        return Promise.resolve({
+          data: { vintage: 2018, granularity: "lot", prices: [] },
+        });
       }
       return Promise.resolve({ data: { results: [] } });
     });
@@ -261,7 +281,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -312,7 +333,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -359,7 +381,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -423,7 +446,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -458,7 +482,9 @@ describe("SearchPanel vintage picker", () => {
         });
       }
       if (url === "/v1/wines/1/prices") {
-        return Promise.resolve({ data: { vintage: 2015, granularity: "lot", prices: [] } });
+        return Promise.resolve({
+          data: { vintage: 2015, granularity: "lot", prices: [] },
+        });
       }
       return Promise.resolve({ data: { results: [] } });
     });
@@ -483,7 +509,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -509,7 +536,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -541,7 +569,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -589,7 +618,8 @@ describe("SearchPanel forecast toggle", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -652,5 +682,210 @@ describe("SearchPanel forecast toggle", () => {
     expect(
       await screen.findByLabelText(/show price forecast/i),
     ).not.toBeChecked();
+  });
+});
+
+describe("SearchPanel turnstile gate", () => {
+  function turnstileRequiredError(siteKey = "0xTESTSITEKEY") {
+    return Object.assign(new Error("428"), {
+      response: {
+        status: 428,
+        data: { detail: { code: "turnstile_required", site_key: siteKey } },
+      },
+    });
+  }
+
+  it("shows the widget instead of a generic error on a 428", async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        return Promise.reject(turnstileRequiredError());
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(/search for a wine/i), {
+      target: { value: "margaux" },
+    });
+
+    expect(
+      await screen.findByText(/confirm you're not a bot/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("solve-turnstile")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/search is unavailable/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears a previous query's stale results once gated", async () => {
+    // `/code-review high` finding (2026-12-26): an earlier query's
+    // results must not keep showing underneath the gate.
+    let callCount = 0;
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        callCount += 1;
+        if (callCount === 1) {
+          return Promise.resolve({
+            data: {
+              results: [
+                { wine_id: 1, canonical_name: "Mont Wine", lot_count: 1 },
+              ],
+            },
+          });
+        }
+        return Promise.reject(turnstileRequiredError());
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    const input = screen.getByPlaceholderText(/search for a wine/i);
+    fireEvent.change(input, { target: { value: "Mont" } });
+    await screen.findByText("Mont Wine");
+
+    fireEvent.change(input, { target: { value: "Montr" } });
+    await screen.findByText("solve-turnstile");
+
+    expect(screen.queryByText("Mont Wine")).not.toBeInTheDocument();
+  });
+
+  it("stops firing more /search calls while gated", async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        return Promise.reject(turnstileRequiredError());
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    const input = screen.getByPlaceholderText(/search for a wine/i);
+    fireEvent.change(input, { target: { value: "margaux" } });
+    await screen.findByText("solve-turnstile");
+
+    const callsWhileGated = axios.get.mock.calls.filter(
+      ([url]) => url === "/v1/search",
+    ).length;
+    // Typing more while gated must not fire any further /search calls --
+    // the debounce effect below bails out as long as the gate is up.
+    fireEvent.change(input, { target: { value: "margaux2" } });
+    await new Promise((r) => setTimeout(r, 310));
+    expect(
+      axios.get.mock.calls.filter(([url]) => url === "/v1/search").length,
+    ).toBe(callsWhileGated);
+  });
+
+  it("resumes the search once the widget is solved and verification succeeds", async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        return Promise.reject(turnstileRequiredError());
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+    axios.post.mockResolvedValue({ data: { cleared: true } });
+
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(/search for a wine/i), {
+      target: { value: "margaux" },
+    });
+    await screen.findByText("solve-turnstile");
+
+    // Once cleared, the retried /search call succeeds for real.
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        return Promise.resolve({
+          data: {
+            results: [
+              { wine_id: 9, canonical_name: "Margaux Wine", lot_count: 3 },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    fireEvent.click(screen.getByText("solve-turnstile"));
+
+    expect(await screen.findByText("Margaux Wine")).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith(
+      "/v1/turnstile/verify",
+      { token: "fake-turnstile-token" },
+      expect.anything(),
+    );
+    expect(screen.queryByText("solve-turnstile")).not.toBeInTheDocument();
+  });
+
+  it("replaces the (now-spent) widget with a retry control when verification itself fails", async () => {
+    // `advisor()` finding (2026-12-26): a failed verify must not leave
+    // the real Cloudflare widget on screen -- it already shows its own
+    // "Success" UI for the token it just spent, which that token can
+    // never actually clear the gate with again.
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        return Promise.reject(turnstileRequiredError());
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+    axios.post.mockRejectedValue(
+      Object.assign(new Error("400"), { response: { status: 400 } }),
+    );
+
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(/search for a wine/i), {
+      target: { value: "margaux" },
+    });
+    await screen.findByText("solve-turnstile");
+
+    fireEvent.click(screen.getByText("solve-turnstile"));
+
+    expect(
+      await screen.findByText(/confirmation didn't work/i),
+    ).toBeInTheDocument();
+    // The spent widget is gone -- only an explicit retry control remains.
+    expect(screen.queryByText("solve-turnstile")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /try again/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("remounts a fresh widget only after the user clicks retry, and can then resume the search", async () => {
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        return Promise.reject(turnstileRequiredError());
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+    axios.post
+      .mockRejectedValueOnce(
+        Object.assign(new Error("400"), { response: { status: 400 } }),
+      )
+      .mockResolvedValueOnce({ data: { cleared: true } });
+
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(/search for a wine/i), {
+      target: { value: "margaux" },
+    });
+    await screen.findByText("solve-turnstile");
+    fireEvent.click(screen.getByText("solve-turnstile"));
+    await screen.findByRole("button", { name: /try again/i });
+
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        return Promise.resolve({
+          data: {
+            results: [
+              { wine_id: 9, canonical_name: "Margaux Wine", lot_count: 3 },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    // Retry shows a fresh widget, not the search results directly.
+    await screen.findByText("solve-turnstile");
+    fireEvent.click(screen.getByText("solve-turnstile"));
+
+    expect(await screen.findByText("Margaux Wine")).toBeInTheDocument();
   });
 });
