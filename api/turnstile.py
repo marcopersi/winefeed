@@ -153,11 +153,21 @@ _requests: dict[str, deque] = {}
 # SECOND, independent window keyed on net_identity.subnet_key (/24 IPv4,
 # /48 IPv6) -- the gate now fires if EITHER dimension's budget is spent.
 # Multiplier is 1.0x (same capacity as the device dimension), matching
-# ratelimit.py's own deliberately-accepted choice for SEARCH/PRICES (see
-# that module's docstring): a shared subnet gets NO extra headroom over
-# a single device, so one real caller can exhaust an entire subnet's
-# shared budget alone -- accepted there already, same tradeoff here, not
-# a new one this module introduces.
+# ratelimit.py's own deliberately-accepted choice for SEARCH/PRICES.
+# The REAL tradeoff this implies (`advisor()` finding, 2026-12-26,
+# correcting an earlier, too-glib version of this comment): once ANY
+# one device in a /24 (or IPv6 /48) has spent the shared 120-in-2h
+# budget, EVERY OTHER device in that subnet must solve Turnstile
+# before even its own FIRST search -- not "no extra headroom for one
+# caller", a real, user-visible friction hit for innocent neighbors
+# behind the same NAT/ISP block, for as long as that subnet stays
+# active (`check_and_record` keeps recording into the subnet window
+# even for a request an exemption let through, see below, so a busy
+# subnet's window never truly empties while someone keeps using it).
+# Accepted for now, same as ratelimit.py's own SEARCH/PRICES choice --
+# revisit (a per-group multiplier, like `VERIFY`'s own accepted gap
+# below) once real traffic shows this firing against genuine shared
+# connections, not assumed safe by extrapolation.
 #
 # Entries are `(device, timestamp)` pairs, not bare timestamps -- unlike
 # `_requests` above, `clear()` needs to remove exactly ONE device's own
@@ -370,6 +380,17 @@ class TurnstileVerifyResponse(BaseModel):
 # a burst. Importing apply_rate_limit itself from routes.py here would
 # also be circular (routes.py already imports this module for the
 # gate dependency below).
+#
+# No explicit subnet_capacity_multiplier -- ratelimit.py's own default
+# (1.0x) applies, so this 5-burst/1-per-60s budget is ALSO shared
+# across the whole subnet (`advisor()` finding, 2026-12-26): once one
+# device's verify calls have spent it (deliberately, like a scraper
+# lobbing junk tokens, or just several real neighbors solving around
+# the same time), every OTHER device in that subnet gets 429 here and
+# can't even attempt to clear its own gate until the bucket refills.
+# Accepted for now, same reasoning as the session-gate's own subnet
+# window above -- revisit together if production traffic ever shows
+# this firing for real.
 VERIFY = ratelimit.RateLimitGroup("turnstile_verify", capacity=5,
                                    refill_per_second=1.0 / 60.0)
 
