@@ -723,6 +723,33 @@ class TestSearch(unittest.TestCase):
             resumed = device.get("/v1/search", params={"q": "Montrose"})
         self.assertEqual(resumed.status_code, 200)
 
+    def test_turnstile_verify_clears_the_gate_even_when_the_subnet_was_exhausted_by_other_devices(self):
+        # `advisor()` finding (2026-12-26): a device joining a subnet
+        # OTHERS have already exhausted must still be let through after
+        # solving, even though it never contributed to that subnet's
+        # own window itself -- see turnstile.clear's own docstring on
+        # why a bare "reclaim only your own past contribution" fix
+        # wasn't enough.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.99", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch("turnstile.time.monotonic", return_value=1000.0):
+            free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
+            for i in range(free):
+                turnstile.check_and_record(f"198.51.100.{(i % 250) + 1}")
+            gated = device.get("/v1/search", params={"q": "Montrose"})
+            self.assertEqual(gated.status_code, 428)
+
+            with mock.patch("turnstile.verify_token",
+                             mock.AsyncMock(return_value=True)):
+                verify_resp = device.post(
+                    "/v1/turnstile/verify", json={"token": "solved-token"})
+            self.assertEqual(verify_resp.status_code, 200)
+
+            resumed = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resumed.status_code, 200)
+
     def test_turnstile_verify_failure_keeps_the_gate(self):
         main.app.dependency_overrides[get_current_user_optional] = \
             lambda: None

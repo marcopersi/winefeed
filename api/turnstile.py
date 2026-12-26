@@ -41,6 +41,30 @@ dimension tarpit.py/ratelimit.py/honeypot.py already use, for the same
 reason (IPv6 /64 collapse so a caller can't buy many independent
 free-budgets by rotating within their own /64).
 
+A SECOND, independent window is also tracked on net_identity.subnet_key
+(`/code-review high` finding, 2026-12-26): without it, a caller could
+buy an unlimited string of fresh per-device budgets just by rotating
+address, exactly the gap ratelimit.py's own device+subnet design exists
+to close elsewhere. `check_and_record` refuses once EITHER dimension's
+budget is spent. A solve must still let the SOLVING device through
+regardless of the subnet's own state (`advisor()` finding, 2026-12-26:
+an earlier version only let `clear()` reclaim the device's own past
+contribution to the subnet window, which left a device that joined an
+already-exhausted subnet unable to ever pass, even after solving,
+until the whole window aged out -- up to `_WINDOW_SECONDS` later, and
+risked the frontend's retry flow looping an unattended Managed-widget
+auto-solve into `VERIFY`'s own 5/minute bucket). `clear()` therefore
+does two things: it removes the solving device's own past entries from
+the subnet window (giving the subnet pool some headroom back for
+everyone), AND grants that device a `_FREE_REQUESTS`-sized exemption
+(`_subnet_exemptions`) that lets it bypass the subnet check for its
+own next `_FREE_REQUESTS` requests, consumed on every successful
+request (not only ones the subnet dimension would otherwise have
+refused) so the device's own post-solve budget is unambiguous.
+Rotating to a NEW device still buys no exemption -- only clearing that
+device's own successful verify does -- so the anti-rotation purpose of
+the subnet dimension is unaffected.
+
 **Kill switch**: if `TURNSTILE_SECRET_KEY` is unset/empty (`ENABLED`
 below is `False`), the gate is a permanent no-op -- every `/search`
 call is allowed through regardless of count, and
@@ -141,6 +165,11 @@ _requests: dict[str, deque] = {}
 # device's, which a bare timestamp can't identify (see `clear`'s own
 # docstring for why that distinction matters).
 _subnet_requests: dict[str, deque] = {}
+# device -> [remaining_exempt_requests, last_used_monotonic] (see
+# `clear`'s own docstring, and the module docstring's "advisor()
+# finding" paragraph, for why a solve must grant more than just
+# removing the device's own past subnet entries).
+_subnet_exemptions: dict[str, list] = {}
 _last_swept_at = 0.0
 
 
@@ -155,8 +184,8 @@ def _prune_subnet(entries: deque, now: float) -> None:
 
 
 def _sweep_stale_locked(now: float) -> None:
-    """Drop devices/subnets whose whole window has emptied -- same
-    convention as tarpit.py's own sweep. Runs at most once per
+    """Drop devices/subnets/exemptions whose whole window has emptied
+    -- same convention as tarpit.py's own sweep. Runs at most once per
     _SWEEP_INTERVAL_SECONDS, caller already holds _lock."""
     global _last_swept_at  # pylint: disable=global-statement
     if now - _last_swept_at < _SWEEP_INTERVAL_SECONDS:
@@ -170,13 +199,18 @@ def _sweep_stale_locked(now: float) -> None:
                       if not entries or now - entries[-1][1] > _WINDOW_SECONDS]
     for subnet in stale_subnets:
         del _subnet_requests[subnet]
+    stale_exemptions = [device for device, entry in _subnet_exemptions.items()
+                         if now - entry[1] > _WINDOW_SECONDS]
+    for device in stale_exemptions:
+        del _subnet_exemptions[device]
 
 
 def check_and_record(ip: str | None, now: float | None = None) -> bool:
     """Returns whether this request is allowed through. When allowed,
     it is recorded toward BOTH the device's and the subnet's rolling-
-    window budget; when refused (either budget exhausted), nothing is
-    recorded -- a request that never happened shouldn't itself count
+    window budget; when refused (either budget exhausted, and the
+    device holds no subnet exemption -- see module docstring), nothing
+    is recorded -- a request that never happened shouldn't itself count
     toward the NEXT window once the caller eventually solves the
     challenge and this device's window is cleared.
 
@@ -200,40 +234,63 @@ def check_and_record(ip: str | None, now: float | None = None) -> bool:
         _sweep_stale_locked(now)
         device_ts = _requests.setdefault(device, deque())
         _prune(device_ts, now)
+        if len(device_ts) >= _FREE_REQUESTS:
+            return False
         subnet_entries = None
         if subnet is not None:
             subnet_entries = _subnet_requests.setdefault(subnet, deque())
             _prune_subnet(subnet_entries, now)
-        if (len(device_ts) >= _FREE_REQUESTS or
-                (subnet_entries is not None and
-                 len(subnet_entries) >= _FREE_REQUESTS)):
+        exemption = _subnet_exemptions.get(device)
+        exempt_from_subnet = bool(exemption) and exemption[0] > 0
+        if (subnet_entries is not None and
+                len(subnet_entries) >= _FREE_REQUESTS and
+                not exempt_from_subnet):
             return False
         device_ts.append(now)
         if subnet_entries is not None:
             subnet_entries.append((device, now))
+        if exemption is not None:
+            exemption[0] -= 1
+            exemption[1] = now
+            if exemption[0] <= 0:
+                del _subnet_exemptions[device]
         return True
 
 
-def clear(ip: str | None) -> None:
-    """Reset `ip`'s device window, and remove only THIS device's own
-    entries from its subnet's shared window -- called after a
-    successful `/turnstile/verify`, buying the device another
-    `_FREE_REQUESTS` budget (see module docstring: a solve resets the
-    counter, it does not grant an unlimited or time-unbounded bypass).
+def clear(ip: str | None, now: float | None = None) -> None:
+    """Resets `ip`'s device window and grants the device a fresh
+    `_FREE_REQUESTS`-sized exemption from the SUBNET check -- called
+    after a successful `/turnstile/verify` (see module docstring: a
+    solve resets the counter, it does not grant an unlimited or
+    time-unbounded bypass).
 
-    Deliberately does NOT clear the subnet window wholesale: that
-    budget is shared across every device in the subnet, so letting one
-    device's solve wipe out OTHER devices' entries too would let a
+    The exemption is necessary, not cosmetic (`advisor()` finding,
+    2026-12-26): a device that only ever reclaimed its OWN past subnet
+    contributions could still be stuck behind an already-exhausted
+    subnet forever if its own prior contribution was small or zero --
+    e.g. a device joining a subnet AFTER a scraper has already spent
+    the shared budget there would solve and still get refused, with no
+    way out until the whole window ages out (up to `_WINDOW_SECONDS`
+    later). The exemption guarantees a solve always lets the SOLVING
+    device through for its own next `_FREE_REQUESTS` requests,
+    regardless of the subnet's own state.
+
+    This does NOT reopen the rotation gap the subnet dimension exists
+    to close: a brand-new device identity still has to solve its OWN
+    challenge to earn its OWN exemption, so rotating still costs one
+    solve per `_FREE_REQUESTS` requests either way.
+
+    Also removes this device's own past entries from the shared subnet
+    window (best-effort fairness, not load-bearing for the guarantee
+    above): gives the subnet pool some headroom back for OTHER devices
+    without wiping out their own, still-unresolved contributions --
+    deliberately NOT a wholesale subnet clear, which would let a
     rotating scraper buy the WHOLE subnet a fresh budget with a single
-    solve -- defeating the subnet dimension's entire purpose. Removing
-    only this device's own prior contributions is the fair version of
-    "a solve resets MY counter": a legitimate caller gets their own
-    share of the shared pool back immediately, while any OTHER device's
-    still-unresolved usage (a noisy neighbor, or a still-unsolved part
-    of the same rotating scraper) keeps counting against the subnet
-    budget until it ages out or that device solves too."""
+    solve."""
     if not ip:
         return
+    if now is None:
+        now = time.monotonic()
     device = net_identity.device_key(ip)
     subnet = net_identity.subnet_key(ip)
     with _lock:
@@ -246,6 +303,7 @@ def clear(ip: str | None) -> None:
                 _subnet_requests[subnet] = remaining
             else:
                 del _subnet_requests[subnet]
+        _subnet_exemptions[device] = [_FREE_REQUESTS, now]
 
 
 async def verify_token(token: str, remote_ip: str | None) -> bool:
@@ -289,6 +347,7 @@ def _reset_for_tests() -> None:
     with _lock:
         _requests.clear()
         _subnet_requests.clear()
+        _subnet_exemptions.clear()
         _last_swept_at = 0.0
 
 

@@ -77,20 +77,53 @@ class TestSessionGateWindow(unittest.TestCase):
         self.assertTrue(turnstile.check_and_record("198.51.100.1", now=float(free)))
 
     def test_clear_resets_only_the_device_not_the_shared_subnet_budget(self):
-        # `clear`'s own docstring: resetting the subnet window on a
-        # single device's solve would let a rotating scraper buy the
-        # WHOLE subnet a fresh budget with one solve.
+        # `clear`'s own docstring: wiping out the WHOLE subnet window
+        # on a single device's solve would let a rotating scraper buy
+        # a fresh budget for the entire subnet with one solve.
         free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
         for i in range(free):
             turnstile.check_and_record(f"203.0.113.{(i % 250) + 1}", now=float(i))
-        turnstile.clear("203.0.113.1")
+        turnstile.clear("203.0.113.1", now=float(free))
         # The device that solved can search again...
         self.assertTrue(turnstile.check_and_record("203.0.113.1", now=float(free) + 1))
-        # ...but a DIFFERENT, never-before-seen device in the same
-        # subnet is still refused -- the shared subnet budget is
-        # untouched by the other device's clear.
+        # ...but a DIFFERENT, never-before-seen, never-solved device in
+        # the same subnet is still refused -- it holds no exemption of
+        # its own, and the shared subnet budget is otherwise untouched
+        # by the other device's clear.
         self.assertFalse(
             turnstile.check_and_record("203.0.113.249", now=float(free) + 2))
+
+    def test_clear_lets_the_solving_device_through_even_with_no_prior_subnet_contribution(self):
+        # `advisor()` finding (2026-12-26): a device that joins an
+        # ALREADY-exhausted subnet has nothing of its own to reclaim
+        # from the shared window -- without an explicit exemption, it
+        # could solve and still be refused, with no way out until the
+        # whole window ages out (up to `_WINDOW_SECONDS` later).
+        free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
+        for i in range(free):
+            turnstile.check_and_record(f"203.0.113.{(i % 250) + 1}", now=float(i))
+        self.assertFalse(
+            turnstile.check_and_record("203.0.113.250", now=float(free)))
+        turnstile.clear("203.0.113.250", now=float(free))
+        # Must now pass despite never having contributed to the subnet
+        # window, and despite the subnet still being fully spent by
+        # every other device in it.
+        self.assertTrue(
+            turnstile.check_and_record("203.0.113.250", now=float(free) + 1))
+
+    def test_subnet_exemption_is_bounded_not_unlimited(self):
+        free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
+        for i in range(free):
+            turnstile.check_and_record(f"203.0.113.{(i % 250) + 1}", now=float(i))
+        turnstile.clear("203.0.113.250", now=float(free))
+        for i in range(free):
+            self.assertTrue(turnstile.check_and_record(
+                "203.0.113.250", now=float(free) + 1 + i))
+        # The exempted device has now made `free` more requests of its
+        # own -- bounded, like any other device's budget, not an
+        # unlimited bypass.
+        self.assertFalse(turnstile.check_and_record(
+            "203.0.113.250", now=float(free) + 1 + free))
 
     def test_ipv6_addresses_in_one_slash_64_share_the_window(self):
         free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
