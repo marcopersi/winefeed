@@ -167,11 +167,8 @@ gegen die reale FastAPI-Dependency-Kette schickt, nicht nur gegen
   Request validiert — ein Skript, das die API direkt ohne echten
   Seitenaufruf anspricht, hat keins. Ergänzt, ersetzt nicht, Stufe 3.1's
   Pro-IP-Limite.
-- **ASN-/Rechenzentrums-IP-Filterung**: bekannte Cloud-/Hosting-ASNs
-  (AWS, Hetzner, OVH, etc.) strenger limitieren als Consumer-ISP-Ranges
-  — echte Nutzer:innen sitzen praktisch nie in einem Rechenzentrum.
-  Cloudflare liefert ASN-Daten direkt mit, kein eigener Code nötig,
-  sobald Ticket 1 steht.
+- **ASN-/Rechenzentrums-IP-Filterung ✅**: siehe die präzisierte,
+  umgesetzte Fassung weiter unten in diesem Ticket (2026-12-26).
 - **TLS-/Client-Fingerprinting (JA3/JA4)**: **geprüft und zurückgestellt
   (2026-12-23)** — selbst bauen ist gar nicht möglich (Cloudflare
   terminiert TLS, der Origin-Server sieht den Handshake nie), und
@@ -226,12 +223,23 @@ gegen die reale FastAPI-Dependency-Kette schickt, nicht nur gegen
   diesem Slice: ASN-Filter und Turnstile (siehe unten) — beide brauchen
   eine Cloudflare-Dashboard-Aktion, die diese Session nicht
   automatisieren kann.
-- **ASN-/Rechenzentrums-IP-Filterung, präzisiert (2026-12-23)**: als
-  Rate-Limit-ZÄHLKRITERIUM ist das laut Cloudflare-Doku Enterprise-only
-  ("Advanced Rate Limiting") — auf unserem Free-Plan aber trotzdem
-  machbar als WAF-Custom-Rule-FILTER (`ip.src.asnum`), die bekannte
-  Hosting-ASNs stärker challenged statt hart blockt (VPNs/Firmenproxies
-  sitzen ebenfalls in Hosting-ASNs).
+- **ASN-/Rechenzentrums-IP-Filterung ✅ (2026-12-26, Cloudflare-Dashboard,
+  präzisiert 2026-12-23)**: als Rate-Limit-ZÄHLKRITERIUM ist das laut
+  Cloudflare-Doku Enterprise-only ("Advanced Rate Limiting") — auf
+  unserem Free-Plan aber trotzdem machbar als WAF-Custom-Rule-FILTER
+  (`ip.src.asnum`), die bekannte Hosting-ASNs stärker challenged statt
+  hart blockt (VPNs/Firmenproxies sitzen ebenfalls in Hosting-ASNs).
+  Umgesetzt als Security → WAF → Custom-Rule "Challenge known
+  hosting/datacenter ASNs", Action **Managed Challenge** (bewusst kein
+  "Block", s. o.), aktuell 19 ASNs: DigitalOcean (14061), OVH (16276),
+  Hetzner (24940), Contabo (51167), Linode/Akamai (63949), Vultr
+  (20473), Scaleway (12876), M247 (9009), Azure (8075), AWS (16509,
+  14618), GCP (396982), Oracle Cloud (31898), Alibaba Cloud (45102,
+  37963), Tencent Cloud (132203, 45090), Huawei Cloud (136907, 55990).
+  Reine Dashboard-Aktion, kein Code; Liste bei Bedarf über Security →
+  Events nachjustieren (False-Positives aus legitimen Firmen-VPNs in
+  einer dieser ASNs würden dort als Managed-Challenge-Treffer auftauchen,
+  nicht als harter Block).
 - **Cloudflare Turnstile vor sensiblen Endpunkten, präzisiert
   (2026-12-23, Nutzerdiskussion)**: `/v1/search` nach N Requests ohne
   Login, statt hartem Cutoff (konkretisiert Stufe 3.4) — explizit NICHT
