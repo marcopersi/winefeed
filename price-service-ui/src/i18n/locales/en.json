@@ -27,7 +27,12 @@
   "search": {
     "placeholder": "Search for a wine…",
     "ariaLabel": "Search for a wine",
-    "unavailable": "Search is unavailable right now."
+    "unavailable": "Search is unavailable right now.",
+    "turnstile": {
+      "prompt": "Please confirm you're not a bot to keep searching.",
+      "error": "That confirmation didn't work. Please try again.",
+      "retry": "Try again"
+    }
   },
   "wineDetail": {
     "defaultSubtitle": "Price history"

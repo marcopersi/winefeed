@@ -6,9 +6,11 @@ import {
   fetchVintages,
   normalizePricePoints,
   searchWines,
+  verifyTurnstile,
 } from "../lib/api.js";
 import ForecastChart from "./ForecastChart.jsx";
 import PriceChart, { vintageSeriesColor } from "./PriceChart.jsx";
+import TurnstileWidget from "./TurnstileWidget.jsx";
 
 // Matches PriceChart.jsx's SERIES_COLOR_VARS length -- a 5th chip would
 // reuse the 1st color and look like the same line, not a genuinely
@@ -85,6 +87,28 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
   const [query, setQuery] = useState(selectedWine?.canonical_name ?? "");
   const [results, setResults] = useState([]);
   const [searchError, setSearchError] = useState(false);
+  // Backlog Ticket 2 "Turnstile" (2026-12-26): set once api/turnstile.py
+  // answers /search with 428 (anonymous session-gate budget exhausted)
+  // -- `{ siteKey }` while the widget is showing, `null` otherwise. The
+  // search effect below checks this BEFORE firing (not just on error):
+  // a Turnstile token is single-use, so a caller must stop generating
+  // more /search calls the instant it's gated, not keep retrying with
+  // the same exhausted budget until the user happens to solve it.
+  const [turnstileChallenge, setTurnstileChallenge] = useState(null);
+  // `advisor()` finding (2026-12-26): a failed POST /turnstile/verify
+  // (wrong/expired token, 429, or a fail-closed 503) must NOT leave the
+  // real Cloudflare widget on screen -- it already shows its own
+  // "Success" state for the token it just spent, so re-displaying it
+  // unchanged would look fine while being unusable (that exact token
+  // can never clear the gate again). `turnstileError` true means
+  // "show the retry control, not the widget" below; `handleTurnstile
+  // Retry` is the only thing that un-sets it and remounts a fresh
+  // widget (via TurnstileWidget's `key`) -- never automatic, see that
+  // component's own docstring on why an auto-retry loop is a real risk
+  // here (a Managed widget can re-solve with no user interaction at
+  // all).
+  const [turnstileError, setTurnstileError] = useState(false);
+  const [turnstileRetryKey, setTurnstileRetryKey] = useState(0);
   const [vintages, setVintages] = useState([]);
   // selectedVintages: the vintage(s) the USER picked via the chips, an
   // additive/multi-select filter (empty = "let the backend default" --
@@ -177,6 +201,34 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
     });
   }
 
+  // Resets `turnstileChallenge` on success, which is what makes the
+  // search effect above replay the user's still-current query (same
+  // `query`/`selectedWine` it already depends on, just a cleared gate
+  // now) -- no separate "retry" state needed for the success path. A
+  // verify-call failure (wrong/expired token, 429, a fail-closed 503)
+  // sets `turnstileError` instead -- the render below swaps the
+  // (now-spent, "Success"-looking) widget for an explicit retry
+  // control rather than leaving it on screen unusable (see
+  // `turnstileError`'s own declaration above).
+  async function handleTurnstileVerified(token) {
+    try {
+      await verifyTurnstile(token);
+      setTurnstileError(false);
+      setTurnstileChallenge(null);
+    } catch (error) {
+      console.error("turnstile verify error:", error);
+      setTurnstileError(true);
+    }
+  }
+
+  // The only thing that remounts TurnstileWidget after an error (its
+  // `key` prop below) -- user-initiated on purpose, never automatic
+  // (see `turnstileError`'s own declaration above for why).
+  function handleTurnstileRetry() {
+    setTurnstileError(false);
+    setTurnstileRetryKey((key) => key + 1);
+  }
+
   // Cross-tab navigation: the leaderboard can hand us a wine to open here.
   useEffect(() => {
     if (selectedWine) {
@@ -191,6 +243,16 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
       setSearchError(false);
       return undefined;
     }
+    // Gated (Backlog Ticket 2 "Turnstile"): stop firing more /search
+    // calls entirely until the widget clears `turnstileChallenge` --
+    // retrying against an already-exhausted budget would just 428
+    // again, and SearchPanel.jsx's own debounce fires on every settled
+    // keystroke regardless. `turnstileChallenge` is a dependency below
+    // specifically so clearing it re-runs this effect and replays the
+    // query the user was last typing, with no extra state needed.
+    if (turnstileChallenge) {
+      return undefined;
+    }
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
@@ -201,10 +263,17 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
         }
       } catch (error) {
         console.error("search error:", error);
-        if (!cancelled) {
-          setResults([]);
-          setSearchError(true);
+        if (cancelled) {
+          return;
         }
+        const detail = error.response?.data?.detail;
+        if (error.response?.status === 428 &&
+            detail?.code === "turnstile_required") {
+          setTurnstileChallenge({ siteKey: detail.site_key });
+          return;
+        }
+        setResults([]);
+        setSearchError(true);
       }
     }, 300);
     // `cancelled` (not just clearTimeout) matters once the timer has
@@ -215,7 +284,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, selectedWine]);
+  }, [query, selectedWine, turnstileChallenge]);
 
   // Reset immediately on every wine change -- including to a *different*
   // wine, not just to none -- so a slow or failed fetch below can't leave
@@ -459,7 +528,30 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
         />
       </div>
 
-      {searchError && <p className="empty-note">{t("search.unavailable")}</p>}
+      {turnstileChallenge ? (
+        <div className="turnstile-gate">
+          <p className="empty-note">{t("search.turnstile.prompt")}</p>
+          {turnstileError ? (
+            <>
+              <p className="empty-note">{t("search.turnstile.error")}</p>
+              <button type="button" onClick={handleTurnstileRetry}>
+                {t("search.turnstile.retry")}
+              </button>
+            </>
+          ) : (
+            <TurnstileWidget
+              key={turnstileRetryKey}
+              siteKey={turnstileChallenge.siteKey}
+              onVerify={handleTurnstileVerified}
+              onError={() => setTurnstileError(true)}
+            />
+          )}
+        </div>
+      ) : (
+        searchError && (
+          <p className="empty-note">{t("search.unavailable")}</p>
+        )
+      )}
 
       {results.length > 0 && (
         <ul className="search-results">

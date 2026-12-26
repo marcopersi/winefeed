@@ -20,6 +20,19 @@ export function searchWines(query, n = 20) {
   });
 }
 
+// Backlog Ticket 2 "Turnstile" (2026-12-26): a caller whose /search
+// session-gate budget is exhausted (api/turnstile.py) gets a 428 with
+// `{"detail": {"code": "turnstile_required", "site_key": ...}}` instead
+// of results -- SearchPanel.jsx renders the widget using that site_key
+// and, once solved, posts the token here. A successful call resets the
+// backend's own window (see turnstile.py's `clear`), not a permanent
+// bypass -- SearchPanel.jsx simply retries the same search afterward.
+export function verifyTurnstile(token) {
+  return axios.post(`${API_BASE}/turnstile/verify`, { token }, {
+    timeout: TIMEOUT_MS,
+  });
+}
+
 export function fetchPrices(wineId, vintage) {
   return axios.get(`${API_BASE}/wines/${wineId}/prices`, {
     params: vintage == null ? {} : { vintage },

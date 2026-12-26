@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import httpx
 from fastapi.testclient import TestClient
 
 import auth_db
@@ -13,6 +14,7 @@ import honeypot
 import main
 import ratelimit
 import tarpit
+import turnstile
 from auth import get_current_user_optional
 
 
@@ -30,6 +32,7 @@ class TestSearch(unittest.TestCase):
         tarpit._reset_for_tests()  # pylint: disable=protected-access
         ratelimit._reset_for_tests()  # pylint: disable=protected-access
         honeypot._reset_for_tests()  # pylint: disable=protected-access
+        turnstile._reset_for_tests()  # pylint: disable=protected-access
         with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
             self.tmp_path = tmp.name
         conn = sqlite3.connect(self.tmp_path)
@@ -648,6 +651,143 @@ class TestSearch(unittest.TestCase):
             lambda conn: auth_db.list_honeypot_hits(conn, 50, 0))
         self.assertEqual(total, 1)
 
+    def test_turnstile_gate_returns_428_once_budget_exhausted(self):
+        # Integration proof for routes.apply_turnstile_gate -- the unit
+        # mechanics of the window itself are test_turnstile.py's job
+        # (turnstile.ENABLED defaults to False in this process, see
+        # that module's own docstring, so every test above this one
+        # never actually exercises the gate at all). Pre-filling the
+        # window directly (not via `turnstile._FREE_REQUESTS` real HTTP
+        # calls) avoids also having to simulate ratelimit.SEARCH's own,
+        # much smaller bucket refilling over that many calls.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.20", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch.object(turnstile, "SITE_KEY", "test-site-key"), \
+             mock.patch("turnstile.time.monotonic", return_value=1000.0):
+            for _ in range(turnstile._FREE_REQUESTS):  # pylint: disable=protected-access
+                turnstile.check_and_record("198.51.100.20")
+            resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 428)
+        detail = resp.json()["detail"]
+        self.assertEqual(detail["code"], "turnstile_required")
+        self.assertEqual(detail["site_key"], "test-site-key")
+
+    def test_turnstile_gate_does_not_apply_to_a_logged_in_user(self):
+        # "ohne Login" (docs/backlog.md) is the trigger -- ANY logged-in
+        # user is exempt, not just admin (apply_turnstile_gate's own
+        # docstring), unlike apply_rate_limit/apply_tarpit's _is_admin-
+        # only exemption.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: {"id": 5, "email": "user@b.com", "role": "user"}
+        device = TestClient(main.app, client=("198.51.100.21", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch("turnstile.time.monotonic", return_value=1000.0):
+            for _ in range(turnstile._FREE_REQUESTS):  # pylint: disable=protected-access
+                turnstile.check_and_record("198.51.100.21")
+            resp = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resp.status_code, 200)
+
+    def test_turnstile_gate_does_not_apply_to_prices(self):
+        # Backlog's own design note: /search only, /prices has no
+        # equivalent dependency.
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.22", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch("turnstile.time.monotonic", return_value=1000.0):
+            for _ in range(turnstile._FREE_REQUESTS):  # pylint: disable=protected-access
+                turnstile.check_and_record("198.51.100.22")
+            resp = device.get("/v1/wines/1/prices")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_turnstile_verify_success_clears_the_gate(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.23", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch("turnstile.time.monotonic", return_value=1000.0):
+            for _ in range(turnstile._FREE_REQUESTS):  # pylint: disable=protected-access
+                turnstile.check_and_record("198.51.100.23")
+            gated = device.get("/v1/search", params={"q": "Montrose"})
+            self.assertEqual(gated.status_code, 428)
+
+            with mock.patch("turnstile.verify_token",
+                             mock.AsyncMock(return_value=True)):
+                verify_resp = device.post(
+                    "/v1/turnstile/verify", json={"token": "solved-token"})
+            self.assertEqual(verify_resp.status_code, 200)
+            self.assertEqual(verify_resp.json(), {"cleared": True})
+
+            resumed = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(resumed.status_code, 200)
+
+    def test_turnstile_verify_failure_keeps_the_gate(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.24", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch("turnstile.time.monotonic", return_value=1000.0):
+            for _ in range(turnstile._FREE_REQUESTS):  # pylint: disable=protected-access
+                turnstile.check_and_record("198.51.100.24")
+
+            with mock.patch("turnstile.verify_token",
+                             mock.AsyncMock(return_value=False)):
+                verify_resp = device.post(
+                    "/v1/turnstile/verify", json={"token": "wrong-token"})
+            self.assertEqual(verify_resp.status_code, 400)
+
+            still_gated = device.get("/v1/search", params={"q": "Montrose"})
+        self.assertEqual(still_gated.status_code, 428)
+
+    def test_turnstile_verify_network_error_responds_503(self):
+        # Fail CLOSED (turnstile.verify_turnstile's own docstring): a
+        # siteverify-call failure must never itself grant clearance.
+        device = TestClient(main.app, client=("198.51.100.25", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch("turnstile.verify_token",
+                         mock.AsyncMock(side_effect=httpx.ConnectTimeout("timeout"))):
+            resp = device.post("/v1/turnstile/verify", json={"token": "tok"})
+        self.assertEqual(resp.status_code, 503)
+
+    def test_turnstile_verify_disabled_responds_503(self):
+        # turnstile.ENABLED is False by default in this process (no
+        # TURNSTILE_SECRET_KEY set) -- the kill-switch state.
+        device = TestClient(main.app, client=("198.51.100.26", 50000))
+        resp = device.post("/v1/turnstile/verify", json={"token": "tok"})
+        self.assertEqual(resp.status_code, 503)
+
+    def test_turnstile_verify_rejects_an_overlong_token(self):
+        device = TestClient(main.app, client=("198.51.100.27", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True):
+            resp = device.post(
+                "/v1/turnstile/verify",
+                json={"token": "x" * (turnstile.MAX_TOKEN_LENGTH + 1)})
+        self.assertEqual(resp.status_code, 422)
+
+    def test_turnstile_verify_is_rate_limited_independently_of_search(self):
+        device = TestClient(main.app, client=("198.51.100.28", 50000))
+        with mock.patch.object(turnstile, "ENABLED", True), \
+             mock.patch("turnstile.verify_token",
+                         mock.AsyncMock(return_value=False)), \
+             mock.patch("ratelimit.time.monotonic", return_value=1000.0):
+            for _ in range(int(turnstile.VERIFY.capacity)):
+                resp = device.post(
+                    "/v1/turnstile/verify", json={"token": "tok"})
+                self.assertEqual(resp.status_code, 400)
+            resp = device.post("/v1/turnstile/verify", json={"token": "tok"})
+        self.assertEqual(resp.status_code, 429)
+
+    def test_turnstile_verify_blocked_for_an_honeypot_flagged_device(self):
+        main.app.dependency_overrides[get_current_user_optional] = \
+            lambda: None
+        device = TestClient(main.app, client=("198.51.100.29", 50000))
+        device.get("/v1/wines/export")
+        with mock.patch.object(turnstile, "ENABLED", True):
+            resp = device.post("/v1/turnstile/verify", json={"token": "tok"})
+        self.assertEqual(resp.status_code, 403)
+
     def test_vintages_lists_by_lot_count_desc(self):
         resp = self.client.get("/v1/wines/1/vintages")
         self.assertEqual(resp.status_code, 200)
@@ -822,6 +962,10 @@ class TestSearch(unittest.TestCase):
             # and its exact bypass condition), so only its admin-log
             # counterpart appears here.
             "/v1/admin/honeypot-log",
+            # Backlog Ticket 2 "Turnstile" (2026-12-26): unlike the
+            # honeypot bait above, this IS a real, documented endpoint
+            # a legitimate frontend calls -- no reason to hide it.
+            "/v1/turnstile/verify",
         })
 
     def test_docs_ui_is_served_when_docs_enabled(self):

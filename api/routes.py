@@ -18,6 +18,7 @@ import db
 import honeypot
 import ratelimit
 import tarpit
+import turnstile
 from auth import client_ip, get_current_user_optional
 from schemas import (
     AggregatedPricePoint,
@@ -108,6 +109,43 @@ def apply_rate_limit(group: ratelimit.RateLimitGroup):
     return _dependency
 
 
+async def apply_turnstile_gate(request: Request,
+                                current_user=Depends(get_current_user_optional)
+                                ) -> None:
+    """FastAPI dependency: Cloudflare Turnstile session-gate (Backlog
+    Ticket 2 "Turnstile", docs/backlog.md's "präzisiert" design note,
+    turnstile.py). Declared on `/search` only, AFTER `apply_rate_limit`
+    (same declaration-order reasoning as that function's own docstring
+    on `apply_tarpit`) and BEFORE `apply_tarpit` -- an anonymous caller
+    whose session-gate budget is exhausted gets the 428 immediately,
+    without also paying the tarpit's own delay on the way there.
+
+    Exempts every LOGGED-IN caller, not just admin (unlike
+    apply_rate_limit/apply_tarpit's own `_is_admin`-only exemption):
+    the backlog text's own trigger condition is "Requests OHNE Login"
+    -- a real account is already a stronger identity than the
+    IP-derived device key this gate keys on, so there is nothing for
+    it to escalate against once a caller has one.
+
+    Known, accepted gap (review consideration, 2026-12-26): SearchPanel.
+    jsx is not the only frontend caller of this endpoint --
+    AdminCatalogScanDetail.jsx also calls `searchWines` and has no
+    Turnstile-widget handling of its own for a 428. In practice this is
+    a non-issue: that page is only reachable from an already
+    admin-authenticated session, and an authenticated caller is exempt
+    above regardless. It would only matter if that session expired
+    mid-use, which is an existing, unrelated rough edge this feature
+    doesn't newly create."""
+    if current_user:
+        return
+    ip = client_ip(request)
+    if not turnstile.check_and_record(ip):
+        raise HTTPException(428, {
+            "code": "turnstile_required",
+            "site_key": turnstile.SITE_KEY,
+        })
+
+
 async def apply_tarpit(request: Request,
                         current_user=Depends(get_current_user_optional)) -> None:
     """FastAPI dependency: slow down a non-admin caller once their
@@ -196,6 +234,7 @@ def _unavailable_forecast():
 def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
            n: int = Query(20, ge=1, le=100),
            _ratelimit=Depends(apply_rate_limit(ratelimit.SEARCH)),
+           _turnstile=Depends(apply_turnstile_gate),
            _tarpit=Depends(apply_tarpit)):
     """Return up to ``n`` wines matching ``q`` in name or producer.
 
@@ -237,11 +276,14 @@ def search(request: Request, q: str = Query(..., min_length=2, max_length=200),
     Stufe 3.1/3.2 (2026-12-23, Backlog Ticket 2): ``apply_rate_limit``
     runs BEFORE the tarpit below, own token bucket (``ratelimit.SEARCH``)
     tighter than /prices' -- this is the name->id oracle a scraper would
-    actually enumerate through. Stufe 3.5 "Teergrube" (2026-12-22):
-    ``apply_tarpit`` is a FastAPI dependency, resolved before this body
-    runs (see its own docstring for why it isn't a plain call made from
-    inside the body) -- it slows down a non-admin caller, shared with
-    /prices below.
+    actually enumerate through. Turnstile session-gate (2026-12-26,
+    Backlog Ticket 2, turnstile.py): ``apply_turnstile_gate`` runs next
+    -- an escalation ABOVE 3.1/3.2, not a replacement (see that
+    dependency's own docstring) -- /search only, /prices has no
+    equivalent. Stufe 3.5 "Teergrube" (2026-12-22): ``apply_tarpit`` is
+    a FastAPI dependency, resolved before this body runs (see its own
+    docstring for why it isn't a plain call made from inside the body)
+    -- it slows down a non-admin caller, shared with /prices below.
     """
     escaped = db.escape_like(q.lower())
     like, prefix = f"%{escaped}%", f"{escaped}%"

@@ -27,7 +27,12 @@
   "search": {
     "placeholder": "Cerca un vino…",
     "ariaLabel": "Cerca un vino",
-    "unavailable": "La ricerca non è disponibile al momento."
+    "unavailable": "La ricerca non è disponibile al momento.",
+    "turnstile": {
+      "prompt": "Conferma di non essere un bot per continuare la ricerca.",
+      "error": "La conferma non è riuscita. Riprova.",
+      "retry": "Riprova"
+    }
   },
   "wineDetail": {
     "defaultSubtitle": "Andamento prezzi"
