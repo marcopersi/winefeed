@@ -57,23 +57,39 @@ jobs:
               "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" \
               "cd /opt/winefeed && git fetch --tags && git checkout '$TAG' && docker compose up -d --build"
 
-      - name: Smoke test (https://finewineprice.com/v1/stats)
+      - name: Smoke test (over SSH, inside the web container)
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.WINEFEED_DEPLOY_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.WINEFEED_DEPLOY_USER }}
         run: |
-          # Not /v1/openapi.json (discovered 2026-12-26, v1.0.0's first-
-          # ever tagged deploy): that route only exists when
-          # API_DOCS_ENABLED=true (api/main.py), which prod's own .env
-          # deliberately doesn't set -- it 404s by design, so the smoke
-          # test failed even on an entirely healthy deploy. /v1/stats is
-          # public, needs no auth, and is cheap (api/db.py's precomputed
-          # stats_summary path).
-          for i in $(seq 1 15); do
-            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://finewineprice.com/v1/stats || true)
-            if [ "$status" = "200" ]; then
-              echo "OK: got 200 after ${i} attempt(s)"
-              exit 0
-            fi
-            echo "Attempt ${i}: got '${status}', retrying in 10s..."
-            sleep 10
-          done
-          echo "::error::Smoke test failed: https://finewineprice.com/v1/stats never returned 200"
-          exit 1
+          # Not a public https://finewineprice.com/... curl (v1.0.0/
+          # v1.0.1, 2026-12-26 -- this workflow's first two real runs,
+          # since no tag had ever been pushed before): Cloudflare's own
+          # ASN-filter WAF rule (Backlog Ticket 2, added in an earlier
+          # session) challenges hosting-ASN traffic, which GitHub
+          # Actions runners ARE -- a bare curl can't solve a Managed
+          # Challenge, so every public-URL attempt got 403 regardless
+          # of endpoint, even against an entirely healthy deploy
+          # (verified manually over SSH both times: containers up,
+          # correct commit, app answering 200 from inside). Checking
+          # straight from the server over the same kind of SSH
+          # connection the deploy step above already uses verifies
+          # actual app health without depending on Cloudflare's own
+          # edge security posture -- which this smoke test was never
+          # meant to be testing in the first place.
+          ssh -i ~/.ssh/winefeed_deploy -o StrictHostKeyChecking=accept-new \
+              -o IdentitiesOnly=yes -o ConnectTimeout=20 \
+              "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" '
+            cd /opt/winefeed
+            for i in $(seq 1 15); do
+              status=$(docker compose exec -T web curl -s -o /dev/null -w "%{http_code}" http://localhost/v1/stats || true)
+              if [ "$status" = "200" ]; then
+                echo "OK: got 200 after $i attempt(s)"
+                exit 0
+              fi
+              echo "Attempt $i: got $status, retrying in 10s..."
+              sleep 10
+            done
+            echo "Smoke test failed: /v1/stats never returned 200 inside the web container"
+            exit 1
+          '

@@ -69,10 +69,17 @@ new file needs a fresh `sqlite3.connect` to be picked up).
 `.github/workflows/deploy-prod.yml` triggers on any pushed tag matching
 `v*` and deploys that tag to the netcup VPS over SSH (`git fetch --tags`
 + `git checkout <tag>` + `docker compose up -d --build` in `/opt/winefeed`),
-then smoke-tests `https://finewineprice.com/v1/stats` (retries for up to
-~2.5 minutes, since the tunnel + container start can take a moment) --
-not `/v1/openapi.json`, which 404s unless `API_DOCS_ENABLED=true` (prod's
-own `.env` doesn't set it).
+then smoke-tests `/v1/stats` (retries for up to ~2.5 minutes, since the
+tunnel + container start can take a moment) -- not `/v1/openapi.json`,
+which 404s unless `API_DOCS_ENABLED=true` (prod's own `.env` doesn't set
+it), and not a public `https://finewineprice.com/...` curl either
+(v1.0.0/v1.0.1, 2026-12-26): Cloudflare's own ASN-filter WAF rule
+challenges hosting-ASN traffic, which GitHub Actions runners are, so a
+plain curl from the runner gets 403 regardless of endpoint even against
+a healthy deploy. The smoke test instead curls `http://localhost/v1/stats`
+*inside* the `web` container over the same SSH connection the deploy
+step uses -- verifies real app health without depending on Cloudflare's
+own edge security posture.
 
 To cut a release:
 
