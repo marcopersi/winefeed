@@ -69,8 +69,10 @@ new file needs a fresh `sqlite3.connect` to be picked up).
 `.github/workflows/deploy-prod.yml` triggers on any pushed tag matching
 `v*` and deploys that tag to the netcup VPS over SSH (`git fetch --tags`
 + `git checkout <tag>` + `docker compose up -d --build` in `/opt/winefeed`),
-then smoke-tests `https://finewineprice.com/v1/openapi.json` (retries for
-up to ~2.5 minutes, since the tunnel + container start can take a moment).
+then smoke-tests `https://finewineprice.com/v1/stats` (retries for up to
+~2.5 minutes, since the tunnel + container start can take a moment) --
+not `/v1/openapi.json`, which 404s unless `API_DOCS_ENABLED=true` (prod's
+own `.env` doesn't set it).
 
 To cut a release:
 

@@ -57,10 +57,17 @@ jobs:
               "$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST" \
               "cd /opt/winefeed && git fetch --tags && git checkout '$TAG' && docker compose up -d --build"
 
-      - name: Smoke test (https://finewineprice.com/v1/openapi.json)
+      - name: Smoke test (https://finewineprice.com/v1/stats)
         run: |
+          # Not /v1/openapi.json (discovered 2026-12-26, v1.0.0's first-
+          # ever tagged deploy): that route only exists when
+          # API_DOCS_ENABLED=true (api/main.py), which prod's own .env
+          # deliberately doesn't set -- it 404s by design, so the smoke
+          # test failed even on an entirely healthy deploy. /v1/stats is
+          # public, needs no auth, and is cheap (api/db.py's precomputed
+          # stats_summary path).
           for i in $(seq 1 15); do
-            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://finewineprice.com/v1/openapi.json || true)
+            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://finewineprice.com/v1/stats || true)
             if [ "$status" = "200" ]; then
               echo "OK: got 200 after ${i} attempt(s)"
               exit 0
@@ -68,5 +75,5 @@ jobs:
             echo "Attempt ${i}: got '${status}', retrying in 10s..."
             sleep 10
           done
-          echo "::error::Smoke test failed: https://finewineprice.com/v1/openapi.json never returned 200"
+          echo "::error::Smoke test failed: https://finewineprice.com/v1/stats never returned 200"
           exit 1
