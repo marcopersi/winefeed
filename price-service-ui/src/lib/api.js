@@ -28,9 +28,13 @@ export function searchWines(query, n = 20) {
 // backend's own window (see turnstile.py's `clear`), not a permanent
 // bypass -- SearchPanel.jsx simply retries the same search afterward.
 export function verifyTurnstile(token) {
-  return axios.post(`${API_BASE}/turnstile/verify`, { token }, {
-    timeout: TIMEOUT_MS,
-  });
+  return axios.post(
+    `${API_BASE}/turnstile/verify`,
+    { token },
+    {
+      timeout: TIMEOUT_MS,
+    },
+  );
 }
 
 export function fetchPrices(wineId, vintage) {

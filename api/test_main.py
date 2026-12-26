@@ -723,7 +723,7 @@ class TestSearch(unittest.TestCase):
             resumed = device.get("/v1/search", params={"q": "Montrose"})
         self.assertEqual(resumed.status_code, 200)
 
-    def test_turnstile_verify_clears_the_gate_even_when_the_subnet_was_exhausted_by_other_devices(self):
+    def test_turnstile_verify_clears_the_gate_despite_subnet_exhausted_by_others(self):
         # `advisor()` finding (2026-12-26): a device joining a subnet
         # OTHERS have already exhausted must still be let through after
         # solving, even though it never contributed to that subnet's

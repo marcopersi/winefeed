@@ -78,7 +78,8 @@ describe("SearchPanel wine switching", () => {
     pendingPricesA.resolve({
       data: {
         vintage: 2015,
-        granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+        granularity: "lot",
+        prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
       },
     });
     await waitFor(() =>
@@ -97,7 +98,8 @@ describe("SearchPanel wine switching", () => {
     pendingPricesB.resolve({
       data: {
         vintage: 2018,
-        granularity: "lot", prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }],
+        granularity: "lot",
+        prices: [{ lot_date: "2018-01-01", price: 200, currency: "EUR" }],
       },
     });
     await waitFor(() =>
@@ -151,10 +153,14 @@ describe("SearchPanel wine switching", () => {
       }
       if (url === "/v1/wines/1/prices") {
         const vintage = config.params.vintage ?? 2015;
-        return Promise.resolve({ data: { vintage, granularity: "lot", prices: [] } });
+        return Promise.resolve({
+          data: { vintage, granularity: "lot", prices: [] },
+        });
       }
       if (url === "/v1/wines/2/prices") {
-        return Promise.resolve({ data: { vintage: 2018, granularity: "lot", prices: [] } });
+        return Promise.resolve({
+          data: { vintage: 2018, granularity: "lot", prices: [] },
+        });
       }
       return Promise.resolve({ data: { results: [] } });
     });
@@ -275,7 +281,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -326,7 +333,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -373,7 +381,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -437,7 +446,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage,
-            granularity: "lot", prices: [
+            granularity: "lot",
+            prices: [
               { lot_date: "2020-01-01", price: vintage, currency: "EUR" },
             ],
           },
@@ -472,7 +482,9 @@ describe("SearchPanel vintage picker", () => {
         });
       }
       if (url === "/v1/wines/1/prices") {
-        return Promise.resolve({ data: { vintage: 2015, granularity: "lot", prices: [] } });
+        return Promise.resolve({
+          data: { vintage: 2015, granularity: "lot", prices: [] },
+        });
       }
       return Promise.resolve({ data: { results: [] } });
     });
@@ -497,7 +509,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -523,7 +536,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -555,7 +569,8 @@ describe("SearchPanel vintage picker", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -603,7 +618,8 @@ describe("SearchPanel forecast toggle", () => {
         return Promise.resolve({
           data: {
             vintage: 2015,
-            granularity: "lot", prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
+            granularity: "lot",
+            prices: [{ lot_date: "2015-01-01", price: 100, currency: "EUR" }],
           },
         });
       }
@@ -696,7 +712,9 @@ describe("SearchPanel turnstile gate", () => {
       await screen.findByText(/confirm you're not a bot/i),
     ).toBeInTheDocument();
     expect(screen.getByText("solve-turnstile")).toBeInTheDocument();
-    expect(screen.queryByText(/search is unavailable/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/search is unavailable/i),
+    ).not.toBeInTheDocument();
   });
 
   it("clears a previous query's stale results once gated", async () => {
@@ -709,7 +727,9 @@ describe("SearchPanel turnstile gate", () => {
         if (callCount === 1) {
           return Promise.resolve({
             data: {
-              results: [{ wine_id: 1, canonical_name: "Mont Wine", lot_count: 1 }],
+              results: [
+                { wine_id: 1, canonical_name: "Mont Wine", lot_count: 1 },
+              ],
             },
           });
         }
@@ -774,7 +794,9 @@ describe("SearchPanel turnstile gate", () => {
       if (url === "/v1/search") {
         return Promise.resolve({
           data: {
-            results: [{ wine_id: 9, canonical_name: "Margaux Wine", lot_count: 3 }],
+            results: [
+              { wine_id: 9, canonical_name: "Margaux Wine", lot_count: 3 },
+            ],
           },
         });
       }
@@ -820,7 +842,9 @@ describe("SearchPanel turnstile gate", () => {
     ).toBeInTheDocument();
     // The spent widget is gone -- only an explicit retry control remains.
     expect(screen.queryByText("solve-turnstile")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /try again/i }),
+    ).toBeInTheDocument();
   });
 
   it("remounts a fresh widget only after the user clicks retry, and can then resume the search", async () => {
@@ -848,7 +872,9 @@ describe("SearchPanel turnstile gate", () => {
       if (url === "/v1/search") {
         return Promise.resolve({
           data: {
-            results: [{ wine_id: 9, canonical_name: "Margaux Wine", lot_count: 3 }],
+            results: [
+              { wine_id: 9, canonical_name: "Margaux Wine", lot_count: 3 },
+            ],
           },
         });
       }

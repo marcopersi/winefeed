@@ -267,8 +267,10 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           return;
         }
         const detail = error.response?.data?.detail;
-        if (error.response?.status === 428 &&
-            detail?.code === "turnstile_required") {
+        if (
+          error.response?.status === 428 &&
+          detail?.code === "turnstile_required"
+        ) {
           // `/code-review high` finding (2026-12-26): without this, an
           // earlier query's results stayed on screen underneath the
           // gate -- every other error branch here clears `results`
@@ -553,9 +555,7 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
           )}
         </div>
       ) : (
-        searchError && (
-          <p className="empty-note">{t("search.unavailable")}</p>
-        )
+        searchError && <p className="empty-note">{t("search.unavailable")}</p>
       )}
 
       {results.length > 0 && (

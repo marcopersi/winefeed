@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 // `?render=explicit` (Cloudflare's own client-side-rendering docs):
 // required for calling `turnstile.render()` ourselves on a plain
@@ -72,13 +72,19 @@ export default function TurnstileWidget({ siteKey, onVerify, onError }) {
   // Refs, not effect dependencies: re-running the render effect below
   // on every `onVerify`/`onError` identity change would tear down and
   // re-mount the widget on every parent re-render, discarding any
-  // solve already in progress. Updated on every render so the widget's
-  // callbacks (registered once per `siteKey`) always invoke the latest
-  // closure, not a stale one from the first render.
+  // solve already in progress. Kept current via `useLayoutEffect`
+  // (CI lint finding, `react-hooks/refs`, 2026-12-26: writing a ref
+  // during render itself, not inside an effect, is no longer allowed
+  // -- a future React Compiler optimization could skip a render
+  // entirely, making that write unsafe to rely on) so the widget's
+  // callbacks (registered once per `siteKey`) always invoke the
+  // latest closure, not a stale one from the first render.
   const onVerifyRef = useRef(onVerify);
   const onErrorRef = useRef(onError);
-  onVerifyRef.current = onVerify;
-  onErrorRef.current = onError;
+  useLayoutEffect(() => {
+    onVerifyRef.current = onVerify;
+    onErrorRef.current = onError;
+  });
 
   useEffect(() => {
     let cancelled = false;
