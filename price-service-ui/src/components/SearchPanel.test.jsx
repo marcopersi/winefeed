@@ -699,6 +699,36 @@ describe("SearchPanel turnstile gate", () => {
     expect(screen.queryByText(/search is unavailable/i)).not.toBeInTheDocument();
   });
 
+  it("clears a previous query's stale results once gated", async () => {
+    // `/code-review high` finding (2026-12-26): an earlier query's
+    // results must not keep showing underneath the gate.
+    let callCount = 0;
+    axios.get.mockImplementation((url) => {
+      if (url === "/v1/search") {
+        callCount += 1;
+        if (callCount === 1) {
+          return Promise.resolve({
+            data: {
+              results: [{ wine_id: 1, canonical_name: "Mont Wine", lot_count: 1 }],
+            },
+          });
+        }
+        return Promise.reject(turnstileRequiredError());
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    render(<SearchPanel selectedWine={null} onSelectWine={() => {}} />);
+    const input = screen.getByPlaceholderText(/search for a wine/i);
+    fireEvent.change(input, { target: { value: "Mont" } });
+    await screen.findByText("Mont Wine");
+
+    fireEvent.change(input, { target: { value: "Montr" } });
+    await screen.findByText("solve-turnstile");
+
+    expect(screen.queryByText("Mont Wine")).not.toBeInTheDocument();
+  });
+
   it("stops firing more /search calls while gated", async () => {
     axios.get.mockImplementation((url) => {
       if (url === "/v1/search") {

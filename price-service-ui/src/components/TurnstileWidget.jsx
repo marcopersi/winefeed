@@ -102,7 +102,16 @@ export default function TurnstileWidget({ siteKey, onVerify, onError }) {
     return () => {
       cancelled = true;
       if (widgetIdRef.current != null && getTurnstile()) {
-        getTurnstile().remove(widgetIdRef.current);
+        try {
+          // `/code-review high` nit (2026-12-26): Cloudflare's own
+          // `remove()` can throw for a widget id it already considers
+          // invalidated (e.g. one that auto-expired while idle) --
+          // this is best-effort teardown, never worth breaking the
+          // unmount over.
+          getTurnstile().remove(widgetIdRef.current);
+        } catch {
+          // Ignored -- see comment above.
+        }
       }
     };
   }, [siteKey]);

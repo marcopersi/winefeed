@@ -56,6 +56,42 @@ class TestSessionGateWindow(unittest.TestCase):
         # A different device starts from a fresh, empty window.
         self.assertTrue(turnstile.check_and_record("5.6.7.8", now=float(free)))
 
+    def test_a_different_device_in_the_same_subnet_shares_the_subnet_budget(self):
+        # `/code-review high` finding (2026-12-26): without a subnet
+        # dimension, rotating the device address alone bought an
+        # unlimited string of fresh budgets -- same gap ratelimit.py's
+        # own device+subnet design exists to close.
+        free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
+        for i in range(free):
+            turnstile.check_and_record(f"203.0.113.{(i % 250) + 1}", now=float(i))
+        # A brand-new device, but in the SAME /24 -- the subnet budget
+        # is already spent, so this is refused despite being a device
+        # the window has never seen before.
+        self.assertFalse(
+            turnstile.check_and_record("203.0.113.250", now=float(free)))
+
+    def test_a_different_subnet_is_unaffected(self):
+        free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
+        for i in range(free):
+            turnstile.check_and_record(f"203.0.113.{(i % 250) + 1}", now=float(i))
+        self.assertTrue(turnstile.check_and_record("198.51.100.1", now=float(free)))
+
+    def test_clear_resets_only_the_device_not_the_shared_subnet_budget(self):
+        # `clear`'s own docstring: resetting the subnet window on a
+        # single device's solve would let a rotating scraper buy the
+        # WHOLE subnet a fresh budget with one solve.
+        free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
+        for i in range(free):
+            turnstile.check_and_record(f"203.0.113.{(i % 250) + 1}", now=float(i))
+        turnstile.clear("203.0.113.1")
+        # The device that solved can search again...
+        self.assertTrue(turnstile.check_and_record("203.0.113.1", now=float(free) + 1))
+        # ...but a DIFFERENT, never-before-seen device in the same
+        # subnet is still refused -- the shared subnet budget is
+        # untouched by the other device's clear.
+        self.assertFalse(
+            turnstile.check_and_record("203.0.113.249", now=float(free) + 2))
+
     def test_ipv6_addresses_in_one_slash_64_share_the_window(self):
         free = turnstile._FREE_REQUESTS  # pylint: disable=protected-access
         for i in range(free):
@@ -132,6 +168,28 @@ class TestVerifyToken(unittest.IsolatedAsyncioTestCase):
     async def test_http_error_status_propagates(self):
         async def fake_post(self, url, data=None):  # pylint: disable=unused-argument
             return _fake_response(500, {})
+
+        with mock.patch.object(httpx.AsyncClient, "post", fake_post):
+            with self.assertRaises(httpx.HTTPError):
+                await turnstile.verify_token("tok", "1.2.3.4")
+
+    async def test_non_json_2xx_body_raises_http_error_not_value_error(self):
+        # `/code-review high` finding (2026-12-26): a 200 with a
+        # non-JSON body (an HTML outage page, say) must fail CLOSED the
+        # same way a non-2xx status does -- never surface as a bare
+        # ValueError the route's `except httpx.HTTPError` can't catch.
+        async def fake_post(self, url, data=None):  # pylint: disable=unused-argument
+            return httpx.Response(
+                200, content=b"<html>not json</html>",
+                request=httpx.Request("POST", turnstile.SITEVERIFY_URL))
+
+        with mock.patch.object(httpx.AsyncClient, "post", fake_post):
+            with self.assertRaises(httpx.HTTPError):
+                await turnstile.verify_token("tok", "1.2.3.4")
+
+    async def test_non_dict_json_2xx_body_raises_http_error(self):
+        async def fake_post(self, url, data=None):  # pylint: disable=unused-argument
+            return _fake_response(200, ["not", "a", "dict"])
 
         with mock.patch.object(httpx.AsyncClient, "post", fake_post):
             with self.assertRaises(httpx.HTTPError):

@@ -77,6 +77,19 @@ describe("TurnstileWidget", () => {
     expect(removeMock).toHaveBeenCalledWith("widget-id-1");
   });
 
+  it("does not throw on unmount if the widget's own remove() throws", async () => {
+    // `/code-review high` nit (2026-12-26): Cloudflare's remove() can
+    // throw for an already-invalidated (e.g. auto-expired) widget id.
+    removeMock.mockImplementation(() => {
+      throw new Error("widget already invalidated");
+    });
+    const { unmount } = render(
+      <TurnstileWidget siteKey="0xTESTSITEKEY" onVerify={() => {}} />,
+    );
+    await waitFor(() => expect(renderMock).toHaveBeenCalledTimes(1));
+    expect(() => unmount()).not.toThrow();
+  });
+
   it("invokes the latest onVerify closure without re-rendering the widget on a prop identity change alone", async () => {
     const firstOnVerify = vi.fn();
     const { rerender } = render(

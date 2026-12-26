@@ -269,6 +269,11 @@ export default function SearchPanel({ selectedWine, onSelectWine }) {
         const detail = error.response?.data?.detail;
         if (error.response?.status === 428 &&
             detail?.code === "turnstile_required") {
+          // `/code-review high` finding (2026-12-26): without this, an
+          // earlier query's results stayed on screen underneath the
+          // gate -- every other error branch here clears `results`
+          // first, this one didn't.
+          setResults([]);
           setTurnstileChallenge({ siteKey: detail.site_key });
           return;
         }

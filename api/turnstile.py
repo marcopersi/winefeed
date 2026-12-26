@@ -121,6 +121,26 @@ _SWEEP_INTERVAL_SECONDS = 300.0
 
 _lock = threading.Lock()
 _requests: dict[str, deque] = {}
+# `/code-review high` finding (2026-12-26, "important"): keying only on
+# device_key let a caller buy an unlimited string of fresh 120-request
+# budgets just by rotating address -- exactly the gap ratelimit.py's own
+# "Fuzzy-IP/Subnetz-Tracking" work (Backlog Ticket 2, 2026-12-23) exists
+# to close for its own, much shorter-horizon buckets. Same fix here: a
+# SECOND, independent window keyed on net_identity.subnet_key (/24 IPv4,
+# /48 IPv6) -- the gate now fires if EITHER dimension's budget is spent.
+# Multiplier is 1.0x (same capacity as the device dimension), matching
+# ratelimit.py's own deliberately-accepted choice for SEARCH/PRICES (see
+# that module's docstring): a shared subnet gets NO extra headroom over
+# a single device, so one real caller can exhaust an entire subnet's
+# shared budget alone -- accepted there already, same tradeoff here, not
+# a new one this module introduces.
+#
+# Entries are `(device, timestamp)` pairs, not bare timestamps -- unlike
+# `_requests` above, `clear()` needs to remove exactly ONE device's own
+# contributions from a SHARED deque without disturbing any other
+# device's, which a bare timestamp can't identify (see `clear`'s own
+# docstring for why that distinction matters).
+_subnet_requests: dict[str, deque] = {}
 _last_swept_at = 0.0
 
 
@@ -129,9 +149,14 @@ def _prune(timestamps: deque, now: float) -> None:
         timestamps.popleft()
 
 
+def _prune_subnet(entries: deque, now: float) -> None:
+    while entries and now - entries[0][1] > _WINDOW_SECONDS:
+        entries.popleft()
+
+
 def _sweep_stale_locked(now: float) -> None:
-    """Drop devices whose whole window has emptied -- same convention
-    as tarpit.py's own sweep. Runs at most once per
+    """Drop devices/subnets whose whole window has emptied -- same
+    convention as tarpit.py's own sweep. Runs at most once per
     _SWEEP_INTERVAL_SECONDS, caller already holds _lock."""
     global _last_swept_at  # pylint: disable=global-statement
     if now - _last_swept_at < _SWEEP_INTERVAL_SECONDS:
@@ -141,19 +166,27 @@ def _sweep_stale_locked(now: float) -> None:
               if not ts or now - ts[-1] > _WINDOW_SECONDS]
     for device in stale:
         del _requests[device]
+    stale_subnets = [subnet for subnet, entries in _subnet_requests.items()
+                      if not entries or now - entries[-1][1] > _WINDOW_SECONDS]
+    for subnet in stale_subnets:
+        del _subnet_requests[subnet]
 
 
 def check_and_record(ip: str | None, now: float | None = None) -> bool:
     """Returns whether this request is allowed through. When allowed,
-    it is recorded toward the device's rolling-window budget; when
-    refused (budget exhausted), nothing is recorded -- a request that
-    never happened shouldn't itself count toward the NEXT window once
-    the caller eventually solves the challenge and this device's
-    window is cleared.
+    it is recorded toward BOTH the device's and the subnet's rolling-
+    window budget; when refused (either budget exhausted), nothing is
+    recorded -- a request that never happened shouldn't itself count
+    toward the NEXT window once the caller eventually solves the
+    challenge and this device's window is cleared.
 
     Disabled (``ENABLED`` is ``False``) or no usable IP: always allowed,
     same acceptance as tarpit.py/ratelimit.py for a caller with no
-    identity to key on.
+    identity to key on. An IP that fails to parse as an address has a
+    device key (``net_identity.device_key`` falls back to the raw
+    string) but no subnet key (``subnet_key`` returns ``None``) -- the
+    subnet dimension is then simply skipped for that request, same
+    acceptance as ratelimit.py's own.
 
     ``now`` is injectable so tests can drive the window deterministically
     without real sleeping; real callers never pass it."""
@@ -162,35 +195,74 @@ def check_and_record(ip: str | None, now: float | None = None) -> bool:
     if now is None:
         now = time.monotonic()
     device = net_identity.device_key(ip)
+    subnet = net_identity.subnet_key(ip)
     with _lock:
         _sweep_stale_locked(now)
-        timestamps = _requests.setdefault(device, deque())
-        _prune(timestamps, now)
-        if len(timestamps) >= _FREE_REQUESTS:
+        device_ts = _requests.setdefault(device, deque())
+        _prune(device_ts, now)
+        subnet_entries = None
+        if subnet is not None:
+            subnet_entries = _subnet_requests.setdefault(subnet, deque())
+            _prune_subnet(subnet_entries, now)
+        if (len(device_ts) >= _FREE_REQUESTS or
+                (subnet_entries is not None and
+                 len(subnet_entries) >= _FREE_REQUESTS)):
             return False
-        timestamps.append(now)
+        device_ts.append(now)
+        if subnet_entries is not None:
+            subnet_entries.append((device, now))
         return True
 
 
 def clear(ip: str | None) -> None:
-    """Reset `ip`'s device window -- called after a successful
-    `/turnstile/verify`, buying the device another `_FREE_REQUESTS`
-    budget (see module docstring: a solve resets the counter, it does
-    not grant an unlimited or time-unbounded bypass)."""
+    """Reset `ip`'s device window, and remove only THIS device's own
+    entries from its subnet's shared window -- called after a
+    successful `/turnstile/verify`, buying the device another
+    `_FREE_REQUESTS` budget (see module docstring: a solve resets the
+    counter, it does not grant an unlimited or time-unbounded bypass).
+
+    Deliberately does NOT clear the subnet window wholesale: that
+    budget is shared across every device in the subnet, so letting one
+    device's solve wipe out OTHER devices' entries too would let a
+    rotating scraper buy the WHOLE subnet a fresh budget with a single
+    solve -- defeating the subnet dimension's entire purpose. Removing
+    only this device's own prior contributions is the fair version of
+    "a solve resets MY counter": a legitimate caller gets their own
+    share of the shared pool back immediately, while any OTHER device's
+    still-unresolved usage (a noisy neighbor, or a still-unsolved part
+    of the same rotating scraper) keeps counting against the subnet
+    budget until it ages out or that device solves too."""
     if not ip:
         return
     device = net_identity.device_key(ip)
+    subnet = net_identity.subnet_key(ip)
     with _lock:
         _requests.pop(device, None)
+        if subnet is not None and subnet in _subnet_requests:
+            remaining = deque(
+                entry for entry in _subnet_requests[subnet]
+                if entry[0] != device)
+            if remaining:
+                _subnet_requests[subnet] = remaining
+            else:
+                del _subnet_requests[subnet]
 
 
 async def verify_token(token: str, remote_ip: str | None) -> bool:
     """Checks `token` against Cloudflare's own siteverify endpoint.
     Returns whether Cloudflare reports it as valid. Raises
-    ``httpx.HTTPError`` (timeouts included) on a network-level failure
-    -- the caller (the /turnstile/verify route) decides what that
-    means for its own response; this function does not itself fail
-    "closed" or "open", it only reports what happened."""
+    ``httpx.HTTPError`` on ANY failure to get a usable answer --
+    timeouts and non-2xx responses (both already `httpx.HTTPError`
+    subclasses via `raise_for_status`), but ALSO a 2xx response whose
+    body isn't the JSON object this function expects (`/code-review
+    high` finding, 2026-12-26: Cloudflare returning an HTML error page
+    with a 200 during an outage, say, would otherwise raise a bare
+    `ValueError`/`AttributeError` the caller's `except httpx.HTTPError`
+    does not catch, surfacing as an unhandled 500 instead of the
+    documented fail-closed 503). The caller (the /turnstile/verify
+    route) decides what any of this means for its own response; this
+    function does not itself fail "closed" or "open", it only reports
+    what happened -- successfully or as a uniform `httpx.HTTPError`."""
     async with httpx.AsyncClient(timeout=_VERIFY_TIMEOUT_SECONDS) as client:
         resp = await client.post(
             SITEVERIFY_URL,
@@ -201,7 +273,12 @@ async def verify_token(token: str, remote_ip: str | None) -> bool:
             },
         )
         resp.raise_for_status()
-        return bool(resp.json().get("success"))
+        try:
+            body = resp.json()
+            return bool(body.get("success"))
+        except (ValueError, AttributeError) as exc:
+            raise httpx.HTTPError(
+                "siteverify returned a non-JSON-object body") from exc
 
 
 def _reset_for_tests() -> None:
@@ -211,6 +288,7 @@ def _reset_for_tests() -> None:
     global _last_swept_at  # pylint: disable=global-statement
     with _lock:
         _requests.clear()
+        _subnet_requests.clear()
         _last_swept_at = 0.0
 
 
@@ -262,9 +340,14 @@ async def verify_turnstile(payload: TurnstileVerifyRequest,
     if honeypot.is_blocked(ip):
         raise HTTPException(403, "forbidden")
     if not ratelimit.allow(VERIFY, ip, None):
+        # Derived from VERIFY.refill_per_second (`/code-review high`
+        # nit, 2026-12-26), not hardcoded -- same formula as routes.
+        # apply_rate_limit, so a future retune of VERIFY's rate can't
+        # silently leave this header wrong.
+        retry_after = max(1, round(1.0 / VERIFY.refill_per_second))
         raise HTTPException(
             429, "rate limit exceeded -- please slow down",
-            headers={"Retry-After": "60"})
+            headers={"Retry-After": str(retry_after)})
     if not ENABLED:
         # Kill-switch state (see module docstring) -- the gate itself
         # never fires while disabled, so a real client should never
